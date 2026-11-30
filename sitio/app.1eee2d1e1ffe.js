@@ -1313,7 +1313,7 @@ const CLAVE_TELEFONO = 'plataforma-telefono';
 const CLAVE_PANTALLA = 'plataforma-pantalla';
 const CLAVE_PANTALLA_DATOS = 'plataforma-pantalla-datos';
 const ROLES = { colaborador: 'Colaborador', supervisor: 'Supervisión', admin: 'Administración' };
-const VERIFICACION = { pantalla: 'Código en una pantalla de la sede', impreso: 'QR impreso, fijo', ubicacion: 'Solo la ubicación del teléfono' };
+const VERIFICACION = { pantalla: 'QR que cambia, en una pantalla de la sede', impreso: 'QR impreso, siempre el mismo', ubicacion: 'Solo la ubicación del teléfono' };
 
 let sesion = null;
 let renovando = null;
@@ -1413,7 +1413,7 @@ function alIngreso(mensaje) {
 
 function uiInicial() {
   return { colab: null, tab: 'hoy', cierre: null, recien: null, drafts: {}, casos: {}, detalle: null, descargo: null, festejo: null, errores: {},
-    admin: 'cronograma', sedeGrilla: null, semana: null, mesLiq: null, fichaje: null, anular: null, vinculo: null, qrSede: null, cambiarInicial: false, editar: null };
+    admin: 'cronograma', sedeGrilla: null, semana: null, mesLiq: null, fichaje: null, anular: null, vinculo: null, vinculada: null, pasar: null, qrSede: null, cambiarInicial: false, editar: null };
 }
 const JORNADA_BASE = { entrada: null, salida: null, metodoIn: null, metodoOut: null, cerrada: false, conf: false, decl: null, rev: null, salidaVal: null, justif: null, descargo: null, lic: null, guion: null, manual: true, tocada: true };
 /* Arma el estado que usan las reglas y las vistas a partir de lo que manda el servidor. */
@@ -1436,6 +1436,8 @@ function adoptar(o) {
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
+  const v = S.ui.vinculo, sv = v ? S.sedes.find(x => x.id === v.sede) : null;
+  if (sv && (sv.pantallas || []).some(t => (v.antes || []).indexOf(t.id) < 0)) { S.ui.vinculo = null; S.ui.vinculada = v.sede; }
   if (fase !== 'app') S.ui.admin = !S.sedes.length ? 'sedes' : S.colabs.length < 2 ? 'personas' : S.ui.admin;
   fase = 'app';
 }
@@ -1479,7 +1481,7 @@ async function refrescar(silencioso) {
 async function latido() {
   if (fase !== 'app' || !S || document.hidden || ocupado) return;
   const cambioDia = ponerReloj();
-  const espera = S.yo.rol === 'colaborador' ? 120000 : 60000;
+  const espera = S.yo.rol === 'colaborador' ? 120000 : S.ui.vinculo ? 20000 : 60000;
   if (cambioDia || Date.now() - S.recibido > espera) await refrescar(true);
   else if (!escribiendo() && !(S.ui.fichaje && S.ui.fichaje.camara)) dibujarSinPerder();
 }
@@ -1714,7 +1716,7 @@ function antesDeDibujar() {
   ponerReloj();
   return true;
 }
-function despuesDeDibujar() { engancharVideo(); dibujarQrDeSede(); }
+function despuesDeDibujar() { engancharVideo(); dibujarQrDeSede(); dibujarQrVinculo(); }
 
 /* ---------- Fichaje: código de la sede, ubicación y teléfono ---------- */
 
@@ -2097,6 +2099,35 @@ function camposSede(p, s) {
     '<label class="campo c-radio" for="' + p + '-radio">Radio, en metros<input type="number" id="' + p + '-radio" min="30" max="2000" step="10" data-draft="' + p + 'Radio" value="' + v('Radio', s ? s.radio : 150) + '"></label>' +
     '<label class="campo c-ver" for="' + p + '-ver">Cómo se verifica el fichaje<select id="' + p + '-ver" data-draft="' + p + 'Ver">' + verificacionOp(d[p + 'Ver'] || (s ? s.verificacion : 'pantalla')) + '</select></label>';
 }
+/* Pasar una sede con QR impreso o solo ubicación al QR que cambia en una pantalla. Pide confirmar porque cambia cómo ficha el personal. */
+function pasarHtml(s) {
+  if (S.ui.pasar !== s.id) {
+    return '<div class="pasar"><p class="ayuda">¿Preferís un QR que cambia solo cada 30 segundos? Es lo más seguro: una foto no sirve para fichar después.</p>' +
+      '<div class="botones"><button class="btn chico" type="button" data-a="sede-pasar" data-id="' + s.id + '" id="se-p-' + s.id + '">Pasar a QR que cambia</button></div></div>';
+  }
+  return '<div class="nota obs pasar" role="alert"><p>' + (s.verificacion === 'impreso' ? 'El QR impreso de esta sede deja de servir. ' : '') +
+    'Para fichar por su cuenta, el personal va a necesitar una pantalla vinculada en la sede: hasta que la vincules, ficha con ayuda de supervisión. ¿La pasamos?</p>' +
+    '<div class="botones"><button class="btn chico primario" type="button" data-a="sede-pasar-si" data-id="' + s.id + '" id="se-ps-' + s.id + '">Sí, pasar a QR que cambia</button>' +
+    '<button class="btn chico" type="button" data-a="sede-pasar-no" id="se-pn-' + s.id + '">No</button></div></div>';
+}
+/* Cómo vincular una pantalla: un QR que abre la pantalla de la sede con el código puesto, o la dirección y el código a mano. */
+function enlaceVinculo(codigo) { return location.origin + location.pathname + '#pantalla=' + codigo; }
+function vinculoHtml(v) {
+  const min = Math.max(1, Math.ceil((v.hasta - Date.now()) / 60000));
+  return '<div class="vinculo" id="vinculo">' +
+    '<div class="vinculo-qr" id="vinculo-qr" data-codigo="' + esc(v.codigo) + '" role="img" aria-label="QR para vincular la pantalla"></div>' +
+    '<div class="vinculo-texto"><p class="nombre">Cómo vincular la pantalla</p><ol class="pasos-vinculo">' +
+      '<li>En el equipo que va a quedar en la sede, abrí la cámara y apuntá a este QR. Se abre la pantalla de la sede con el código ya puesto.</li>' +
+      '<li>Si ese equipo no tiene cámara, abrí el navegador, entrá a <strong>' + esc(location.host + location.pathname) + '#pantalla</strong> y escribí el código <strong class="codigo-grande" id="vinculo-codigo">' + esc(v.codigo.slice(0, 4) + ' ' + v.codigo.slice(4)) + '</strong>.</li>' +
+      '<li>Ponele un nombre, por ejemplo Recepción, y tocá Vincular.</li>' +
+      '<li>Dejalo enchufado, con el brillo alto y sin que se apague la pantalla.</li>' +
+    '</ol><p class="ayuda">El código vale ' + (min >= 15 ? '15 minutos' : 'unos ' + cuantos(min, 'minuto', 'minutos') + ' más') + ' y sirve una sola vez. Cuando la pantalla se conecta, aparece en esta lista.</p></div></div>';
+}
+function dibujarQrVinculo() {
+  const caja = document.getElementById('vinculo-qr');
+  if (!caja) return;
+  cargarQR().then(() => { caja.innerHTML = qrSvgDe(enlaceVinculo(caja.dataset.codigo)); }).catch(() => { caja.textContent = 'No se pudo armar el QR. Usá la dirección y el código.'; });
+}
 function adminSedes() {
   const fichas = S.sedes.map(s => {
     const p = 'se' + s.id, vinc = S.ui.vinculo && S.ui.vinculo.sede === s.id && S.ui.vinculo.hasta > Date.now() ? S.ui.vinculo : null;
@@ -2105,19 +2136,22 @@ function adminSedes() {
       '<button class="btn chico empuja" type="button" data-a="pantalla-desvincular" data-id="' + t.id + '" id="pt-q-' + t.id + '">Desvincular</button></li>').join('');
     let extra = '';
     if (s.verificacion === 'pantalla') {
+      const hay = (s.pantallas || []).length > 0, recien = S.ui.vinculada === s.id;
       extra = '<h3 class="subtitulo">Pantallas de esta sede</h3>' +
-        (pantallas ? '<ul class="lista-simple">' + pantallas + '</ul>' : '<p class="nota obs">Todavía no hay una pantalla vinculada: sin ella nadie puede fichar por su cuenta en esta sede.</p>') +
-        (vinc ? '<p class="nota info">Código para vincular: <strong class="codigo-grande">' + vinc.codigo.slice(0, 4) + ' ' + vinc.codigo.slice(4) + '</strong>. Vale 15 minutos y sirve una sola vez. En la tablet, la computadora o el teléfono que queda en la sede, abrí <strong>' + esc(location.host + location.pathname) + '#pantalla</strong> y escribilo.</p>' : '') +
-        '<div class="botones"><button class="btn chico" type="button" data-a="sede-vincular" data-id="' + s.id + '" id="se-v-' + s.id + '">Vincular una pantalla</button>' +
+        '<p class="ayuda">La pantalla muestra un QR y un código de 6 números que cambian cada 30 segundos. Sirve una tablet, una computadora o un teléfono que quede en la sede, enchufado y con internet.</p>' +
+        (hay ? '<ul class="lista-simple">' + pantallas + '</ul>' : '<p class="nota obs">Todavía no hay una pantalla vinculada: hasta que la vincules, en esta sede se ficha con ayuda de supervisión.</p>') +
+        (recien && hay ? '<p class="nota ok" role="status">Pantalla vinculada. Desde ahora el personal ficha leyendo su QR o escribiendo su código.</p>' : '') +
+        (vinc ? vinculoHtml(vinc) : '') +
+        '<div class="botones">' + (vinc ? '' : '<button class="btn chico' + (hay ? '' : ' primario') + '" type="button" data-a="sede-vincular" data-id="' + s.id + '" id="se-v-' + s.id + '">' + (hay ? 'Vincular otra pantalla' : 'Vincular una pantalla') + '</button>') +
         '<button class="btn chico" type="button" data-a="sede-codigo" data-id="' + s.id + '" id="se-k-' + s.id + '">Cambiar los códigos</button></div>';
     } else if (s.verificacion === 'impreso') {
       extra = '<h3 class="subtitulo">QR impreso</h3><p class="ayuda">Es siempre el mismo: sirve donde no se puede dejar una pantalla, pero una foto del cartel también funciona. Por eso el sistema mira además la ubicación y el teléfono.</p>' +
         (S.ui.qrSede === s.id ? '<div class="imprimible" id="qr-sede" data-sede="' + s.id + '" data-codigo="' + esc(s.fijo) + '"><p class="imp-titulo">' + esc(s.nombre) + '</p><div class="qr-real" id="qr-sede-svg"></div><p class="imp-ayuda">Leé este código con la cámara al llegar y al irte.</p></div>' : '') +
         '<div class="botones"><button class="btn chico" type="button" data-a="sede-qr" data-id="' + s.id + '" id="se-q-' + s.id + '">' + (S.ui.qrSede === s.id ? 'Ocultar el QR' : 'Ver el QR') + '</button>' +
         (S.ui.qrSede === s.id ? '<button class="btn chico primario" type="button" data-a="imprimir" id="se-i-' + s.id + '">Imprimir</button>' : '') +
-        '<button class="btn chico" type="button" data-a="sede-codigo" data-id="' + s.id + '" id="se-k-' + s.id + '">Cambiar el QR</button></div>';
+        '<button class="btn chico" type="button" data-a="sede-codigo" data-id="' + s.id + '" id="se-k-' + s.id + '">Cambiar el QR</button></div>' + pasarHtml(s);
     } else {
-      extra = '<p class="ayuda">Sin código: el fichaje se acepta solo si el teléfono está dentro del radio de la sede. Es la verificación más débil; usala donde no se pueda dejar ni una pantalla ni un cartel.</p>';
+      extra = '<p class="ayuda">Sin código: el fichaje se acepta solo si el teléfono está dentro del radio de la sede. Es la verificación más débil; usala donde no se pueda dejar ni una pantalla ni un cartel.</p>' + pasarHtml(s);
     }
     return '<li class="sede-ficha' + (s.activa === false ? ' baja' : '') + '"><form class="form-alta form-sede sin-borde" data-form="sede" data-id="' + s.id + '" novalidate>' + camposSede(p, s) +
       '<div class="botones ancho-total"><button class="btn chico primario" type="submit" id="se-g-' + s.id + '">Guardar</button>' +
@@ -2266,8 +2300,22 @@ function clicReal(b) {
   }
   if (a === 'sede-vincular') {
     conServidor(async () => {
+      const antes = (S.sedes.find(x => x.id === id) || {}).pantallas || [];
       const r = await llamar('admin_vincular', { p_sede: Number(id) });
-      if (r.ok) S.ui.vinculo = { sede: id, codigo: r.codigo, hasta: Date.now() + 15 * 60000 }; else aviso(r.error);
+      if (r.ok) { S.ui.vinculo = { sede: id, codigo: r.codigo, hasta: Date.now() + 15 * 60000, antes: antes.map(t => t.id) }; S.ui.vinculada = null; }
+      else aviso(r.error);
+    });
+    return true;
+  }
+  if (a === 'sede-pasar' || a === 'sede-pasar-no') { S.ui.pasar = a === 'sede-pasar' ? id : null; render(); return true; }
+  if (a === 'sede-pasar-si') {
+    const s = S.sedes.find(x => x.id === id);
+    S.ui.pasar = null;
+    if (!s) { render(); return true; }
+    conServidor(async () => {
+      const r = await llamar('admin_sede', { p: { id: id, nombre: s.nombre, direccion: s.direccion, lat: s.lat == null ? '' : String(s.lat), lon: s.lon == null ? '' : String(s.lon), radio: String(s.radio), verificacion: 'pantalla', activa: s.activa !== false } });
+      if (r.ok) { S.ui.qrSede = null; delete S.ui.drafts['se' + id + 'Ver']; }
+      aviso(r.ok ? s.nombre + ' pasó a QR que cambia. Vinculá una pantalla en la sede para empezar.' : r.error);
     });
     return true;
   }
@@ -2517,9 +2565,9 @@ async function sincronizarPantalla() {
 }
 async function vincularPantalla(codigo, nombre) {
   const c = String(codigo || '').replace(/\D/g, '');
-  if (c.length !== 8) { pan.error = 'El código tiene 8 números.'; dibujarPantalla(); return; }
+  if (c.length !== 8) { pan.error = 'El código tiene 8 números.'; pan.codigoPuesto = null; dibujarPantalla(); return; }
   const r = await llamar('pantalla_vincular', { p_codigo: c, p_nombre: nombre }, true);
-  if (!r.ok) { pan.error = r.error; dibujarPantalla(); return; }
+  if (!r.ok) { pan.error = r.error; pan.codigoPuesto = null; dibujarPantalla(); return; }
   try { localStorage.setItem(CLAVE_PANTALLA, r.token); } catch (e) { /* sin almacenamiento, la pantalla se pierde al recargar */ }
   pan = { token: r.token, paso: -1, desfase: 0, sinRed: false };
   await sincronizarPantalla();
@@ -2528,12 +2576,20 @@ async function vincularPantalla(codigo, nombre) {
 function dibujarPantalla() {
   const v = $('#vista');
   if (!pan.token) {
+    /* Se vuelve a dibujar sin perder lo escrito ni el foco. */
+    const foco = document.activeElement && document.activeElement.id, antes = {};
+    for (const id of ['pv-codigo', 'pv-nombre']) { const el = document.getElementById(id); if (el) antes[id] = el.value; }
+    const puesto = pan.codigoPuesto ? pan.codigoPuesto.slice(0, 4) + ' ' + pan.codigoPuesto.slice(4) : '';
     v.innerHTML = '<div class="acceso"><form class="acceso-caja" data-form="pantalla-vincular" novalidate>' + marcaHtml() +
-      '<h1>Pantalla de la sede</h1><p>Esta pantalla muestra el código para fichar. Vinculala con el código que da Administración, en la pestaña Sedes.</p>' +
-      '<label class="campo" for="pv-codigo">Código de vinculación<input type="text" id="pv-codigo" class="codigo" inputmode="numeric" autocomplete="off" maxlength="9" placeholder="0000 0000"></label>' +
+      '<h1>Pantalla de la sede</h1><p>' + (puesto ? 'El código de vinculación ya está puesto. Ponele un nombre a esta pantalla y tocá Vincular.' : 'Esta pantalla muestra el código para fichar. Vinculala con el código que da Administración, en la pestaña Sedes.') + '</p>' +
+      '<label class="campo" for="pv-codigo">Código de vinculación<input type="text" id="pv-codigo" class="codigo" inputmode="numeric" autocomplete="off" maxlength="9" placeholder="0000 0000" value="' + esc(puesto) + '"></label>' +
       '<label class="campo" for="pv-nombre">Nombre de esta pantalla<input type="text" id="pv-nombre" maxlength="60" placeholder="Recepción"></label>' +
       '<p class="error" role="alert">' + esc(pan.error || '') + '</p>' +
       '<button class="btn primario ancho" type="submit" id="btn-pantalla-vincular">Vincular</button></form></div>';
+    if (antes['pv-nombre']) document.getElementById('pv-nombre').value = antes['pv-nombre'];
+    if (antes['pv-codigo'] && !puesto) document.getElementById('pv-codigo').value = antes['pv-codigo'];
+    const el = foco && document.getElementById(foco);
+    if (el) { try { el.focus({ preventScroll: true }); } catch (e) { /* sin foco */ } }
     return;
   }
   const nota = pan.sinRed ? '<p class="pan-nota">Sin conexión. Los códigos siguen valiendo.</p>' : '';
@@ -2568,6 +2624,23 @@ async function latidoPantalla() {
   } catch (e) { pan.svg = ''; }
   dibujarPantalla();
 }
+/* La dirección de la pantalla: #pantalla, o #pantalla=<código> cuando se abre desde el QR para vincularla. */
+function esDireccionPantalla(hash) { return /^#?pantalla(=\d{8})?$/.test(String(hash || '')); }
+/* Toma el código de vinculación que llegó en la dirección. Una pantalla ya vinculada lo ignora: para cambiarla de sede, primero se desvincula. */
+function tomarCodigoPantalla() {
+  const m = /^#pantalla=(\d{8})$/.exec(location.hash);
+  if (!m) return false;
+  /* El código sirve una sola vez: no queda en la dirección ni en el historial. */
+  try { history.replaceState(null, '', location.pathname + location.search + '#pantalla'); } catch (e) { /* queda la dirección como estaba */ }
+  if (pan.token) return false;
+  pan.codigoPuesto = m[1];
+  pan.error = '';
+  return true;
+}
+function enfocarNombrePantalla() {
+  const nombre = document.getElementById('pv-nombre');
+  if (nombre && pan.codigoPuesto) { try { nombre.focus(); } catch (e) { /* sin foco */ } }
+}
 async function arrancarPantalla() {
   fase = 'pantalla';
   document.body.classList.add('modo-pantalla');
@@ -2576,9 +2649,13 @@ async function arrancarPantalla() {
     const d = pan.token ? JSON.parse(localStorage.getItem(CLAVE_PANTALLA_DATOS) || 'null') : null;
     if (d && d.secreto) Object.assign(pan, { sede: d.sede, sedeId: d.sedeId, modo: d.modo, fijo: d.fijo, secreto: bytesDe(d.secreto), secretoTexto: d.secreto, desfase: Number(d.desfase) || 0 });
   } catch (e) { pan.token = pan.token || null; }
+  tomarCodigoPantalla();
   dibujarPantalla();
+  enfocarNombrePantalla();
+  /* Sin vincular, el formulario queda como está: no se vuelve a dibujar y no se pierde lo que se está escribiendo. */
+  const tenia = !!pan.token;
   await sincronizarPantalla();
-  dibujarPantalla();
+  if (tenia) dibujarPantalla();
   setInterval(latidoPantalla, 500);
   setInterval(async () => { const antes = pan.token; await sincronizarPantalla(); if (antes && !pan.token) dibujarPantalla(); }, 60000);
   const despierta = () => { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request('screen').catch(() => { /* el equipo no lo permite: conviene desactivar el apagado de pantalla */ }); };
@@ -2591,7 +2668,7 @@ async function arrancarPantalla() {
 function programarSondeo() { clearInterval(sondeo); sondeo = setInterval(latido, 30000); }
 async function arrancarReal() {
   document.body.classList.add('real');
-  if (location.hash.replace('#', '') === 'pantalla') { arrancarPantalla(); return; }
+  if (esDireccionPantalla(location.hash)) { arrancarPantalla(); return; }
   tomarEnlaceQR();
   sesion = leerSesion();
   fase = 'cargando';
@@ -2620,7 +2697,8 @@ if (typeof window !== 'undefined') {
   document.addEventListener('focusout', () => { if (dibujoPendiente) setTimeout(() => { if (dibujoPendiente && !escribiendo() && !ocupado) dibujarSinPerder(); }, 150); });
   window.addEventListener('hashchange', () => {
     const h = location.hash.replace('#', '');
-    if (h === 'pantalla' && fase !== 'pantalla') { location.reload(); return; }
+    if (fase === 'pantalla') { if (tomarCodigoPantalla()) { dibujarPantalla(); enfocarNombrePantalla(); } return; }
+    if (esDireccionPantalla(h)) { location.reload(); return; }
     if (leerCodigoQR(location.hash)) { tomarEnlaceQR(); usarEnlaceQR(); }
   });
 }

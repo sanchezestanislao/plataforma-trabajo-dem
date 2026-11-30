@@ -268,10 +268,18 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
 
     /* ---------- Pantalla de la sede ---------- */
     await adm.click('#adm-sedes');
+    igual(await adm.locator('#se-v-' + centro).textContent(), 'Vincular una pantalla', 'una sede con QR que cambia y sin pantalla ofrece vincular una');
+    contiene(await adm.locator('.sede-ficha', { hasText: 'Pantallas de esta sede' }).first().textContent(), 'hasta que la vincules, en esta sede se ficha con ayuda de supervisión', 'y explica qué pasa mientras tanto');
     await pulsar(adm, '#se-v-' + centro);
-    const vinculo = (await txt(adm, '.codigo-grande')).replace(/\D/g, '');
+    const vinculo = (await txt(adm, '#vinculo-codigo')).replace(/\D/g, '');
     igual(vinculo.length, 8, 'administración recibe un código de ocho números para vincular la pantalla');
-    contiene(await adm.locator('.sede-ficha', { hasText: 'Código para vincular' }).textContent(), '#pantalla', 'y la dirección que hay que abrir en la tablet');
+    const pasosV = await adm.locator('.pasos-vinculo li').allTextContents();
+    igual(pasosV.length, 4, 'con los pasos para vincularla');
+    contiene(pasosV[0], 'abrí la cámara y apuntá a este QR', 'primero, leer el QR con el equipo de la sede');
+    contiene(pasosV[1], '#pantalla', 'o abrir la dirección y escribir el código');
+    await adm.waitForSelector('#vinculo-qr svg path');
+    igual(await adm.getAttribute('#vinculo-qr', 'data-codigo'), vinculo, 'el QR lleva el mismo código');
+    igual(await adm.locator('#se-v-' + centro).count(), 0, 'mientras el código vale, no ofrece pedir otro');
     await cap(adm, '06-vincular-pantalla', { fullPage: true });
 
     tablet = await abrir('pantalla', { viewport: { width: 1024, height: 768 } });
@@ -731,6 +739,25 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await tablet.waitForSelector('form[data-form="pantalla-vincular"]');
     contiene(await txt(tablet, '.acceso .error'), 'Esta pantalla ya no está vinculada', 'la pantalla deja de mostrar códigos y pide vincularse de nuevo');
     igual(await adm.locator('.pasos .pill').allTextContents(), ['Listo', 'Listo', 'Listo', 'Paso 4'], 'y administración vuelve a ver pendiente el paso de la pantalla');
+    /* Vincular otra vez, ahora con el QR: el equipo de la sede lo lee con la cámara y abre la vinculación con el código puesto. */
+    await pulsar(adm, '#se-v-' + centro);
+    await adm.waitForSelector('#vinculo-qr svg path');
+    const vinculoQR = await adm.getAttribute('#vinculo-qr', 'data-codigo');
+    await tablet.goto(srv.url + '#pantalla=' + vinculoQR, { waitUntil: 'load' });
+    await tablet.waitForSelector('form[data-form="pantalla-vincular"]');
+    igual([await tablet.inputValue('#pv-codigo'), await tablet.evaluate(() => location.hash), await tablet.evaluate(() => document.activeElement && document.activeElement.id)],
+      [vinculoQR.slice(0, 4) + ' ' + vinculoQR.slice(4), '#pantalla', 'pv-nombre'], 'el enlace del QR abre la vinculación con el código puesto, lo saca de la dirección y deja listo el nombre');
+    contiene(await txt(tablet, '.acceso-caja'), 'El código de vinculación ya está puesto', 'y lo dice');
+    await cap(tablet, '07b-vincular-con-qr');
+    await tablet.fill('#pv-nombre', 'Recepción');
+    await tablet.click('#btn-pantalla-vincular');
+    await tablet.waitForSelector('#pan-qr svg');
+    igual(await enPantalla(), srv.codigo(centro), 'queda vinculada y muestra el código que vale');
+    await adm.evaluate(() => refrescar(true));
+    await adm.waitForSelector('.sede-ficha .nota.ok');
+    igual([await txt(adm, '.sede-ficha .nota.ok'), await adm.locator('#vinculo').count(), await adm.locator('.pasos').count()],
+      ['Pantalla vinculada. Desde ahora el personal ficha leyendo su QR o escribiendo su código.', 0, 0], 'administración ve que se conectó, la explicación se cierra y los primeros pasos quedan completos');
+    igual(await adm.locator('#se-v-' + centro).textContent(), 'Vincular otra pantalla', 'y puede sumar otra pantalla en la misma sede');
 
     /* ---------- Al día siguiente: salida olvidada y uso sin conexión ---------- */
     await aLas('07:30', '2026-11-28');
@@ -775,6 +802,22 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     const [bajadaNov] = await Promise.all([adm.waitForEvent('download'), adm.click('#btn-planilla')]);
     igual(bajadaNov.suggestedFilename(), 'preliquidacion-2026-11.xlsx', 'y descargar su planilla');
     contiene(leerPlanilla(fs.readFileSync(await bajadaNov.path())).hojas.Referencias.celdas.B2, 'Mes cerrado.', 'que dice que el mes está cerrado');
+
+    /* ---------- Pasar una sede a QR que cambia ---------- */
+    await adm.click('#adm-sedes');
+    contiene(await adm.locator('.sede-ficha', { has: adm.locator('#se-p-' + deposito) }).textContent(), '¿Preferís un QR que cambia solo cada 30 segundos?', 'una sede que ficha solo por ubicación ofrece pasar a QR que cambia');
+    await adm.click('#se-p-' + deposito);
+    contiene(await txt(adm, '.nota.pasar'), 'hasta que la vincules, ficha con ayuda de supervisión. ¿La pasamos?', 'antes de cambiar, explica qué pasa y pide confirmar');
+    await adm.click('#se-pn-' + deposito);
+    igual([await adm.locator('.nota.pasar').count(), sedeDe('Depósito').verificacion], [0, 'ubicacion'], 'con No, no cambia nada');
+    await adm.click('#se-p-' + deposito);
+    igual(await pulsar(adm, '#se-ps-' + deposito), 'Depósito pasó a QR que cambia. Vinculá una pantalla en la sede para empezar.', 'con Sí, la pasa');
+    igual(sedeDe('Depósito').verificacion, 'pantalla', 'y queda guardado en el servidor');
+    igual([await adm.locator('#se-v-' + deposito).textContent(), await adm.inputValue('#se' + deposito + '-ver')], ['Vincular una pantalla', 'pantalla'], 'la ficha ya ofrece vincular la pantalla y el selector muestra la forma nueva');
+    contiene(await adm.locator('.sede-ficha', { has: adm.locator('#se-p-' + parque) }).textContent(), 'Pasar a QR que cambia', 'la sede con QR impreso también lo ofrece');
+    await adm.click('#se-p-' + parque);
+    contiene(await txt(adm, '.nota.pasar'), 'El QR impreso de esta sede deja de servir.', 'y avisa que el QR impreso deja de servir');
+    await adm.click('#se-pn-' + parque);
 
     /* ---------- Configuración: apariencia, cuenta, instalación y lo que es de la empresa ---------- */
     const CLARO = 'rgb(238, 241, 246)', OSCURO = 'rgb(14, 19, 29)';
