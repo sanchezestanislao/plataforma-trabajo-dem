@@ -107,6 +107,8 @@ function alIngreso(mensaje) {
   S = null;
   fase = 'ingreso';
   R.error = mensaje || '';
+  /* Quien ingrese después arranca en su vista, no en la Configuración que dejó abierta quien salió. */
+  if (location.hash === '#configuracion') { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* queda la dirección como estaba */ } }
 }
 
 /* ---------- Estado ---------- */
@@ -371,9 +373,31 @@ function dibujarCabecera() {
   nav.hidden = rs.length < 2;
   nav.innerHTML = rs.map(x => '<a href="#' + x + '"' + (x === r ? ' aria-current="page"' : '') + '>' + nombres[x] + '</a>').join('');
   cuenta.innerHTML = '<span class="cuenta-nombre">' + esc(nombreCompleto(S.yo)) + '</span>' +
-    '<button class="enlace" type="button" data-a="cambiar-clave" id="btn-cambiar-clave">Cambiar clave</button>' +
+    '<a class="enlace" href="#configuracion" id="btn-configuracion"' + (r === 'configuracion' ? ' aria-current="page"' : '') + '>Configuración</a>' +
     '<button class="enlace" type="button" data-a="salir" id="btn-salir">Salir</button>';
 }
+
+/* ---------- Configuración: la cuenta y la instalación en este equipo ---------- */
+
+function cuentaConfigHtml() {
+  return '<section class="seccion"><h2>Tu cuenta</h2><div class="panel relleno linea-flex">' +
+    '<p><span class="nombre">' + esc(nombreCompleto(S.yo)) + '</span><br><span class="sub">' + ROLES[S.yo.rol] + '</span></p>' +
+    '<div class="botones"><button class="btn" type="button" data-a="cambiar-clave" id="btn-cambiar-clave">Cambiar clave</button></div></div></section>';
+}
+/* Qué puede hacer este equipo con la instalación lo sabe src/sitio.js. */
+function instalarConfigHtml() {
+  const modo = window.instalacion ? window.instalacion.modo() : 'manual';
+  const texto = {
+    instalada: 'Ya la estás usando instalada en este equipo.',
+    lista: 'Podés instalarla en este equipo y abrirla desde su ícono, como cualquier aplicación.',
+    ios: 'Para instalarla en el iPhone, tocá Compartir y elegí Agregar a inicio.',
+    'ios-otro': 'Para instalarla en el iPhone, abrila en Safari, tocá Compartir y elegí Agregar a inicio.',
+    manual: 'Si tu navegador lo permite, la instalación está en su menú: buscá «Instalar aplicación» o «Agregar a la pantalla principal».'
+  }[modo];
+  return '<section class="seccion"><h2>Instalación</h2><div class="panel relleno linea-flex"><p id="instalar-estado">' + texto + '</p>' +
+    (modo === 'lista' ? '<div class="botones"><button class="btn primario" type="button" data-a="instalar-app" id="btn-instalar-app">Instalar</button></div>' : '') + '</div></section>';
+}
+
 /* vistas.js la llama antes de dibujar: resuelve las pantallas que no dependen del estado. */
 function antesDeDibujar() {
   if (fase === 'pantalla') { dibujarPantalla(); return false; }
@@ -877,6 +901,7 @@ function clicReal(b) {
   if (a === 'cancelar-clave') { fase = 'app'; R.claveVoluntaria = false; R.error = ''; render(); return true; }
   if (!S) return true;
   if (a === 'cambiar-clave') { fase = 'clave'; R.claveVoluntaria = true; R.error = ''; render(); return true; }
+  if (a === 'instalar-app') { if (window.instalacion) window.instalacion.pedir(); return true; }
   if (a === 'entrada') { abrirFichaje('entrada'); return true; }
   if (a === 'fichaje-cancelar') { cerrarCamara(); S.ui.fichaje = null; render(); return true; }
   if (a === 'fichaje-reintentar') { buscarUbicacion(); enviarFichaje('', 'ubicacion'); return true; }
@@ -1283,7 +1308,8 @@ async function arrancarReal() {
     fase = r.red ? 'sin-red' : r.ok && r.dato && r.dato.instalada === false ? 'instalar' : 'ingreso';
   }
   if (fase === 'app') {
-    if (rutasPermitidas().indexOf(location.hash.replace('#', '')) < 0) { try { history.replaceState(null, '', '#' + rutaInicial()); } catch (e) { /* queda la ruta por defecto */ } }
+    const h = location.hash.replace('#', '');
+    if (h !== 'configuracion' && rutasPermitidas().indexOf(h) < 0) { try { history.replaceState(null, '', '#' + rutaInicial()); } catch (e) { /* queda la ruta por defecto */ } }
     programarSondeo();
   }
   render();

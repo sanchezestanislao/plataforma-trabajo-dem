@@ -28,13 +28,17 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `src/planilla.js`: arma un archivo de Excel (.xlsx) en el navegador, sin librerías: un zip sin comprimir con las
   partes mínimas. Tampoco toca el DOM. `pruebas/planilla-leer.js` vuelve a leer ese archivo en las pruebas.
 - `src/vistas.js`: dibuja con plantillas y delega los eventos por atributos (`data-a`, `data-form`, `data-draft`).
-  `REAL` vale true en el sitio publicado, donde existe `CONFIG`, y false en la demo.
+  `REAL` vale true en el sitio publicado, donde existe `CONFIG`, y false en la demo. Las vistas van por la dirección:
+  `#colaborador`, `#supervisor`, `#administracion` y `#configuracion`, que la tienen todos los roles.
+- `src/tema.js`: pone la apariencia elegida (`data-tema` en `<html>`) antes de dibujar. En la demo va dentro de la
+  página; en el sitio es un archivo aparte (`tema.<huella>.js`), porque ahí no se admite código dentro de la página.
 - `src/real.js`: solo la versión real. Ingreso con DNI, llamadas al servidor, fichaje (código, QR, ubicación y teléfono),
   pantalla de la sede (`#pantalla`), personas y sedes. Cada cambio corre primero sobre una copia del estado con las
   reglas de `logica.js`, después va al servidor, y la pantalla se vuelve a dibujar con el estado que el servidor devuelve.
 - `src/plantilla.html`: lo que va entre `<!--DEMO-->` y `<!--/DEMO-->` es solo de la demo; lo que va dentro de
   `<!--REAL … REAL-->`, solo de la versión real.
 - `src/sitio.js`, `src/sw.js`, `src/manifest.webmanifest`: instalación en el teléfono y arranque sin conexión.
+  `window.instalacion` le dice a Configuración si este equipo puede instalarla.
 - `supabase/migraciones/`: la base. Todo vive en el esquema `dem`, que la API no expone. La aplicación solo llama a las
   funciones de `public`, y cada una revisa quién llama y con qué rol. Los errores que se le muestran a la persona salen
   con código `DEM01`; `DEM02` es sin sesión o de baja, `DEM03` falta cambiar la clave inicial y `DEM04` sin permiso.
@@ -83,13 +87,19 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   cumplido); la hora extra figura en horas y no suma importe.
 - La ubicación de una sede se carga pegando el enlace que da Google Maps al tocar Compartir. También se aceptan
   coordenadas, el enlace largo, el código plus y «Usar mi ubicación actual».
+- Configuración está en la barra de arriba, para todos los roles: apariencia, la cuenta (ahí está Cambiar clave), la
+  instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sedes y Personas.
+- Apariencia: la aplicación se ve en claro aunque el equipo esté en modo oscuro. Cada persona puede elegir Claro,
+  Oscuro o Automático (sigue al equipo). Se guarda en el equipo (`localStorage`, clave `plataforma-tema`), no en la
+  cuenta, y vale también para la pantalla de ingreso.
 
 ## Convenciones
 
 - Texto de la interfaz en español rioplatense, con voseo, frases cortas y sin jerga técnica. El personal usa
   teléfonos modestos: la vista del colaborador tiene que seguir siendo liviana y simple.
 - Diseño: tipografía Overpass, acento cobalto, y el semáforo siempre como luces sobre una carcasa oscura. Los
-  colores y medidas salen de las variables de `:root` en `src/estilos.css`.
+  colores y medidas salen de las variables de `:root` en `src/estilos.css`. La paleta oscura está dos veces (elegida
+  y automática): se cambian juntas, y `pruebas/logica.test.js` revisa que sigan iguales.
 - Cada regla nueva lleva su prueba en `pruebas/logica.test.js`. Cada flujo nuevo lleva su paso en
   `pruebas/navegador.js` si es de la demo o en `pruebas/real.js` si es de la versión real.
 - Cada cambio en la base es un archivo nuevo en `supabase/migraciones/`, aplicado con el conector. Supabase le pide

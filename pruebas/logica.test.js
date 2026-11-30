@@ -443,6 +443,24 @@ const DESTINO = 'https://www.google.com/maps/place/Cl%C3%ADnica+del+Pilar+Dalvia
     [[401, { ok: false, motivo: 'sesion' }, '*'], [401, { ok: false, motivo: 'sesion' }, '*'], [401, { ok: false, motivo: 'sesion' }, '*']], 'sin una sesión abierta de verdad no atiende: ni con la llave pública sola, ni con una sesión vencida');
   igual(pedidosAGoogle.length, sinSesion, 'y no sale a buscar nada');
 
+  /* --- Apariencia: lo que hace src/tema.js al abrir la página, antes de dibujar --- */
+  const codigoTema = fs.readFileSync(path.join(__dirname, '..', 'src', 'tema.js'), 'utf8');
+  const alAbrir = guardado => {
+    const puesto = [];
+    const entorno = { document: { documentElement: { setAttribute: (k, v) => puesto.push(k + '=' + v) } } };
+    if (guardado instanceof Error) entorno.localStorage = { getItem() { throw guardado; } };
+    else if (guardado !== undefined) entorno.localStorage = { getItem: k => (k === 'plataforma-tema' ? guardado : 'otra cosa') };
+    vm.runInContext(codigoTema, vm.createContext(entorno));
+    return puesto;
+  };
+  igual([alAbrir(null), alAbrir('claro'), alAbrir('dark'), alAbrir('')], [[], [], [], []], 'sin nada guardado la aplicación abre en claro, y un valor desconocido no cambia nada');
+  igual([alAbrir('oscuro'), alAbrir('telefono')], [['data-tema=oscuro'], ['data-tema=telefono']], 'la apariencia elegida en el equipo se pone al abrir');
+  igual([alAbrir(new Error('almacenamiento bloqueado')), alAbrir(undefined)], [[], []], 'si el navegador no deja leer lo guardado, abre en claro sin romperse');
+  igual(/<\/script/i.test(codigoTema), false, 'ese código puede ir dentro de la página de la demo');
+  const estilos = fs.readFileSync(path.join(__dirname, '..', 'src', 'estilos.css'), 'utf8');
+  const bloque = sel => { const i = estilos.indexOf(sel + '{'); return i < 0 ? null : estilos.slice(i + sel.length + 1, estilos.indexOf('}', i)).replace(/\s+/g, ' ').trim(); };
+  igual([bloque(':root[data-tema="telefono"]') !== null, bloque(':root[data-tema="telefono"]') === bloque(':root[data-tema="oscuro"],.tema-muestra.oscuro')], [true, true], 'Automático en un equipo oscuro usa exactamente los mismos colores que Oscuro');
+
   const cuenta = {};
   for (const j of S.jornadas) { const e = L.ev(S, j).estado; cuenta[e] = (cuenta[e] || 0) + 1; }
   console.log('Estados sembrados:', JSON.stringify(cuenta));

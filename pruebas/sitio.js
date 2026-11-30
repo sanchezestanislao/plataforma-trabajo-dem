@@ -64,6 +64,11 @@ function contiene(real, parte, nombre) {
     igual(pedidos.filter(u => u.indexOf(URL_SITIO) !== 0), [], 'no pide nada a otros servidores');
     igual(await page.getAttribute('meta[name="robots"]', 'content'), 'noindex', 'no se ofrece a los buscadores');
     igual(await page.locator('script:not([src])').count(), 0, 'la página no lleva código suelto: todo sale de archivos del propio sitio');
+    igual(await page.evaluate(() => {
+      const guion = document.querySelector('head script[src^="tema."]'), estilos = document.querySelector('head style');
+      return !!guion && !!estilos && !!(guion.compareDocumentPosition(estilos) & Node.DOCUMENT_POSITION_FOLLOWING) && !guion.async && !guion.defer;
+    }), true, 'la apariencia elegida se pone antes de dibujar, para que la página no parpadee');
+    igual(await page.evaluate(() => [document.documentElement.getAttribute('data-tema'), getComputedStyle(document.body).backgroundColor]), [null, 'rgb(238, 241, 246)'], 'sin nada elegido, el sitio se ve en claro');
     const csp = respuesta.headers()['content-security-policy'] || '';
     contiene(csp, "script-src 'self'", 'el navegador solo acepta código del propio sitio');
     contiene(csp, "form-action 'none'", 'y ningún formulario puede mandar el DNI o la clave a otra dirección');
@@ -99,7 +104,7 @@ function contiene(real, parte, nombre) {
     await page.reload({ waitUntil: 'load' });
     igual(await page.evaluate(() => !!navigator.serviceWorker.controller), true, 'y controla la página');
     const guardado = await page.evaluate(async () => { const ks = await caches.keys(); const c = await caches.open(ks[0]); return [ks.length, (await c.keys()).map(r => new URL(r.url).pathname.replace(/\.[0-9a-f]{12}\./, '.*.')).sort()]; });
-    igual(guardado, [1, ['/', '/app.*.js', '/iconos/apple-touch-icon.png', '/iconos/icono-192.png', '/iconos/icono-512.png', '/iconos/icono-adaptable-512.png', '/manifest.webmanifest', '/qr.*.js', '/tipografia/overpass-latin-wght-normal.woff2']], 'guarda la página, la aplicación, el generador de QR, el manifest, la tipografía y los íconos');
+    igual(guardado, [1, ['/', '/app.*.js', '/iconos/apple-touch-icon.png', '/iconos/icono-192.png', '/iconos/icono-512.png', '/iconos/icono-adaptable-512.png', '/manifest.webmanifest', '/qr.*.js', '/tema.*.js', '/tipografia/overpass-latin-wght-normal.woff2']], 'guarda la página, la aplicación, el generador de QR, la apariencia, el manifest, la tipografía y los íconos');
     await page.waitForSelector('form[data-form="ingreso"]');
     await page.fill('#in-dni', '30111222');
     await page.fill('#in-clave', 'marta-2026');
@@ -124,6 +129,19 @@ function contiene(real, parte, nombre) {
     await page.click('#btn-reintentar');
     await page.waitForSelector('.cabecera-app h1');
     igual((await page.textContent('.cabecera-app h1')).trim(), 'Hola, Marta', 'y Reintentar la trae de vuelta');
+    const fondo = pg => pg.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.click('#btn-configuracion');
+    await page.waitForSelector('.config');
+    await page.check('#tema-oscuro');
+    await ctx.setOffline(true);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('#btn-reintentar');
+    igual([await fondo(page), await page.evaluate(() => document.documentElement.getAttribute('data-tema'))], ['rgb(14, 19, 29)', 'oscuro'], 'sin conexión abre con la apariencia elegida en el teléfono');
+    await ctx.setOffline(false);
+    await page.waitForSelector('.config');
+    igual(await page.isChecked('#tema-oscuro'), true, 'y al volver la señal sigue en Configuración, donde estaba');
+    await page.check('#tema-claro');
+    igual([await fondo(page), await page.evaluate(() => localStorage.getItem('plataforma-tema'))], ['rgb(238, 241, 246)', null], 'vuelve a claro');
     await page.click('#btn-salir');
     await page.waitForSelector('form[data-form="ingreso"]');
 
@@ -142,8 +160,30 @@ function contiene(real, parte, nombre) {
     await page.click('#instalar-no');
     igual(await visible(), false, 'Ahora no lo cierra');
     await page.reload({ waitUntil: 'load' });
-    await page.evaluate(() => window.dispatchEvent(new Event('beforeinstallprompt')));
+    await page.evaluate(() => {
+      const e = new Event('beforeinstallprompt');
+      e.prompt = () => { window.__cuadros = (window.__cuadros || 0) + 1; };
+      e.userChoice = new Promise(listo => { window.__elegir = listo; });
+      window.dispatchEvent(e);
+    });
     igual(await visible(), false, 'y no vuelve a insistir');
+    const entrar = async pg => {
+      await pg.waitForSelector('form[data-form="ingreso"]');
+      await pg.fill('#in-dni', '30111222');
+      await pg.fill('#in-clave', 'marta-2026');
+      await pg.click('#btn-ingresar');
+      await pg.waitForSelector('.cabecera-app h1');
+      await pg.click('#btn-configuracion');
+      await pg.waitForSelector('.config');
+    };
+    await entrar(page);
+    igual([await visible(), await page.isVisible('#btn-instalar-app')], [false, true], 'pero quien cerró el aviso la puede instalar cuando quiera desde Configuración');
+    contiene(await page.textContent('#instalar-estado'), 'Podés instalarla en este equipo', 'con el mismo texto');
+    await page.click('#btn-instalar-app');
+    igual(await page.evaluate(() => window.__cuadros), 1, 'el botón abre el cuadro de instalación del navegador');
+    await page.evaluate(() => window.__elegir({ outcome: 'dismissed' }));
+    await page.waitForSelector('#btn-instalar-app', { state: 'detached' });
+    contiene(await page.textContent('#instalar-estado'), 'la instalación está en su menú', 'y si la persona lo cierra, queda la explicación de dónde buscarla');
     await ctx.close();
 
     // Aviso en iPhone: no hay botón, se explica el camino
@@ -158,6 +198,10 @@ function contiene(real, parte, nombre) {
     igual((await p2.textContent('#instalar-no')).trim(), 'Entendido', 'y se puede cerrar');
     igual(await p2.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'el aviso no desborda el teléfono');
     await p2.screenshot({ path: path.join(salida, 'instalar-iphone.png') });
+    await p2.click('#instalar-no');
+    await entrar(p2);
+    igual([await p2.evaluate(() => document.getElementById('instalar').hidden), await p2.locator('#btn-instalar-app').count()], [true, 0], 'cerrado el aviso, en Configuración no hay botón Instalar');
+    contiene(await p2.textContent('#instalar-estado'), 'tocá Compartir y elegí Agregar a inicio', 'pero sigue la explicación de cómo instalarla en el iPhone');
     await ios.close();
 
     const chromeIos = await nuevoContexto({ userAgent: safari.replace('Version/18.5', 'CriOS/142.0.0.0') });
@@ -175,6 +219,8 @@ function contiene(real, parte, nombre) {
     const p4 = await comoApp.newPage();
     await p4.goto(URL_SITIO, { waitUntil: 'load' });
     igual(await p4.evaluate(() => document.getElementById('instalar').hidden), true, 'instalada (modo aplicación): no muestra el aviso');
+    await entrar(p4);
+    igual((await p4.textContent('#instalar-estado')).trim(), 'Ya la estás usando instalada en este equipo.', 'y Configuración dice que ya está instalada');
     await comoApp.close();
     const comoAppIos = await nuevoContexto({ userAgent: safari });
     await comoAppIos.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { get: () => true }); });
@@ -208,6 +254,8 @@ function contiene(real, parte, nombre) {
     // Archivos de apoyo para el hosting
     const cabeceras = fs.readFileSync(path.join(carpeta, '_headers'), 'utf8');
     contiene(cabeceras, '/sw.js\n  Cache-Control: no-cache', 'el hosting no deja vieja la versión del service worker');
+    contiene(cabeceras, '/tema.*\n  Cache-Control: public, max-age=31536000, immutable', 'y el archivo de la apariencia se guarda como los demás que llevan huella');
+    igual(fs.readdirSync(carpeta).filter(n => /^tema\.[0-9a-f]{12}\.js$/.test(n)).length, 1, 'un solo archivo de apariencia, con su huella en el nombre');
     contiene(cabeceras, "connect-src 'self' https://", 'la aplicación solo puede hablar con su propio servidor de datos');
     contiene(fs.readFileSync(path.join(carpeta, 'robots.txt'), 'utf8'), 'Disallow: /', 'robots.txt cierra el sitio a buscadores');
     contiene(fs.readFileSync(path.join(carpeta, 'sw.js'), 'utf8'), "const VERSION = '", 'el service worker lleva su versión');

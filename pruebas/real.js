@@ -685,14 +685,19 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await elegirClave(marta2, 'marta-2028');
     await marta2.waitForSelector('.cabecera-app h1');
     igual(await txt(marta2, '.cabecera-app h1'), 'Hola, Marta', 'con la clave inicial entra y elige una nueva');
+    igual(await marta2.locator('#cuenta').innerText().then(t => t.replace(/\s+/g, ' ').trim()), 'Marta Giménez Configuración Salir', 'arriba quedan su nombre, Configuración y Salir');
+    await marta2.click('#btn-configuracion');
+    await marta2.waitForSelector('.config');
     await marta2.click('#btn-cambiar-clave');
-    igual(await txt(marta2, '.acceso h1'), 'Cambiar tu clave', 'después puede cambiarla cuando quiera');
+    igual(await txt(marta2, '.acceso h1'), 'Cambiar tu clave', 'después puede cambiarla cuando quiera, desde Configuración');
     await marta2.click('#btn-cancelar-clave');
-    await marta2.waitForSelector('.cabecera-app h1');
+    await marta2.waitForSelector('.config');
     await marta2.click('#btn-cambiar-clave');
     await elegirClave(marta2, 'marta-2029');
-    await marta2.waitForSelector('.cabecera-app h1');
+    await marta2.waitForSelector('.config');
     igual(srv.M.usuarios.find(u => u.email === '30111222@dni.invalid').clave, 'marta-2029', 'y la clave nueva queda guardada');
+    await marta2.click('#config-volver');
+    await marta2.waitForSelector('.cabecera-app h1');
 
     contiene(await pulsar(adm, filaP('Carla Sosa').locator('button', { hasText: 'Dar de baja' })), 'Persona dada de baja', 'da de baja a Carla');
     contiene(await filaP('Carla Sosa').textContent(), 'De baja', 'que figura de baja, sin borrarse');
@@ -770,6 +775,90 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     const [bajadaNov] = await Promise.all([adm.waitForEvent('download'), adm.click('#btn-planilla')]);
     igual(bajadaNov.suggestedFilename(), 'preliquidacion-2026-11.xlsx', 'y descargar su planilla');
     contiene(leerPlanilla(fs.readFileSync(await bajadaNov.path())).hojas.Referencias.celdas.B2, 'Mes cerrado.', 'que dice que el mes está cerrado');
+
+    /* ---------- Configuración: apariencia, cuenta, instalación y lo que es de la empresa ---------- */
+    const CLARO = 'rgb(238, 241, 246)', OSCURO = 'rgb(14, 19, 29)';
+    const fondo = page => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    const temaPuesto = page => page.evaluate(() => [document.documentElement.getAttribute('data-tema'), localStorage.getItem('plataforma-tema')]);
+    const titulos = page => page.locator('.config .seccion > h2').allTextContents();
+    const nombresEntran = page => page.$$eval('.tema-nombre', l => l.every(e => { const a = e.getBoundingClientRect(), b = e.closest('.tema-tarjeta').getBoundingClientRect(); return a.left >= b.left + 1 && a.right <= b.right - 1; }));
+    await adm.emulateMedia({ colorScheme: 'dark' });
+    await adm.reload({ waitUntil: 'load' });
+    await adm.waitForSelector('.titulo-pagina h1');
+    igual([await fondo(adm), await temaPuesto(adm)], [CLARO, [null, null]], 'con la computadora en modo oscuro, la aplicación se ve en claro');
+    igual(await adm.locator('#cuenta').innerText().then(t => t.replace(/\s+/g, ' ').trim()), 'Estela Funes Configuración Salir', 'Configuración está arriba, al lado de Salir');
+    await adm.click('#btn-configuracion');
+    await adm.waitForSelector('.config');
+    igual([await txt(adm, '.config h1'), await txt(adm, '#config-volver'), await adm.getAttribute('#btn-configuracion', 'aria-current'), await adm.locator('#nav-roles a[aria-current="page"]').count()],
+      ['Configuración', 'Volver a Administración', 'page', 0], 'abre la pantalla de Configuración y sabe a dónde volver');
+    igual(await titulos(adm), ['Apariencia', 'Tu cuenta', 'Instalación', 'De la empresa'], 'administración ve la apariencia, su cuenta, la instalación y lo de la empresa');
+    igual(await adm.locator('.config .seccion', { hasText: 'Tu cuenta' }).locator('.panel p').innerText().then(t => t.replace(/\s+/g, ' ').trim()), 'Estela Funes Administración', 'la cuenta dice quién es y con qué rol');
+    igual(await adm.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados', 'Sedes', 'Personas'], 'lo de la empresa lleva a las pestañas de Administración');
+    igual([await adm.$$eval('.temas input', l => l.map(i => i.value + (i.checked ? ' elegido' : ''))), await adm.$$eval('.tema-muestra', l => l.map(e => getComputedStyle(e).backgroundColor))],
+      [['claro elegido', 'oscuro', 'telefono'], [CLARO, OSCURO, CLARO, OSCURO]], 'tres apariencias, cada una con su muestra');
+    await cap(adm, '24-configuracion');
+    contiene(await txt(adm, '#instalar-estado'), 'la instalación está en su menú', 'si el navegador no ofrece instalarla, explica dónde buscar');
+    igual(await adm.locator('#btn-instalar-app').count(), 0, 'y no muestra un botón que no haría nada');
+    await adm.evaluate(() => {
+      const e = new Event('beforeinstallprompt');
+      e.prompt = () => { window.__pedidos = (window.__pedidos || 0) + 1; };
+      e.userChoice = new Promise(listo => { window.__elegir = listo; });
+      window.dispatchEvent(e);
+    });
+    await adm.waitForSelector('#btn-instalar-app');
+    contiene(await txt(adm, '#instalar-estado'), 'Podés instalarla en este equipo', 'cuando el navegador la ofrece, Configuración muestra el botón para instalarla');
+    await adm.click('#btn-instalar-app');
+    igual(await adm.evaluate(() => window.__pedidos), 1, 'que abre el cuadro de instalación del navegador');
+    await adm.evaluate(() => window.__elegir({ outcome: 'accepted' }));
+    await adm.waitForSelector('#btn-instalar-app', { state: 'detached' });
+    await adm.check('#tema-oscuro');
+    igual([await fondo(adm), await temaPuesto(adm), await adm.isChecked('#tema-oscuro'), await adm.evaluate(() => document.activeElement && document.activeElement.id)],
+      [OSCURO, ['oscuro', 'oscuro'], true, 'tema-oscuro'], 'elegir Oscuro cambia la aplicación en el momento y queda guardado en este equipo');
+    await cap(adm, '25-configuracion-oscuro');
+    await adm.reload({ waitUntil: 'load' });
+    await adm.waitForSelector('.config');
+    igual([await fondo(adm), await adm.isChecked('#tema-oscuro')], [OSCURO, true], 'al volver a abrir sigue en oscuro, y en Configuración');
+    await adm.click('#ir-sedes');
+    await adm.waitForSelector('#adm-sedes[aria-current="true"]');
+    igual([await adm.evaluate(() => location.hash), await txt(adm, '.titulo-pagina h1')], ['#administracion', 'Administración'], 'Sedes abre esa pestaña de Administración');
+    await cap(adm, '26-oscuro-sedes');
+
+    await marta2.reload({ waitUntil: 'load' });
+    await marta2.waitForSelector('.cabecera-app h1');
+    igual([await fondo(marta2), await temaPuesto(marta2)], [CLARO, [null, null]], 'la apariencia es de cada equipo: el teléfono de Marta sigue en claro');
+    await marta2.click('#btn-configuracion');
+    await marta2.waitForSelector('.config');
+    igual([await txt(marta2, '#config-volver'), await titulos(marta2)], ['Volver a Mi jornada', ['Apariencia', 'Tu cuenta', 'Instalación']], 'un colaborador ve la apariencia, su cuenta y la instalación, nada de la empresa');
+    igual([await sinDesborde(marta2), await nombresEntran(marta2)], [true, true], 'Configuración entra en el teléfono');
+    await cap(marta2, '27-configuracion-telefono', { fullPage: true });
+    await marta2.setViewportSize({ width: 320, height: 640 });
+    igual([await sinDesborde(marta2), await nombresEntran(marta2)], [true, true], 'y también en un teléfono angosto');
+    await cap(marta2, '27b-configuracion-angosto');
+    await marta2.setViewportSize({ width: 390, height: 844 });
+    await marta2.emulateMedia({ colorScheme: 'dark' });
+    await marta2.check('#tema-telefono');
+    igual([await fondo(marta2), await temaPuesto(marta2)], [OSCURO, ['telefono', 'telefono']], 'con Automático sigue al teléfono: en modo oscuro, oscuro');
+    await marta2.emulateMedia({ colorScheme: 'light' });
+    igual(await fondo(marta2), CLARO, 'y en modo claro, claro');
+    await marta2.click('#config-volver');
+    await marta2.waitForSelector('.cabecera-app h1');
+    igual(await marta2.evaluate(() => location.hash), '#colaborador', 'y vuelve a su jornada');
+
+    await adm.click('#btn-configuracion');
+    await adm.waitForSelector('.config');
+    await pulsar(adm, '#btn-salir');
+    await adm.waitForSelector('form[data-form="ingreso"]');
+    igual([await adm.evaluate(() => location.hash), await fondo(adm)], ['', OSCURO], 'al salir desde Configuración la dirección queda limpia, y el ingreso respeta la apariencia del equipo');
+    await cap(adm, '28-ingreso-oscuro');
+    await ingresar(adm, '28999111', 'diego-2026');
+    await adm.waitForSelector('.titulo-pagina h1');
+    igual([await txt(adm, '.titulo-pagina h1'), await adm.evaluate(() => location.hash)], ['Supervisión', ''], 'quien ingresa después en ese equipo arranca en su vista');
+    await adm.click('#btn-configuracion');
+    await adm.waitForSelector('.config');
+    igual([await txt(adm, '#config-volver'), await titulos(adm), await adm.isChecked('#tema-oscuro')], ['Volver a Supervisión', ['Apariencia', 'Tu cuenta', 'Instalación'], true],
+      'y su Configuración vuelve a su vista, sin lo de la empresa y con la apariencia que tiene el equipo');
+    await adm.check('#tema-claro');
+    igual([await fondo(adm), await temaPuesto(adm)], [CLARO, [null, null]], 'volver a Claro no deja nada guardado');
 
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   } finally {

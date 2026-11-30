@@ -1,4 +1,4 @@
-:root{
+:root,.tema-muestra.claro{
   /* Idea de layout: barra y reloj de la demo arriba; el colaborador vive en un marco de teléfono y
      supervisión y administración en una columna ancha. El semáforo es siempre una carcasa oscura con luces. */
   --fondo:#EEF1F6; --superficie:#FFFFFF; --tinta:#172033; --tinta-2:#55607A; --linea:#D5DBE7;
@@ -12,8 +12,11 @@
   --r:10px;
   color-scheme:light;
 }
+/* La aplicación se ve en claro salvo que la persona elija otra cosa en Configuración: data-tema="oscuro" la pone en oscuro
+   y data-tema="telefono" la hace seguir al equipo. El atributo lo pone src/tema.js antes de dibujar.
+   Las muestras de Configuración (.tema-muestra) toman cada paleta de estos mismos bloques, para no repetir colores. */
 @media (prefers-color-scheme:dark){
-  :root:not([data-theme="light"]){
+  :root[data-tema="telefono"]{
     --fondo:#0E131D; --superficie:#171E2D; --tinta:#E9EDF6; --tinta-2:#9BA7C0; --linea:#2B354B;
     --accion:#8FA5FF; --accion-tinta:#0E131D; --accion-suave:#1D274A;
     --carcasa:#080B12; --apagada:#283247; --borde-carcasa:#2B354B; --sobre-carcasa:#EEF1F8; --sobre-carcasa-2:#8E9AB5;
@@ -22,7 +25,7 @@
     color-scheme:dark;
   }
 }
-:root[data-theme="dark"]{
+:root[data-tema="oscuro"],.tema-muestra.oscuro{
   --fondo:#0E131D; --superficie:#171E2D; --tinta:#E9EDF6; --tinta-2:#9BA7C0; --linea:#2B354B;
   --accion:#8FA5FF; --accion-tinta:#0E131D; --accion-suave:#1D274A;
   --carcasa:#080B12; --apagada:#283247; --borde-carcasa:#2B354B; --sobre-carcasa:#EEF1F8; --sobre-carcasa-2:#8E9AB5;
@@ -394,6 +397,37 @@ td > .sub{display:block;font-size:13px}
 .form-alta .dias span{height:42px}
 
 
+/* Configuración: apariencia, cuenta, instalación y atajos a lo que es de la empresa */
+.pagina.config{max-width:720px}
+.config .titulo-pagina p{margin-bottom:6px}
+.cuenta .enlace[aria-current="page"]{color:var(--tinta);text-decoration:none}
+.temas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;max-width:520px}
+.temas label{position:relative;display:block;cursor:pointer}
+.temas input{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.tema-tarjeta{display:flex;flex-direction:column;align-items:center;gap:10px;height:100%;padding:10px 8px 12px;background:var(--superficie);border:1.5px solid var(--linea);border-radius:14px}
+.tema-tarjeta::after{content:"";width:20px;height:20px;border-radius:50%;border:1.5px solid var(--tinta-2)}
+.temas label:hover .tema-tarjeta{border-color:var(--tinta-2)}
+.temas input:checked + .tema-tarjeta{border-color:var(--accion);box-shadow:inset 0 0 0 1px var(--accion)}
+.temas input:checked + .tema-tarjeta::after{border-color:var(--accion);background:var(--accion);box-shadow:inset 0 0 0 4px var(--superficie)}
+.temas input:focus-visible + .tema-tarjeta{outline:3px solid var(--accion);outline-offset:2px}
+.tema-nombre{font-weight:600;font-size:15px;text-align:center}
+/* Cada muestra es una pantalla en miniatura: barra, una tarjeta con dos renglones y el semáforo */
+.tema-vista{position:relative;display:block;width:100%;aspect-ratio:8/5;min-height:44px;border:1px solid var(--linea);border-radius:8px;overflow:hidden}
+.tema-muestra{position:absolute;inset:0;background:var(--fondo)}
+.tema-muestra + .tema-muestra{clip-path:polygon(62% 0,100% 0,100% 100%,38% 100%)}
+.tema-muestra::before{content:"";position:absolute;inset:0 0 auto;height:20%;background:var(--superficie);border-bottom:1px solid var(--linea)}
+.tema-muestra i{position:absolute;inset:36% 10% 16%;background:var(--superficie);border:1px solid var(--linea);border-radius:5px}
+.tema-muestra i::before{content:"";position:absolute;left:10%;top:50%;width:36%;height:12px;transform:translateY(-50%);background:linear-gradient(var(--tinta),var(--tinta)) 0 0/100% 4px no-repeat,linear-gradient(var(--tinta-2),var(--tinta-2)) 0 100%/68% 4px no-repeat}
+.tema-muestra i::after{content:"";position:absolute;right:8%;top:50%;width:36%;aspect-ratio:5/2;min-height:8px;transform:translateY(-50%);border:1px solid var(--borde-carcasa);border-radius:999px;background:radial-gradient(circle closest-side at 20% 50%,var(--verde) 58%,transparent 64%),radial-gradient(circle closest-side at 50% 50%,var(--apagada) 58%,transparent 64%),radial-gradient(circle closest-side at 80% 50%,var(--apagada) 58%,transparent 64%),var(--carcasa)}
+.lista-ir li + li{border-top:1px solid var(--linea)}
+.lista-ir a{position:relative;display:flex;flex-direction:column;gap:2px;padding:14px 48px 14px 20px;color:inherit;text-decoration:none}
+.lista-ir a::after{content:"";position:absolute;right:22px;top:50%;width:9px;height:9px;border:solid var(--tinta-2);border-width:2px 2px 0 0;transform:translateY(-50%) rotate(45deg)}
+.lista-ir a:hover b{text-decoration:underline;text-underline-offset:3px}
+.lista-ir b{font-weight:800}
+.lista-ir span{font-size:15px;color:var(--tinta-2)}
+.lista-ir li:first-child a{border-radius:13px 13px 0 0}
+.lista-ir li:last-child a{border-radius:0 0 13px 13px}
+
 /* Versión real: ingreso, cuenta, fichaje con cámara, personas, sedes y pantalla de la sede */
 input[type="password"]{min-height:42px;max-width:100%;background:var(--superficie);border:1.5px solid var(--linea);border-radius:9px;padding:8px 11px;font-weight:400}
 .cuenta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;font-size:15px}
@@ -500,6 +534,12 @@ body.modo-pantalla .acceso{padding:24px 16px;color:var(--tinta)}
   body.real #aviso{bottom:84px}
   .acceso{padding:16px 16px 0}
   .cuenta{width:100%;justify-content:space-between}
+  .cuenta-demo{width:auto;align-self:flex-start}
+  .barra:has(.cuenta-demo) .marca{flex:1 1 0;min-width:0}
+  .barra:has(.cuenta-demo) .roles{order:1}
+  .temas{gap:8px}
+  .tema-tarjeta{padding:8px 6px 10px}
+  .tema-nombre{font-size:14px}
   .pantalla{overflow:visible}
   .tabs{position:sticky;bottom:0}
   .guia,.pagina{padding:24px 16px 0}

@@ -475,7 +475,7 @@ function contiene(real, parte, nombre) {
   await page.goto(archivo + '#colaborador');
   await page.waitForSelector('.telefono');
 
-  // Celular y tema oscuro
+  // Celular
   await page.setViewportSize({ width: 390, height: 844 });
   await cap('19-celular', { fullPage: true });
   igual(await sinDesborde(), true, 'colaborador sin desborde horizontal en celular');
@@ -496,8 +496,57 @@ function contiene(real, parte, nombre) {
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
   igual(await sinDesborde(), true, 'supervisión sin desborde horizontal en celular');
+  // Configuración y apariencia. El equipo está en modo oscuro: la aplicación igual abre en claro.
   await page.setViewportSize({ width: 1320, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(archivo + '#administracion');
+  await page.waitForSelector('.subtabs');
+  const CLARO = 'rgb(238, 241, 246)', OSCURO = 'rgb(14, 19, 29)';
+  const fondo = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const temaPuesto = () => page.evaluate(() => [document.documentElement.getAttribute('data-tema'), localStorage.getItem('plataforma-tema')]);
+  const paleta = () => page.evaluate(() => {
+    const e = getComputedStyle(document.documentElement);
+    return ['--fondo', '--superficie', '--tinta', '--tinta-2', '--linea', '--accion', '--accion-tinta', '--accion-suave', '--carcasa', '--apagada', '--borde-carcasa', '--sobre-carcasa', '--sobre-carcasa-2',
+      '--verde', '--ambar', '--rojo', '--estrella', '--rojo-texto', '--verde-suave', '--ambar-suave', '--rojo-suave'].map(k => e.getPropertyValue(k).trim()).join(' ') + ' ' + e.colorScheme;
+  });
+  const muestras = () => page.$$eval('.tema-muestra', l => l.map(e => getComputedStyle(e).backgroundColor));
+  igual([await fondo(), await temaPuesto()], [CLARO, [null, null]], 'con el equipo en modo oscuro, la aplicación abre en claro');
+  await page.click('#btn-configuracion');
+  await page.waitForSelector('.config');
+  igual([await txt('.config h1'), await txt('#config-volver'), await page.getAttribute('#btn-configuracion', 'aria-current')], ['Configuración', 'Volver a Administración', 'page'], 'Configuración se abre desde la barra y sabe a dónde volver');
+  igual(await page.locator('.roles a[aria-current="page"]').count(), 0, 'en Configuración ninguna vista queda marcada');
+  igual(await page.$$eval('.temas input', l => l.map(i => i.value + (i.checked ? ' elegido' : ''))), ['claro elegido', 'oscuro', 'telefono'], 'ofrece tres apariencias y arranca en claro');
+  igual(await page.$$eval('.tema-nombre', l => l.map(e => e.textContent)), ['Claro', 'Oscuro', 'Automático'], 'con sus nombres');
+  igual(await muestras(), [CLARO, OSCURO, CLARO, OSCURO], 'cada muestra tiene los colores de su apariencia: claro, oscuro y mitad y mitad');
+  igual(await page.locator('.config h2', { hasText: 'Tu cuenta' }).count() + await page.locator('.config h2', { hasText: 'Instalación' }).count(), 0, 'la demo no tiene cuenta ni instalación');
+  const clara = await paleta();
+  await cap('25-configuracion');
+  await page.check('#tema-oscuro');
+  igual([await fondo(), await temaPuesto(), await page.isChecked('#tema-oscuro')], [OSCURO, ['oscuro', 'oscuro'], true], 'elegir Oscuro cambia la aplicación en el momento y queda guardado en el equipo');
+  igual(await page.evaluate(() => document.activeElement && document.activeElement.id), 'tema-oscuro', 'y el foco sigue en la opción elegida');
+  igual(await muestras(), [CLARO, OSCURO, CLARO, OSCURO], 'las muestras no cambian con la apariencia puesta');
+  const oscura = await paleta();
+  igual(oscura === clara, false, 'la paleta oscura es otra');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.config');
+  igual([await fondo(), await page.isChecked('#tema-oscuro'), await txt('#config-volver')], [OSCURO, true, 'Volver a Colaborador'], 'al volver a abrir sigue en oscuro');
+  await cap('22-oscuro-configuracion');
+  const otra = await ctx.newPage();
+  await otra.goto(archivo + '#configuracion', { waitUntil: 'domcontentloaded' });
+  await otra.waitForSelector('.config');
+  await otra.check('#tema-telefono');
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-tema') === 'telefono');
+  igual([await page.isChecked('#tema-telefono'), await temaPuesto()], [true, ['telefono', 'telefono']], 'si la apariencia se cambia en otra pestaña, esta la toma');
+  await otra.close();
+  igual([await fondo(), await paleta() === oscura], [OSCURO, true], 'Automático en un equipo en modo oscuro se ve igual que Oscuro');
+  await page.emulateMedia({ colorScheme: 'light' });
+  igual([await fondo(), await paleta() === clara], [CLARO, true], 'y en un equipo en modo claro, igual que Claro');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.focus('#tema-telefono');
+  await page.keyboard.press('ArrowLeft');
+  igual([await page.isChecked('#tema-oscuro'), await temaPuesto()], [true, ['oscuro', 'oscuro']], 'también se elige con las flechas del teclado');
+
+  // Tema oscuro en las pantallas con más color
   await page.goto(archivo + '#administracion');
   await page.waitForSelector('.subtabs');
   await page.click('#adm-cronograma');
@@ -508,6 +557,41 @@ function contiene(real, parte, nombre) {
   await cap('23-oscuro-feriados');
   await page.click('#adm-preliquidacion');
   await cap('24-oscuro-preliquidacion');
+
+  // De Configuración a lo que es de la empresa, y de vuelta a la vista de la que se vino
+  await page.click('#btn-configuracion');
+  await page.waitForSelector('.config');
+  await page.check('#tema-claro');
+  igual([await fondo(), await temaPuesto(), await paleta() === clara], [CLARO, [null, null], true], 'volver a Claro no deja nada guardado');
+  igual(await page.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados'], 'lo que es de toda la empresa se alcanza desde Configuración');
+  await page.setViewportSize({ width: 1320, height: 500 });
+  await page.evaluate(() => window.scrollTo(0, 400));
+  igual(await page.evaluate(() => window.scrollY > 0), true, 'la página de Configuración quedó desplazada');
+  await page.click('#ir-reglas');
+  await page.waitForSelector('#adm-reglas[aria-current="true"]');
+  igual([await page.evaluate(() => location.hash), await txt('.pagina .seccion h2 >> nth=0'), await page.evaluate(() => window.scrollY)], ['#administracion', 'Reglas del semáforo', 0], 'Reglas abre esa pestaña de Administración desde arriba');
+  await page.setViewportSize({ width: 1320, height: 900 });
+  await page.click('.roles a[href="#supervisor"]');
+  await page.waitForSelector('.roles a[href="#supervisor"][aria-current="page"]');
+  await page.click('#btn-configuracion');
+  await page.waitForSelector('.config');
+  igual(await txt('#config-volver'), 'Volver a Supervisor', 'Configuración recuerda la vista de la que se vino');
+  await page.click('#config-volver');
+  await page.waitForSelector('.roles a[href="#supervisor"][aria-current="page"]');
+  igual([await txt('.titulo-pagina h1'), await page.evaluate(() => location.hash), await page.getAttribute('#btn-configuracion', 'aria-current')], ['Supervisión', '#supervisor', null], 'y vuelve a ella');
+
+  // Configuración en el celular
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(archivo + '#configuracion');
+  await page.waitForSelector('.config');
+  const nombresEntran = () => page.$$eval('.tema-nombre', l => l.every(e => { const a = e.getBoundingClientRect(), b = e.closest('.tema-tarjeta').getBoundingClientRect(); return a.left >= b.left + 1 && a.right <= b.right - 1; }));
+  igual([await sinDesborde(), await nombresEntran()], [true, true], 'configuración sin desborde horizontal en celular');
+  await cap('26-celular-configuracion', { fullPage: true });
+  await page.setViewportSize({ width: 320, height: 640 });
+  igual([await sinDesborde(), await nombresEntran()], [true, true], 'y en un teléfono angosto también entra');
+  await page.goto(archivo + '#colaborador');
+  await page.waitForSelector('.telefono');
+  igual(await sinDesborde(), true, 'la barra con Configuración no desborda en un teléfono angosto');
 
   await browser.close();
   if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }

@@ -14,7 +14,7 @@ De las mismas fuentes salen dos versiones:
 
 | Carpeta | Contenido |
 | --- | --- |
-| `src/` | Las fuentes: plantilla, estilos, reglas (`logica.js`), la planilla de Excel (`planilla.js`), pantallas (`vistas.js`), todo lo que habla con el servidor (`real.js`) y lo que hace instalable al sitio (`sitio.js`, `sw.js`, `manifest.webmanifest`, tipografía). |
+| `src/` | Las fuentes: plantilla, estilos, reglas (`logica.js`), la planilla de Excel (`planilla.js`), pantallas (`vistas.js`), todo lo que habla con el servidor (`real.js`), la apariencia elegida en cada equipo (`tema.js`) y lo que hace instalable al sitio (`sitio.js`, `sw.js`, `manifest.webmanifest`, tipografía). |
 | `sitio/` | La versión real, lista para publicar. La genera `armar.py`: no se edita a mano. |
 | `supabase/` | La base de datos: `migraciones/` (tablas y funciones, en orden), `pruebas/` y `config.json` (dirección del proyecto y llave pública). En `functions/ubicacion/`, la función que convierte el enlace de Compartir de Google Maps en coordenadas. |
 | `pruebas/` | Pruebas automáticas de las reglas, de la demo, de la versión real y de la instalación, y el servidor de pruebas. |
@@ -102,6 +102,17 @@ Por hora, el importe son las horas por el valor hora, más el recargo de feriado
 parte que le toca si la asignación no cubre todo el mes) y avanza con las horas cumplidas: sirve de control, la
 liquidación va según convenio. Los minutos de menos dentro de la tolerancia no se descuentan, y la hora extra figura
 en horas, sin importe, hasta que se defina su valor.
+
+## Configuración y apariencia
+
+**Configuración** está en la barra de arriba, al lado de Salir, para todas las personas:
+
+- **Apariencia**: Claro, Oscuro o Automático (igual que el teléfono o la computadora). La aplicación abre en claro
+  aunque el equipo esté en modo oscuro. Lo que se elige queda guardado en ese equipo, no en la cuenta: en otro
+  teléfono se elige de nuevo.
+- **Tu cuenta**: nombre, rol y Cambiar clave.
+- **Instalación**: cómo instalarla en ese equipo, con el botón Instalar cuando el navegador lo ofrece.
+- **De la empresa**, solo para administración: accesos a Reglas, Feriados, Sedes y Personas.
 
 ## Seguridad
 

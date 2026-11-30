@@ -15,3 +15,5 @@
   Cache-Control: public, max-age=31536000, immutable
 /qr.*
   Cache-Control: public, max-age=31536000, immutable
+/tema.*
+  Cache-Control: public, max-age=31536000, immutable

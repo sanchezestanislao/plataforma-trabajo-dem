@@ -27,17 +27,27 @@
     if (caja) caja.hidden = true;
     if (recordar) { try { localStorage.setItem(CLAVE_NO, '1'); } catch (e) { /* sin almacenamiento, vuelve a aparecer la próxima vez */ } }
   }
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedido = e; mostrar('android'); });
-  window.addEventListener('appinstalled', () => { pedido = null; ocultar(false); });
-  if (si) si.addEventListener('click', () => {
-    if (!pedido) return;
-    pedido.prompt();
-    pedido.userChoice.then(() => { pedido = null; ocultar(false); }).catch(() => { /* la persona cerró el cuadro */ });
-  });
-  if (no) no.addEventListener('click', () => ocultar(true));
   const ua = navigator.userAgent || '';
   const esIos = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (esIos) mostrar(/safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua) ? 'ios' : 'ios-otro');
+  const modoIos = /safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua) ? 'ios' : 'ios-otro';
+  /* Configuración muestra lo mismo que la franja de arriba, también cuando la persona ya la cerró. */
+  const alCambiar = () => { if (document.getElementById('instalar-estado') && typeof render === 'function') render(); };
+  function instalar() {
+    if (!pedido) return false;
+    pedido.prompt();
+    pedido.userChoice.then(() => { pedido = null; ocultar(false); alCambiar(); }).catch(() => { /* la persona cerró el cuadro */ });
+    return true;
+  }
+  window.instalacion = {
+    /* 'instalada', 'lista' (el navegador ya ofrece instalarla), 'ios', 'ios-otro' o 'manual' */
+    modo: () => (instalada() ? 'instalada' : pedido ? 'lista' : esIos ? modoIos : 'manual'),
+    pedir: instalar
+  };
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedido = e; mostrar('android'); alCambiar(); });
+  window.addEventListener('appinstalled', () => { pedido = null; ocultar(false); alCambiar(); });
+  if (si) si.addEventListener('click', instalar);
+  if (no) no.addEventListener('click', () => ocultar(true));
+  if (esIos) mostrar(modoIos);
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('sw.js').catch(() => { /* sin service worker la web funciona igual, pero necesita conexión */ });

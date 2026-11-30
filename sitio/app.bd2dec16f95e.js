@@ -1405,6 +1405,8 @@ function alIngreso(mensaje) {
   S = null;
   fase = 'ingreso';
   R.error = mensaje || '';
+  /* Quien ingrese después arranca en su vista, no en la Configuración que dejó abierta quien salió. */
+  if (location.hash === '#configuracion') { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* queda la dirección como estaba */ } }
 }
 
 /* ---------- Estado ---------- */
@@ -1669,9 +1671,31 @@ function dibujarCabecera() {
   nav.hidden = rs.length < 2;
   nav.innerHTML = rs.map(x => '<a href="#' + x + '"' + (x === r ? ' aria-current="page"' : '') + '>' + nombres[x] + '</a>').join('');
   cuenta.innerHTML = '<span class="cuenta-nombre">' + esc(nombreCompleto(S.yo)) + '</span>' +
-    '<button class="enlace" type="button" data-a="cambiar-clave" id="btn-cambiar-clave">Cambiar clave</button>' +
+    '<a class="enlace" href="#configuracion" id="btn-configuracion"' + (r === 'configuracion' ? ' aria-current="page"' : '') + '>Configuración</a>' +
     '<button class="enlace" type="button" data-a="salir" id="btn-salir">Salir</button>';
 }
+
+/* ---------- Configuración: la cuenta y la instalación en este equipo ---------- */
+
+function cuentaConfigHtml() {
+  return '<section class="seccion"><h2>Tu cuenta</h2><div class="panel relleno linea-flex">' +
+    '<p><span class="nombre">' + esc(nombreCompleto(S.yo)) + '</span><br><span class="sub">' + ROLES[S.yo.rol] + '</span></p>' +
+    '<div class="botones"><button class="btn" type="button" data-a="cambiar-clave" id="btn-cambiar-clave">Cambiar clave</button></div></div></section>';
+}
+/* Qué puede hacer este equipo con la instalación lo sabe src/sitio.js. */
+function instalarConfigHtml() {
+  const modo = window.instalacion ? window.instalacion.modo() : 'manual';
+  const texto = {
+    instalada: 'Ya la estás usando instalada en este equipo.',
+    lista: 'Podés instalarla en este equipo y abrirla desde su ícono, como cualquier aplicación.',
+    ios: 'Para instalarla en el iPhone, tocá Compartir y elegí Agregar a inicio.',
+    'ios-otro': 'Para instalarla en el iPhone, abrila en Safari, tocá Compartir y elegí Agregar a inicio.',
+    manual: 'Si tu navegador lo permite, la instalación está en su menú: buscá «Instalar aplicación» o «Agregar a la pantalla principal».'
+  }[modo];
+  return '<section class="seccion"><h2>Instalación</h2><div class="panel relleno linea-flex"><p id="instalar-estado">' + texto + '</p>' +
+    (modo === 'lista' ? '<div class="botones"><button class="btn primario" type="button" data-a="instalar-app" id="btn-instalar-app">Instalar</button></div>' : '') + '</div></section>';
+}
+
 /* vistas.js la llama antes de dibujar: resuelve las pantallas que no dependen del estado. */
 function antesDeDibujar() {
   if (fase === 'pantalla') { dibujarPantalla(); return false; }
@@ -2175,6 +2199,7 @@ function clicReal(b) {
   if (a === 'cancelar-clave') { fase = 'app'; R.claveVoluntaria = false; R.error = ''; render(); return true; }
   if (!S) return true;
   if (a === 'cambiar-clave') { fase = 'clave'; R.claveVoluntaria = true; R.error = ''; render(); return true; }
+  if (a === 'instalar-app') { if (window.instalacion) window.instalacion.pedir(); return true; }
   if (a === 'entrada') { abrirFichaje('entrada'); return true; }
   if (a === 'fichaje-cancelar') { cerrarCamara(); S.ui.fichaje = null; render(); return true; }
   if (a === 'fichaje-reintentar') { buscarUbicacion(); enviarFichaje('', 'ubicacion'); return true; }
@@ -2581,7 +2606,8 @@ async function arrancarReal() {
     fase = r.red ? 'sin-red' : r.ok && r.dato && r.dato.instalada === false ? 'instalar' : 'ingreso';
   }
   if (fase === 'app') {
-    if (rutasPermitidas().indexOf(location.hash.replace('#', '')) < 0) { try { history.replaceState(null, '', '#' + rutaInicial()); } catch (e) { /* queda la ruta por defecto */ } }
+    const h = location.hash.replace('#', '');
+    if (h !== 'configuracion' && rutasPermitidas().indexOf(h) < 0) { try { history.replaceState(null, '', '#' + rutaInicial()); } catch (e) { /* queda la ruta por defecto */ } }
     programarSondeo();
   }
   render();
@@ -2661,8 +2687,27 @@ function aviso(t) {
 }
 function ruta() {
   const h = location.hash.replace('#', '');
+  if (h === 'configuracion') return h;
   if (REAL) { const p = rutasPermitidas(); return p.indexOf(h) >= 0 ? h : rutaInicial(); }
   return RUTAS.indexOf(h) >= 0 ? h : 'colaborador';
+}
+
+/* ---------- Apariencia ---------- */
+
+const CLAVE_TEMA = 'plataforma-tema';
+const TEMAS = [['claro', 'Claro'], ['oscuro', 'Oscuro'], ['telefono', 'Automático']];
+/* La apariencia que está puesta. La dice el atributo que src/tema.js deja en la página al abrir: sin atributo es claro. */
+function temaActual() {
+  const t = document.documentElement.getAttribute('data-tema');
+  return t === 'oscuro' || t === 'telefono' ? t : 'claro';
+}
+function aplicarTema(t) {
+  if (t === 'oscuro' || t === 'telefono') document.documentElement.setAttribute('data-tema', t); else document.documentElement.removeAttribute('data-tema');
+}
+/* Cambia la apariencia y la deja guardada en este equipo. Claro es lo que vale sin nada guardado. */
+function ponerTema(t) {
+  aplicarTema(t);
+  try { if (temaActual() === 'claro') localStorage.removeItem(CLAVE_TEMA); else localStorage.setItem(CLAVE_TEMA, t); } catch (e) { /* sin almacenamiento, vale hasta cerrar la página */ }
 }
 
 /* ---------- Piezas compartidas ---------- */
@@ -3630,6 +3675,43 @@ function descargarPlanilla() {
   return nombre;
 }
 
+/* ---------- Configuración ---------- */
+
+/* La última vista que se dibujó sin contar Configuración: a esa se vuelve desde ahí. */
+let rutaPrevia = null;
+/* La que está dibujada ahora: al pasar a otra, la página arranca desde arriba. */
+let rutaDibujada = null;
+
+/* Una pantalla en miniatura con los colores de cada apariencia. La de Automático muestra mitad y mitad. */
+function muestraTema(t) {
+  const una = x => '<span class="tema-muestra ' + x + '"><i></i></span>';
+  return '<span class="tema-vista" aria-hidden="true">' + (t === 'telefono' ? una('claro') + una('oscuro') : una(t)) + '</span>';
+}
+function vistaConfig() {
+  const t = temaActual();
+  /* En el sitio publicado, la vista anterior puede ser de otra persona que usó este equipo: solo vale si esta también la tiene. */
+  const volver = REAL ? (rutasPermitidas().indexOf(rutaPrevia) >= 0 ? rutaPrevia : rutaInicial()) : rutaPrevia || 'colaborador';
+  const vistas = REAL ? { colaborador: 'Mi jornada', supervisor: 'Supervisión', administracion: 'Administración' } : { colaborador: 'Colaborador', supervisor: 'Supervisor', administracion: 'Administración' };
+  const temas = TEMAS.map(x => '<label><input type="radio" name="tema" value="' + x[0] + '" id="tema-' + x[0] + '"' + (x[0] === t ? ' checked' : '') + '>' +
+    '<span class="tema-tarjeta">' + muestraTema(x[0]) + '<span class="tema-nombre">' + x[1] + '</span></span></label>').join('');
+  const destinos = [
+    ['reglas', 'Reglas', 'Tolerancias del semáforo, topes de horas por día y tiempo entre sedes'],
+    ['feriados', 'Feriados', 'Calendario y recargo para el pago por hora'],
+    ['sedes', 'Sedes', 'Ubicación, forma de fichar y pantallas'],
+    ['personas', 'Personas', 'Altas, roles, claves y teléfonos']
+  ].filter(d => ADMIN_TABS.some(x => x[0] === d[0]));
+  const empresa = REAL && S.yo.rol !== 'admin' ? '' :
+    '<section class="seccion"><h2>De la empresa</h2><p class="bajada">Lo que vale para todo el equipo se configura en Administración.</p>' +
+    '<ul class="panel lista-ir">' + destinos.map(d => '<li><a href="#administracion" data-a="ir-admin" data-tab="' + d[0] + '" id="ir-' + d[0] + '"><b>' + d[1] + '</b><span>' + d[2] + '</span></a></li>').join('') + '</ul></section>';
+  return '<div class="pagina config">' +
+    '<div class="titulo-pagina"><p><a class="enlace" href="#' + volver + '" id="config-volver">Volver a ' + vistas[volver] + '</a></p><h1>Configuración</h1></div>' +
+    '<section class="seccion"><h2 id="config-apariencia">Apariencia</h2><p class="bajada">Elegí cómo se ve la aplicación. Queda guardado en este equipo: en otro teléfono o computadora se elige de nuevo.</p>' +
+      '<div class="temas" role="radiogroup" aria-labelledby="config-apariencia">' + temas + '</div>' +
+      '<p class="ayuda">Automático usa el modo claro u oscuro que tenga puesto este equipo.</p></section>' +
+    (REAL ? cuentaConfigHtml() + instalarConfigHtml() : '') + empresa +
+  '</div>';
+}
+
 /* ---------- Dibujo ---------- */
 
 function render() {
@@ -3641,11 +3723,14 @@ function render() {
   if (!REAL) {
     $('#reloj-fecha').textContent = cap(fechaLarga(S.hoy));
     $('#reloj-hora').value = hm(S.ahora);
-    document.querySelectorAll('.roles a').forEach(a => {
+    document.querySelectorAll('.roles a, #btn-configuracion').forEach(a => {
       if (a.getAttribute('href') === '#' + r) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
   }
-  $('#vista').innerHTML = r === 'supervisor' ? vistaSupervisor() : r === 'administracion' ? vistaAdmin() : vistaColab();
+  $('#vista').innerHTML = r === 'configuracion' ? vistaConfig() : r === 'supervisor' ? vistaSupervisor() : r === 'administracion' ? vistaAdmin() : vistaColab();
+  if (r !== 'configuracion') rutaPrevia = r;
+  if (rutaDibujada && rutaDibujada !== r) { try { window.scrollTo(0, 0); } catch (e) { /* sin desplazamiento */ } }
+  rutaDibujada = r;
   const sc2 = $('#pantalla');
   if (sc2) sc2.scrollTop = S.ui.arriba ? 0 : top;
   S.ui.arriba = false;
@@ -3729,6 +3814,7 @@ document.addEventListener('click', ev0 => {
   else if (a === 'deshacer') { deshacer(S, b.dataset.b); aviso('Resolución deshecha.'); }
   else if (a === 'quitar-aviso') quitarAviso(S, b.dataset.id);
   else if (a === 'admin') { S.ui.admin = b.dataset.tab; S.ui.errores = {}; }
+  else if (a === 'ir-admin') { S.ui.admin = b.dataset.tab; S.ui.errores = {}; guardar(); return; } /* es un enlace: la dirección cambia sola y ahí se dibuja */
   else if (a === 'sede-grilla') S.ui.sedeGrilla = b.dataset.sede;
   else if (a === 'semana') { const n = Number(b.dataset.d); S.ui.semana = n ? sumarDias(S.ui.semana || lunesDe(S.hoy), n) : lunesDe(S.hoy); }
   else if (a === 'ver-hueco') { S.ui.sedeGrilla = b.dataset.sede; S.ui.semana = lunesDe(b.dataset.f); S.ui.admin = 'cronograma'; subir = true; }
@@ -3756,6 +3842,7 @@ document.addEventListener('change', ev0 => {
   const t = ev0.target;
   if (!S || !t || !t.dataset) return;
   const ds = t.dataset;
+  if (t.name === 'tema') { if (t.checked) { ponerTema(t.value); render(); } return; }
   if (REAL && cambioReal(t)) return;
   if (t.id === 'reloj-hora') { ponerHora(aMin(t.value)); return; }
   if (t.id === 'sel-colab') { elegirColab(S, t.value); limpiarColab(); render(); return; }
@@ -3866,6 +3953,12 @@ document.addEventListener('submit', ev0 => {
 });
 
 window.addEventListener('hashchange', render);
+/* Si la apariencia se cambió en otra pestaña de este equipo, esta la toma. */
+window.addEventListener('storage', e => {
+  if (e.key !== CLAVE_TEMA) return;
+  aplicarTema(e.newValue);
+  if (S && document.getElementById('tema-' + temaActual())) render();
+});
 
 /* ---------- Arranque ---------- */
 
@@ -3914,17 +4007,27 @@ else {
     if (caja) caja.hidden = true;
     if (recordar) { try { localStorage.setItem(CLAVE_NO, '1'); } catch (e) { /* sin almacenamiento, vuelve a aparecer la próxima vez */ } }
   }
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedido = e; mostrar('android'); });
-  window.addEventListener('appinstalled', () => { pedido = null; ocultar(false); });
-  if (si) si.addEventListener('click', () => {
-    if (!pedido) return;
-    pedido.prompt();
-    pedido.userChoice.then(() => { pedido = null; ocultar(false); }).catch(() => { /* la persona cerró el cuadro */ });
-  });
-  if (no) no.addEventListener('click', () => ocultar(true));
   const ua = navigator.userAgent || '';
   const esIos = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (esIos) mostrar(/safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua) ? 'ios' : 'ios-otro');
+  const modoIos = /safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua) ? 'ios' : 'ios-otro';
+  /* Configuración muestra lo mismo que la franja de arriba, también cuando la persona ya la cerró. */
+  const alCambiar = () => { if (document.getElementById('instalar-estado') && typeof render === 'function') render(); };
+  function instalar() {
+    if (!pedido) return false;
+    pedido.prompt();
+    pedido.userChoice.then(() => { pedido = null; ocultar(false); alCambiar(); }).catch(() => { /* la persona cerró el cuadro */ });
+    return true;
+  }
+  window.instalacion = {
+    /* 'instalada', 'lista' (el navegador ya ofrece instalarla), 'ios', 'ios-otro' o 'manual' */
+    modo: () => (instalada() ? 'instalada' : pedido ? 'lista' : esIos ? modoIos : 'manual'),
+    pedir: instalar
+  };
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedido = e; mostrar('android'); alCambiar(); });
+  window.addEventListener('appinstalled', () => { pedido = null; ocultar(false); alCambiar(); });
+  if (si) si.addEventListener('click', instalar);
+  if (no) no.addEventListener('click', () => ocultar(true));
+  if (esIos) mostrar(modoIos);
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('sw.js').catch(() => { /* sin service worker la web funciona igual, pero necesita conexión */ });

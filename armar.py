@@ -82,6 +82,8 @@ CABECERAS = """/*
   Cache-Control: public, max-age=31536000, immutable
 /qr.*
   Cache-Control: public, max-age=31536000, immutable
+/tema.*
+  Cache-Control: public, max-age=31536000, immutable
 """
 
 FONDO, APAGADA, VERDE = "#1A2233", "#35425F", "#27B56C"
@@ -114,6 +116,7 @@ def icono(lado, margen, redondeado):
 def armar_demo():
     html = poner(plantilla(False), {
         "<!--CABEZA-->\n": "", "<!--INSTALAR-->\n": "", "<!--GUION-->\n": "", "<!--/GUION-->\n": "",
+        "<!--TEMA-->": "<script>\n" + leer("tema.js") + "</script>",
         "/*ESTILOS*/": leer("estilos.css"), "/*LOGICA*/": leer("logica.js") + "\n" + leer("planilla.js"), "/*VISTAS*/": leer("vistas.js"),
     })
     (raiz / "index.html").write_text(html, encoding="utf-8")
@@ -124,8 +127,13 @@ def armar_sitio():
     servidor = json.loads((raiz / "supabase" / "config.json").read_text(encoding="utf-8"))
     assert servidor["url"].startswith("https://") and servidor["clave"].startswith("sb_publishable_"), "config.json: solo la llave pública"
     (sitio / "iconos").mkdir(parents=True, exist_ok=True)
-    for viejo in list(sitio.glob("app.*.js")) + list(sitio.glob("qr.*.js")):
+    for viejo in list(sitio.glob("app.*.js")) + list(sitio.glob("qr.*.js")) + list(sitio.glob("tema.*.js")):
         viejo.unlink()
+
+    # La apariencia elegida se aplica antes de dibujar. Va en un archivo aparte porque el sitio no admite código dentro de la página.
+    tema = leer("tema.js")
+    nombre_tema = "tema." + huella(tema) + ".js"
+    (sitio / nombre_tema).write_text(tema, encoding="utf-8")
 
     # El generador de QR va aparte: solo lo cargan la pantalla de la sede y administración.
     qr = leer("terceros/qrcode-generator.js")
@@ -137,7 +145,8 @@ def armar_sitio():
     nombre_app = "app." + huella(app) + ".js"
     (sitio / nombre_app).write_text(app, encoding="utf-8")
 
-    html = poner(plantilla(True), {"<!--CABEZA-->": CABEZA, "<!--INSTALAR-->": INSTALAR, "/*ESTILOS*/": leer("estilos.css")})
+    html = poner(plantilla(True), {"<!--CABEZA-->": CABEZA, "<!--INSTALAR-->": INSTALAR, "/*ESTILOS*/": leer("estilos.css"),
+                                   "<!--TEMA-->": '<script src="' + nombre_tema + '"></script>'})
     html, n = re.subn(r"<!--GUION-->.*?<!--/GUION-->", '<script src="' + nombre_app + '"></script>', html, flags=re.S)
     assert n == 1 and "<script>" not in html
     viejo = "<title>Prototipo de fichaje y jornadas</title>"
@@ -171,8 +180,8 @@ def armar_sitio():
         assert not faltan, "Instalá Pillow (pip install pillow) para generar los íconos: " + ", ".join(faltan)
         print("aviso: sin Pillow, se conservan los íconos existentes")
 
-    base = ["./", nombre_app, nombre_qr, "manifest.webmanifest", "tipografia/" + fuentes[0]] + ["iconos/" + n for n in iconos]
-    rutas = [sitio / "index.html", sitio / nombre_app, sitio / nombre_qr, sitio / "manifest.webmanifest", sitio / "tipografia" / fuentes[0]] + [sitio / "iconos" / n for n in iconos]
+    base = ["./", nombre_app, nombre_qr, nombre_tema, "manifest.webmanifest", "tipografia/" + fuentes[0]] + ["iconos/" + n for n in iconos]
+    rutas = [sitio / "index.html", sitio / nombre_app, sitio / nombre_qr, sitio / nombre_tema, sitio / "manifest.webmanifest", sitio / "tipografia" / fuentes[0]] + [sitio / "iconos" / n for n in iconos]
     version = huella(*[r.read_bytes() for r in rutas])
     sw = leer("sw.js")
     assert sw.count("__VERSION__") == 1 and sw.count("__BASE__") == 1
