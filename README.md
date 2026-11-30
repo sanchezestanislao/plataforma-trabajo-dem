@@ -74,6 +74,14 @@ no deja usar la cámara ni la ubicación, ni instalar la aplicación.
 4. En cada sede que use pantalla: Administración pide un código de vinculación, y en la tablet o computadora de la
    sede se abre el sitio terminado en `#pantalla` y se escribe ese código.
 
+## Cómo se vincula la pantalla de una sede
+
+En Administración, pestaña Sedes, la sede tiene que estar en «QR que cambia» (una sede con QR impreso o solo ubicación
+se pasa con el botón «Pasar a QR que cambia»). «Vincular una pantalla» muestra un QR y un código de ocho números que
+valen 15 minutos. En la tablet o computadora que queda en la sede se abre la cámara y se apunta a ese QR: se abre la
+pantalla de la sede con el código puesto, se le pone un nombre y se toca Vincular. Sin cámara, se entra a la dirección
+del sitio terminada en `#pantalla` y se escribe el código.
+
 ## Cómo se verifica un fichaje
 
 Cada sede elige una de tres formas:
@@ -103,6 +111,19 @@ parte que le toca si la asignación no cubre todo el mes) y avanza con las horas
 liquidación va según convenio. Los minutos de menos dentro de la tolerancia no se descuentan, y la hora extra figura
 en horas, sin importe, hasta que se defina su valor.
 
+## Cronograma del colaborador
+
+La pestaña Cronograma muestra la semana de cada persona: los turnos que ya pasaron con su luz del semáforo y los que
+vienen en gris, según sus asignaciones. Si en la semana llegó tarde dos días (se cambia en Reglas), ve una advertencia,
+y supervisión también la ve en su pantalla.
+
+## Sueldos
+
+En Administración, pestaña Sueldos: el convenio, sus categorías con el básico y el no remunerativo, la regla de
+antigüedad y la de presentismo, y la categoría y la fecha de ingreso de cada persona. La preliquidación suma a cada
+persona con categoría su antigüedad y su presentismo (que se pierde con las faltas o llegadas tarde que diga la regla),
+y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerativo se guarda, pero todavía no se suma.
+
 ## Configuración y apariencia
 
 **Configuración** está en la barra de arriba, al lado de Salir, para todas las personas:
@@ -112,7 +133,7 @@ en horas, sin importe, hasta que se defina su valor.
   teléfono se elige de nuevo.
 - **Tu cuenta**: nombre, rol y Cambiar clave.
 - **Instalación**: cómo instalarla en ese equipo, con el botón Instalar cuando el navegador lo ofrece.
-- **De la empresa**, solo para administración: accesos a Reglas, Feriados, Sedes y Personas.
+- **De la empresa**, solo para administración: accesos a Reglas, Feriados, Sueldos, Sedes y Personas.
 
 ## Seguridad
 
@@ -134,6 +155,8 @@ en horas, sin importe, hasta que se defina su valor.
 - Preliquidación de meses anteriores al último cerrado, y carga manual de horas por supervisión.
 - Definiciones del negocio: liquidación de lo fijo según convenio, valor de la hora extra, descuento por inasistencia
   y pago del traslado entre sedes. Y confirmar las reglas de la preliquidación que hoy están en uso.
+- Cargar el convenio de SOTELSYM (CCT 144/90) y ajustar con él la antigüedad, el presentismo, lo no remunerativo y la
+  jornada parcial.
 
 ## Licencias de terceros
 

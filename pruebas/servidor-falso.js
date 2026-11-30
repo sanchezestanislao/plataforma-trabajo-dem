@@ -31,9 +31,9 @@ function crear(opciones) {
   const carpeta = o.carpeta || path.join(raiz, 'sitio');
   const M = {
     desfase: 0, caido: false, pedidos: [], enlaces: {}, lectorCerrado: false,
-    config: { p: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30, recFeriado: 100, recNoLab: 0 }, ref: { hora: 0, fijo: 0 }, clave_inicial: null, instalacion_hash: null, instalacion_vence: 0, generado_hasta: null, asegurado: null },
+    config: { p: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30, recFeriado: 100, recNoLab: 0, advertencia: 2 }, sueldos: {}, ref: { hora: 0, fijo: 0 }, clave_inicial: null, instalacion_hash: null, instalacion_vence: 0, generado_hasta: null, asegurado: null },
     usuarios: [], llaves: {}, renovables: {},
-    personas: [], sedes: [], pantallas: [], vinculos: [], asignaciones: [], franjas: [], licencias: [],
+    personas: [], sedes: [], pantallas: [], vinculos: [], asignaciones: [], franjas: [], licencias: [], categorias: [],
     feriados: L.CALENDARIO.map(x => ({ f: x.f, nombre: x.nombre, tipo: x.tipo, nota: x.nota || '', propio: false })),
     jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], bitacora: [], avisos: [], cambios: [],
     sig: 0
@@ -168,7 +168,8 @@ function crear(opciones) {
         if (!admin) return base;
         const tel = M.dispositivos.filter(d => d.persona_id === p.id && d.estado === 'registrado').sort((a, b) => a.alta - b.alta)[0];
         return Object.assign(base, { dni: p.dni, acceso: p.debe_cambiar_clave ? 'pendiente' : 'activo', uso: p.ultimo_uso == null ? null : fechaDe(p.ultimo_uso),
-          tel: tel ? { nombre: tel.nombre, desde: fechaDe(tel.alta) } : null, telOtros: M.dispositivos.filter(d => d.persona_id === p.id && d.estado === 'otro').length });
+          tel: tel ? { nombre: tel.nombre, desde: fechaDe(tel.alta) } : null, telOtros: M.dispositivos.filter(d => d.persona_id === p.id && d.estado === 'otro').length,
+          cat: p.categoria_id == null ? null : String(p.categoria_id), ingreso: p.ingreso || null });
       });
     e.asigs = M.asignaciones.filter(a => staff || a.persona_id === r.id).map(a => ({ id: String(a.id), c: String(a.persona_id), sede: String(a.sede_id), dias: a.dias.slice(), ti: a.ti, tf: a.tf,
       modalidad: a.modalidad, valor: admin ? a.valor : 0, activa: a.activa, desde: a.desde, hasta: a.hasta }));
@@ -194,7 +195,13 @@ function crear(opciones) {
         .map(m => Object.assign({ id: String(m.id), j: String(m.jornada_id), c: String(m.persona_id), sede: String(jornada(m.jornada_id).sede_id), tipo: m.tipo, geo: m.geo,
           dist: m.distancia_m == null ? null : Math.round(m.distancia_m), tel: m.dispositivo, con: m.comparte_con == null ? null : String(m.comparte_con) }, cuando(m.momento)));
     } else { e.bitacora = []; e.avisos = []; e.marcas = []; }
-    if (admin) e.claveInicial = M.config.clave_inicial != null;
+    if (admin) {
+      e.claveInicial = M.config.clave_inicial != null;
+      e.sueldos = M.config.sueldos;
+      e.categorias = M.categorias.filter(k => k.activa)
+        .sort((a, b) => (a.codigo < b.codigo ? -1 : a.codigo > b.codigo ? 1 : a.nombre.localeCompare(b.nombre, 'es') || a.id - b.id))
+        .map(k => ({ id: String(k.id), codigo: k.codigo, nombre: k.nombre, basico: k.basico, noRem: k.no_rem }));
+    }
     return e;
   }
   const conEstado = (r, extra) => Object.assign({ ok: true }, extra || {}, { estado: estadoDe(r) });
@@ -493,6 +500,60 @@ function crear(opciones) {
     M.avisos = M.avisos.sort((x, y) => y.id - x.id).slice(0, 20);
     cambio(r, 'aplicar', p);
     asegurar(true);
+    return conEstado(r);
+  };
+  const fechaValida = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + 'T00:00:00Z')) && new Date(Date.parse(v + 'T00:00:00Z')).toISOString().slice(0, 10) === v;
+  const pesosValidos = v => /^\d{1,10}$/.test(v) && Number(v) <= 1e9;
+  const textoDe = v => (v == null ? '' : String(v));
+  function sueldosValidos(p) {
+    const convenio = textoDe(p.convenio).trim(), desde = textoDe(p.escalaDesde), antig = textoDe(p.antiguedad), monto = textoDe(p.presMonto), faltas = textoDe(p.presFaltas), tardes = textoDe(p.presTardes);
+    if (convenio.length > 80) error('Escribí el nombre del convenio en menos de 80 letras.');
+    if (desde && !fechaValida(desde)) error('Elegí una fecha válida.');
+    if (antig && !(/^\d{1,2}(\.\d{1,2})?$/.test(antig) && Number(antig) <= 10)) error('Usá un porcentaje entre 0 y 10.');
+    if (monto && !pesosValidos(monto)) error('Escribí el monto en pesos, sin centavos.');
+    const entre = v => /^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 31;
+    if ((faltas && !entre(faltas)) || (tardes && !entre(tardes))) error('Usá un número entre 1 y 31, o dejalo vacío.');
+    return { convenio: convenio, escalaDesde: desde, antiguedad: antig ? Number(antig) : null, presMonto: monto ? Number(monto) : null, presFaltas: faltas ? Number(faltas) : null, presTardes: tardes ? Number(tardes) : null };
+  }
+  F.admin_sueldos = (uid, a) => {
+    const r = exigir(uid, 'admin'), p = a.p || {};
+    const quitar = (p.categoriasQuitar || []).map(entero);
+    if (p.reglas && typeof p.reglas === 'object' && 'advertencia' in p.reglas) {
+      const v = textoDe(p.reglas.advertencia);
+      if (!(/^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 7)) error('Usá un número entre 1 y 7.');
+      M.config.p = Object.assign({}, M.config.p, { advertencia: Number(v) });
+    }
+    if (p.sueldos && typeof p.sueldos === 'object') M.config.sueldos = sueldosValidos(p.sueldos);
+    for (const x of p.categorias || []) {
+      const codigo = textoDe(x.codigo).trim().toUpperCase(), nombre = textoDe(x.nombre).trim(), basico = textoDe(x.basico), noRem = textoDe(x.noRem), id = entero(x.id);
+      if (!nombre) error('Escribí el nombre de la categoría.');
+      if (nombre.length > 60 || codigo.length > 12) error('El código o el nombre de la categoría es demasiado largo.');
+      if ((basico && !pesosValidos(basico)) || (noRem && !pesosValidos(noRem))) error('Escribí los montos en pesos, sin centavos.');
+      if (codigo && M.categorias.some(k => k.activa && k.codigo === codigo && k.id !== id && quitar.indexOf(k.id) < 0)) error('Ya hay una categoría con ese código.');
+      const datos = { codigo: codigo, nombre: nombre, basico: basico ? Number(basico) : null, no_rem: noRem ? Number(noRem) : null };
+      if (id != null) {
+        const k = M.categorias.find(y => y.id === id && y.activa);
+        if (!k) error('No se encontró la categoría.');
+        Object.assign(k, datos);
+      } else M.categorias.push(Object.assign({ id: nuevoId(), activa: true, creada: ahora() }, datos));
+    }
+    if (quitar.length) {
+      for (const q of M.personas) if (quitar.indexOf(q.categoria_id) >= 0) q.categoria_id = null;
+      for (const k of M.categorias) if (quitar.indexOf(k.id) >= 0) k.activa = false;
+    }
+    for (const x of p.personasSueldo || []) {
+      const cat = entero(x.cat), ingreso = textoDe(x.ingreso);
+      if (x.cat != null && (cat == null || !M.categorias.some(k => k.id === cat && k.activa))) error('Elegí una categoría de la lista.');
+      if (ingreso) {
+        if (!fechaValida(ingreso)) error('Elegí una fecha válida.');
+        if (ingreso > hoy()) error('La fecha de ingreso no puede ser posterior a hoy.');
+      }
+      const q = persona(entero(x.id));
+      if (!q) error('No se encontró la persona.');
+      q.categoria_id = cat;
+      q.ingreso = ingreso || null;
+    }
+    cambio(r, 'sueldos', p);
     return conEstado(r);
   };
   F.admin_persona = (uid, a) => {

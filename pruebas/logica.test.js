@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado'];
+const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -253,6 +253,64 @@ igual([S5.hoy, L.ev(S5, de(S5, 'a3', '2026-11-30')).detalle], ['2026-11-30', 'Va
 for (let i = 0; i < 8; i++) L.avanzarDia(S5);
 igual([S5.hoy, S5.jornadas.filter(j => j.f === '2026-12-08').length], ['2026-12-08', 7], 'el feriado del 8 de diciembre se trabaja');
 
+/* --- Cronograma de la semana del colaborador --- */
+const SC = L.sembrar();
+let wc = L.semanaColab(SC, 'c1', '2026-11-23');
+igual(wc.dias.map(d => d.estado), ['verde', 'revision', 'amarillo', 'estrella', 'en_curso', 'libre', 'libre'], 'la semana de Marta: lo cumplido, lo que espera revisión, la demora, la estrella y lo que sigue en curso');
+igual([wc.lunes, wc.domingo, wc.tardes, wc.limite, wc.advertencia], ['2026-11-23', '2026-11-29', ['2026-11-25'], 2, false], 'una llegada tarde en la semana todavía no es advertencia');
+igual(L.semanaColab(SC, 'c1', '2026-11-30').dias.map(d => d.turnos.map(t => t.estado + ' ' + L.hm(t.ti)).join(', ')),
+  ['programada 08:00', 'programada 08:00', 'programada 08:00, programada 15:00', 'programada 08:00', 'programada 08:00, programada 15:00', '', ''], 'lo que viene sale de las asignaciones de hoy: un turno por cada una que trabaja ese día');
+igual(L.semanaColab(SC, 'c3', '2026-11-30').dias.slice(0, 5).map(d => d.estado + ' ' + d.turnos[0].detalle), ['justificada Vacaciones', 'justificada Vacaciones', 'justificada Vacaciones', 'justificada Vacaciones', 'justificada Vacaciones'], 'las vacaciones cargadas se ven en la semana que viene');
+igual([L.estadoDelDia(['verde', 'programada']), L.estadoDelDia(['verde', 'amarillo']), L.estadoDelDia(['rojo', 'amarillo']), L.estadoDelDia(['estrella', 'verde']), L.estadoDelDia(['justificada']), L.estadoDelDia([])],
+  ['programada', 'amarillo', 'rojo', 'estrella', 'justificada', 'libre'], 'el color del día: manda lo peor, y si falta algo queda gris');
+SC.ahora = 15 * 60 + 12;
+L.marcarEntrada(SC, de(SC, 'a7', '2026-11-27').id);
+wc = L.semanaColab(SC, 'c1', '2026-11-23');
+igual([wc.dias[4].estado, wc.dias[4].tarde, wc.tardes, wc.advertencia], ['amarillo', 12, ['2026-11-25', '2026-11-27'], true], 'la segunda llegada tarde da la advertencia apenas ficha, y el día ya queda en amarillo');
+igual(L.advertencias(SC, '2026-11-23').map(x => [x.c.nombre, x.dias.map(d => d.tarde)]), [['Marta', [9, 12]]], 'supervisión ve quién tiene advertencia y con qué demoras');
+igual(L.advertencias(SC, '2026-11-16').map(x => [x.c.nombre, x.dias.map(d => d.tarde)]), [['Ramón', [39, 8, 9]]], 'cada semana se cuenta aparte: la del 16, Ramón llegó tarde tres días, una vez con demora grande');
+igual(L.ponerParam(SC, 'advertencia', 3), '', 'el límite se cambia en Reglas');
+igual([L.semanaColab(SC, 'c1', '2026-11-23').advertencia, L.advertencias(SC, '2026-11-23').length], [false, 0], 'con 3 llegadas tarde por semana, Marta todavía no tiene advertencia');
+igual([L.ponerParam(SC, 'advertencia', 0), L.ponerParam(SC, 'advertencia', 8)], ['Usá un número entre 1 y 7.', 'Usá un número entre 1 y 7.'], 'el límite va de 1 a 7');
+const SC2 = L.sembrar();
+SC2.ahora = 15 * 60 + 25;
+L.marcarEntrada(SC2, de(SC2, 'a7', '2026-11-27').id);
+igual(L.semanaColab(SC2, 'c1', '2026-11-23').dias[4].estado, 'rojo', 'si en curso la demora ya pasa la de rojo, el día queda en rojo');
+const enCursoTarde = L.ev(SC2, de(SC2, 'a7', '2026-11-27'));
+igual([enCursoTarde.estado, enCursoTarde.demora], ['en_curso', 25], 'aunque el turno sigue en curso');
+
+/* --- Sueldos: convenio, categorías, antigüedad y presentismo --- */
+igual([L.leerPesos('950000'), L.leerPesos('950.000'), L.leerPesos('$ 1.250.000'), L.leerPesos('95.00'), L.leerPesos('-5'), L.leerPesos('1000000001'), L.leerPesos('')], [950000, 950000, 1250000, null, null, null, null], 'lee pesos con o sin puntos de miles, sin centavos');
+igual([L.leerPorcentaje('1'), L.leerPorcentaje('1,5'), L.leerPorcentaje('1.25 %'), L.leerPorcentaje('10.5'), L.leerPorcentaje('abc')], [1, 1.5, 1.25, null, null], 'lee porcentajes con coma o punto, hasta 10');
+const SU = L.sembrar();
+SU.sueldos = undefined;
+igual(L.sueldosDe(SU), { convenio: '', escalaDesde: '', antiguedad: null, presMonto: null, presFaltas: null, presTardes: null }, 'sin nada cargado, los datos del convenio están vacíos');
+igual([L.ponerSueldo(SU, 'antiguedad', '12'), L.ponerSueldo(SU, 'presMonto', 'mucho'), L.ponerSueldo(SU, 'presFaltas', '0'), L.ponerSueldo(SU, 'escalaDesde', '2026-02-30'), L.ponerSueldo(SU, 'convenio', 'x'.repeat(81))],
+  ['Usá un porcentaje entre 0 y 10.', 'Escribí el monto en pesos, sin centavos.', 'Usá un número entre 1 y 31, o dejalo vacío.', 'Elegí una fecha válida.', 'Escribí el nombre del convenio en menos de 80 letras.'], 'revisa cada dato del convenio');
+for (const [k, v] of [['convenio', ' CCT 144/90 '], ['antiguedad', '1,5'], ['presMonto', '40.000'], ['presFaltas', '1'], ['presTardes', '']]) L.ponerSueldo(SU, k, v);
+igual(SU.sueldos, { convenio: 'CCT 144/90', escalaDesde: '', antiguedad: 1.5, presMonto: 40000, presFaltas: 1, presTardes: null }, 'y los guarda limpios: vacío es que no corresponde');
+SU.categorias = [];
+igual([L.agregarCategoria(SU, { codigo: 'l1', nombre: 'Operario', basico: '950000', noRem: '' }), L.agregarCategoria(SU, { codigo: 'L1', nombre: 'Otra' }), L.agregarCategoria(SU, { codigo: 'L2', nombre: '' }), L.agregarCategoria(SU, { codigo: 'L2', nombre: 'Calificado', basico: 'mucho' })],
+  ['', 'Ya hay una categoría con ese código.', 'Escribí el nombre de la categoría.', 'Escribí los montos en pesos, sin centavos.'], 'agrega categorías sin repetir códigos');
+const cat1 = SU.categorias[0];
+igual([cat1.codigo, cat1.basico, cat1.noRem], ['L1', 950000, null], 'el código va en mayúsculas y un monto vacío queda vacío');
+igual([L.editarCategoria(SU, cat1.id, 'basico', '990000'), cat1.basico, L.editarCategoria(SU, cat1.id, 'nombre', ''), cat1.nombre], ['', 990000, 'Escribí el nombre de la categoría.', 'Operario'], 'cambiar un dato revisa la categoría entera');
+igual([L.ponerCategoriaPersona(SU, 'c1', cat1.id), L.ponerCategoriaPersona(SU, 'c1', 'otra'), L.ponerIngreso(SU, 'c1', '2019-03-04'), L.ponerIngreso(SU, 'c1', '2026-11-28')],
+  ['', 'Elegí una categoría de la lista.', '', 'La fecha de ingreso no puede ser posterior a hoy.'], 'a cada persona se le pone una categoría de la lista y una fecha de ingreso que ya pasó');
+igual([L.aniosEntre('2019-03-04', '2026-03-03'), L.aniosEntre('2019-03-04', '2026-03-04'), L.aniosEntre('2024-02-29', '2025-02-28'), L.aniosEntre('2026-01-01', '2025-12-31')], [6, 7, 0, 0], 'los años de antigüedad se cumplen el día del aniversario');
+const prs = L.presentismoDe(SU, 'c1', '2026-11');
+igual([prs.faltas, prs.tardes, prs.porFaltas, prs.porTardes, prs.pierde, prs.monto], [['2026-11-20'], ['2026-11-10', '2026-11-25'], true, false, true, 40000], 'Marta pierde el presentismo de noviembre por la falta del 20; las llegadas tarde se cuentan por día');
+const PSU = L.preliquidacion(SU, '2026-11'), psm = PSU.personas.find(x => x.c.id === 'c1');
+igual([psm.conv.anios, psm.conv.base, psm.conv.antig, psm.conv.presMonto, psm.conv.total, PSU.conConvenio], [7, psm.total.impCumplido, Math.round(psm.total.impCumplido * 1.5 / 100 * 7), 0, Math.round(psm.total.impCumplido * 1.5 / 100 * 7), 1],
+  'la antigüedad se calcula sobre lo cumplido de sus asignaciones, por los años al último día del mes, y solo quien tiene categoría suma algo');
+const PSD = L.preliquidacion(SU, '2026-12'), psd = PSD.personas.find(x => x.c.id === 'c1');
+igual([psd.conv.base, psd.conv.antig, psd.conv.presMonto], [psd.total.impMes, Math.round(psd.total.impMes * 1.5 / 100 * 7), 40000], 'en el mes que viene, sobre lo previsto y con el presentismo que corresponde si no falta');
+igual([PSU.total.adicionales, PSU.total.impCumplido === L.preliquidacion(L.sembrar(), '2026-11').total.impCumplido], [psm.conv.total, true], 'lo del convenio va aparte: no cambia lo cumplido de las asignaciones');
+L.quitarCategoria(SU, cat1.id);
+igual([SU.categorias.length, SU.colabs[0].cat, SU.colabs[0].ingreso, L.preliquidacion(SU, '2026-11').conConvenio], [0, null, '2019-03-04', 0], 'quitar una categoría deja a quien la tenía sin categoría, con su fecha de ingreso');
+const SSV = L.sembrar();
+igual([L.valorSugerido(SSV, 'fijo', null, 'c2'), L.valorSugerido(SSV, 'hora', null, 'c2'), L.valorSugerido(SSV, 'fijo', null, 'c8')], [1120000, 6500, 950000], 'una asignación fija propone el básico de la categoría de la persona; sin categoría, el valor de siempre');
+
 /* --- Supervisión --- */
 const S6 = L.sembrar();
 const m24 = de(S6, 'a1', '2026-11-24');
@@ -316,7 +374,7 @@ igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 
 /* --- Piezas de la versión real que no necesitan navegador (src/real.js) --- */
 const real = donde => {
   const c = vm.createContext({ console, CONFIG: { url: 'https://datos.ejemplo.com.ar', clave: 'sb_publishable_ejemplo', qr: 'qr.js' }, location: Object.assign({ origin: 'https://app.ejemplo.com.ar', pathname: '/', hash: '', search: '' }, donde) });
-  vm.runInContext(codigo + '\n' + fs.readFileSync(path.join(__dirname, '..', 'src', 'real.js'), 'utf8') + '\nthis.__real = { API, leerUbicacion, leerCodigoQR, cambiosAdmin, distanciaTexto, evidenciaTexto, respaldoCorto, enlaceQR, clonar };', c);
+  vm.runInContext(codigo + '\n' + fs.readFileSync(path.join(__dirname, '..', 'src', 'real.js'), 'utf8') + '\nthis.__real = { API, leerUbicacion, leerCodigoQR, cambiosAdmin, distanciaTexto, evidenciaTexto, respaldoCorto, enlaceQR, clonar, esDireccionPantalla, enlaceVinculo, CLAVES_SUELDOS };', c);
   return c.__real;
 };
 const R = real({ hostname: 'app.ejemplo.com.ar' });
@@ -366,6 +424,20 @@ igual([dif.asigs.map(a => [/^[0-9]/.test(a.id) || a.id === 'a2' ? a.id : 'nueva'
   [[['a2', 'c2', 840], ['nueva', 'c8', 1080]], [['f3', 3], ['nueva', 1]], ['f5'], [['c2', 'franco']], ['l3']], 'a administración le manda solo lo que cambió: asignaciones, franjas y ausencias');
 igual([dif.feriados.map(x => x.f + ' ' + x.tipo), dif.feriadosQuitar, dif.P.topeFijo, dif.avisos.length, /cambió el tope diario/.test(dif.avisos[0])],
   [['2026-12-08 no_laborable', '2026-12-24 no_laborable'], ['2026-12-25'], 6, 1, true], 'y feriados, reglas y el aviso nuevo para supervisión, sin repetir los que ya estaban');
+igual([Object.keys(dif).filter(k => R.CLAVES_SUELDOS.indexOf(k) >= 0), 'advertencia' in dif.P], [[], false], 'sin cambios de sueldos, todo va a admin_aplicar');
+const C0 = R.clonar(A0);
+L.ponerParam(C0, 'advertencia', '3');
+L.ponerSueldo(C0, 'presMonto', '50000');
+L.agregarCategoria(C0, { codigo: 'S1', nombre: 'Servicios', basico: '900000' });
+L.editarCategoria(C0, 'cat-l2', 'basico', '1000000');
+L.quitarCategoria(C0, 'cat-l3');
+L.ponerIngreso(C0, 'c3', '2024-02-01');
+const difS = R.cambiosAdmin(A0, C0);
+igual([Object.keys(difS).sort(), difS.reglas, difS.sueldos.presMonto, difS.categorias.map(k => [k.id === 'cat-l2' ? k.id : 'nueva', k.codigo, k.basico]), difS.categoriasQuitar, difS.personasSueldo],
+  [['categorias', 'categoriasQuitar', 'personasSueldo', 'reglas', 'sueldos'], { advertencia: 3 }, 50000, [['cat-l2', 'L2', 1000000], ['nueva', 'S1', 900000]], ['cat-l3'], [{ id: 'c2', cat: null, ingreso: '2016-08-01' }, { id: 'c3', cat: 'cat-l1', ingreso: '2024-02-01' }]],
+  'los cambios de sueldos y de la regla de la advertencia van aparte, para admin_sueldos: quien tenía la categoría quitada queda sin categoría');
+igual([R.esDireccionPantalla('#pantalla'), R.esDireccionPantalla('pantalla=12345678'), R.esDireccionPantalla('#pantalla=123'), R.esDireccionPantalla('#colaborador'), R.enlaceVinculo('12345678')],
+  [true, true, false, false, 'https://app.ejemplo.com.ar/#pantalla=12345678'], 'la pantalla de la sede se abre con su dirección, también con el código de vinculación del QR');
 
 /* --- La planilla de Excel que se arma en el navegador (src/planilla.js) --- */
 const { leerPlanilla } = require('./planilla-leer.js');

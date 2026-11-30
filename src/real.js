@@ -115,7 +115,7 @@ function alIngreso(mensaje) {
 
 function uiInicial() {
   return { colab: null, tab: 'hoy', cierre: null, recien: null, drafts: {}, casos: {}, detalle: null, descargo: null, festejo: null, errores: {},
-    admin: 'cronograma', sedeGrilla: null, semana: null, mesLiq: null, fichaje: null, anular: null, vinculo: null, vinculada: null, pasar: null, qrSede: null, cambiarInicial: false, editar: null };
+    admin: 'cronograma', sedeGrilla: null, semana: null, mesLiq: null, fichaje: null, anular: null, vinculo: null, vinculada: null, pasar: null, semanaC: null, qrSede: null, cambiarInicial: false, editar: null };
 }
 const JORNADA_BASE = { entrada: null, salida: null, metodoIn: null, metodoOut: null, cerrada: false, conf: false, decl: null, rev: null, salidaVal: null, justif: null, descargo: null, lic: null, guion: null, manual: true, tocada: true };
 /* Arma el estado que usan las reglas y las vistas a partir de lo que manda el servidor. */
@@ -129,12 +129,13 @@ function adoptar(o) {
     yo: o.yo, hoy: o.hoy, ahora: o.ahora, ts: o.ts, recibido: Date.now(),
     /* Diferencia entre la hora de Mendoza y la hora universal, tomada de lo que informa el servidor. */
     desfase: Date.UTC(p[0], p[1] - 1, p[2]) + o.ahora * 60000 - Math.floor(o.ts / 60000) * 60000,
-    P: o.P, ref: o.ref || { hora: 0, fijo: 0 },
+    P: Object.assign({ advertencia: 2 }, o.P), ref: o.ref || { hora: 0, fijo: 0 },
     sedes: o.sedes || [], colabs: o.colabs || [],
     asigs: (o.asigs || []).map(a => Object.assign({}, a, { desde: a.desde || null, hasta: a.hasta || null })),
     franjas: o.franjas || [], licencias: o.licencias || [], feriados: o.feriados || [],
     jornadas: (o.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)),
     novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: o.marcas || [],
+    sueldos: o.sueldos || {}, categorias: o.categorias || [],
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
@@ -223,12 +224,27 @@ function cambiosAdmin(A, B) {
   if (fer.length) o.feriados = fer;
   const feQ = A.feriados.filter(x => !feB[x.f]).map(x => x.f);
   if (feQ.length) o.feriadosQuitar = feQ;
-  if (!igualJ(A.P, B.P)) o.P = B.P;
+  /* La regla de la advertencia la guarda admin_sueldos; admin_aplicar conoce las demás. */
+  const sinNuevas = P => { const x = Object.assign({}, P); delete x.advertencia; return x; };
+  if (!igualJ(sinNuevas(A.P), sinNuevas(B.P))) o.P = sinNuevas(B.P);
+  if (A.P.advertencia !== B.P.advertencia) o.reglas = { advertencia: B.P.advertencia };
+  if (!igualJ(A.sueldos || {}, B.sueldos || {})) o.sueldos = B.sueldos;
+  const caA = indice(A.categorias || [], 'id'), caB = indice(B.categorias || [], 'id');
+  const cats = (B.categorias || []).filter(x => !caA[x.id] || !igualJ(caA[x.id], x));
+  if (cats.length) o.categorias = cats;
+  const caQ = (A.categorias || []).filter(x => !caB[x.id]).map(x => x.id);
+  if (caQ.length) o.categoriasQuitar = caQ;
+  const coA = indice(A.colabs, 'id');
+  const pers = B.colabs.filter(x => coA[x.id] && ((coA[x.id].cat || null) !== (x.cat || null) || (coA[x.id].ingreso || null) !== (x.ingreso || null)))
+    .map(x => ({ id: x.id, cat: x.cat || null, ingreso: x.ingreso || null }));
+  if (pers.length) o.personasSueldo = pers;
   const avA = indice(A.avisos, 'id');
   const avisos = B.avisos.filter(x => !avA[x.id]).map(x => x.texto);
   if (avisos.length) o.avisos = avisos;
   return o;
 }
+/* Lo que guarda admin_sueldos: la pestaña Sueldos y la regla de la advertencia. Lo demás va a admin_aplicar. */
+const CLAVES_SUELDOS = ['reglas', 'sueldos', 'categorias', 'categoriasQuitar', 'personasSueldo'];
 /* Un cambio de administración: `accion` lo aplica sobre una copia y devuelve '' o el error de las reglas. */
 async function aplicarAdmin(accion) {
   const X = clonar(S);
@@ -236,7 +252,11 @@ async function aplicarAdmin(accion) {
   if (err) return { error: err, avisos: 0 };
   const c = cambiosAdmin(S, X);
   if (!Object.keys(c).length) return { error: '', avisos: 0 };
-  const r = await llamar('admin_aplicar', { p: c });
+  const generales = {}, sueldos = {};
+  for (const k of Object.keys(c)) (CLAVES_SUELDOS.indexOf(k) >= 0 ? sueldos : generales)[k] = c[k];
+  let r = { ok: true };
+  if (Object.keys(generales).length) r = await llamar('admin_aplicar', { p: generales });
+  if (r.ok && Object.keys(sueldos).length) r = await llamar('admin_sueldos', { p: sueldos });
   return { error: r.ok ? '' : (r.error || 'No se pudo guardar.'), avisos: (c.avisos || []).length };
 }
 
@@ -1009,6 +1029,15 @@ function clicReal(b) {
     });
     return true;
   }
+  if (a === 'quitar-categoria' || a === 'quitar-categoria-si') {
+    if (a === 'quitar-categoria' && S.colabs.some(c => c.cat === id && c.activa !== false)) { S.ui.quitarCat = id; render(); return true; }
+    S.ui.quitarCat = null;
+    conServidor(async () => {
+      const r = await aplicarAdmin(X => { quitarCategoria(X, id); return ''; });
+      aviso(r.error || (a === 'quitar-categoria-si' ? 'Categoría quitada. Quien la tenía quedó sin categoría.' : 'Categoría quitada.'));
+    });
+    return true;
+  }
   if (a === 'sede-pasar' || a === 'sede-pasar-no') { S.ui.pasar = a === 'sede-pasar' ? id : null; render(); return true; }
   if (a === 'sede-pasar-si') {
     const s = S.sedes.find(x => x.id === id);
@@ -1060,10 +1089,15 @@ function cambioReal(t) {
   else if (ds.franja) accion = X => editarFranja(X, ds.franja, ds.campo, valor, ds.dia);
   else if (ds.feriado) accion = X => editarFeriado(X, ds.feriado, t.value);
   else if (ds.param) { accion = X => ponerParam(X, ds.param, t.value); exceso = 'Tope actualizado. Supervisión ya tiene el aviso.'; }
+  else if (ds.sueldo) accion = X => ponerSueldo(X, ds.sueldo, t.value);
+  else if (ds.categoria) accion = X => editarCategoria(X, ds.categoria, ds.campo, t.value);
+  else if (ds.catPersona) accion = X => ponerCategoriaPersona(X, ds.catPersona, t.value);
+  else if (ds.ingreso) accion = X => ponerIngreso(X, ds.ingreso, t.value);
   if (accion) {
     conServidor(async () => {
       const r = await aplicarAdmin(accion);
       if (r.error) aviso(r.error);
+      else if (ds.sueldo || ds.categoria) aviso('Guardado.');
       else if (r.avisos && exceso) aviso(exceso);
       else if (ds.asig && ds.campo === 'modalidad') aviso('Modalidad cambiada. Revisá que el valor sea el que corresponde.');
     });
@@ -1180,6 +1214,15 @@ function envioReal(f) {
       const r = await aplicarAdmin(X => agregarLicencia(X, p));
       S.ui.errores.licencia = r.error;
       if (!r.error) { limpiar(['licColab', 'licTipo', 'licDesde', 'licHasta']); aviso('Ausencia cargada. La grilla ya muestra las franjas que quedan sin cubrir.'); }
+    });
+    return true;
+  }
+  if (tipo === 'categoria') {
+    const p = { codigo: val('nc-codigo'), nombre: val('nc-nombre'), basico: val('nc-basico'), noRem: val('nc-norem') };
+    conServidor(async () => {
+      const r = await aplicarAdmin(X => agregarCategoria(X, p));
+      S.ui.errores.categoria = r.error;
+      if (!r.error) { limpiar(['catCodigo', 'catNombre', 'catBasico', 'catNoRem']); aviso('Categoría agregada.'); }
     });
     return true;
   }

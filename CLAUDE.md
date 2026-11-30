@@ -16,7 +16,9 @@ que usa la aplicación, no por el código.
 - Versión real en el navegador: `node pruebas/real.js` (contra el servidor de pruebas; no toca Supabase)
 - Instalación, arranque sin conexión y cabeceras del hosting: `node pruebas/sitio.js`
 - Base de datos: `supabase/pruebas/base.sql` es un solo bloque que se corre con el conector de Supabase y deshace todo
-  lo que hizo; el resultado llega en el mensaje de error final.
+  lo que hizo; el resultado llega en el mensaje de error final. Está escrito para una base vacía: con la base en uso
+  falla desde la primera configuración. `supabase/pruebas/sueldos.sql` (sueldos y la regla de la advertencia) sí sirve
+  con la base en uso: crea sus personas de prueba dentro de la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
@@ -35,6 +37,9 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `src/real.js`: solo la versión real. Ingreso con DNI, llamadas al servidor, fichaje (código, QR, ubicación y teléfono),
   pantalla de la sede (`#pantalla`), personas y sedes. Cada cambio corre primero sobre una copia del estado con las
   reglas de `logica.js`, después va al servidor, y la pantalla se vuelve a dibujar con el estado que el servidor devuelve.
+  `cambiosAdmin` arma lo que cambió y `aplicarAdmin` lo reparte: lo de `CLAVES_SUELDOS` (pestaña Sueldos y la regla
+  de la advertencia) va a `admin_sueldos`; lo demás, a `admin_aplicar`. La pantalla se vincula también desde un QR que
+  abre `#pantalla=<código>`: el código se saca de la dirección apenas se lee.
 - `src/plantilla.html`: lo que va entre `<!--DEMO-->` y `<!--/DEMO-->` es solo de la demo; lo que va dentro de
   `<!--REAL … REAL-->`, solo de la versión real.
 - `src/sitio.js`, `src/sw.js`, `src/manifest.webmanifest`: instalación en el teléfono y arranque sin conexión.
@@ -45,6 +50,9 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `supabase/functions/ubicacion/`: función del servidor que convierte el enlace de Compartir de Google Maps
   (maps.app.goo.gl) en coordenadas. Solo lee adónde redirige el enlace corto; no descarga páginas de Google. Se publica
   con el conector de Supabase (`deploy_edge_function`), con `verify_jwt` activado, y además revisa la sesión por su cuenta.
+- Sueldos en la base: `dem.config.sueldos` (convenio, antigüedad y presentismo), `dem.categorias` (una categoría quitada
+  queda con `activa` en falso, no se borra) y `categoria_id` e `ingreso` en `dem.personas`. Solo administración los
+  recibe en el estado. La regla de la advertencia vive en `dem.config.p`, pero la guarda `admin_sueldos`.
 - `supabase/config.json`: dirección del proyecto y llave pública. Ahí nunca va una llave privada.
 - `pruebas/servidor-falso.js`: copia de trabajo de las funciones de la base, con los datos en memoria. Si cambia una
   función en `supabase/migraciones/`, se cambia también ahí.
@@ -87,8 +95,23 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   cumplido); la hora extra figura en horas y no suma importe.
 - La ubicación de una sede se carga pegando el enlace que da Google Maps al tocar Compartir. También se aceptan
   coordenadas, el enlace largo, el código plus y «Usar mi ubicación actual».
+- Una sede con QR impreso o solo ubicación se pasa a QR que cambia desde su ficha, con confirmación. Vincular una
+  pantalla muestra un QR que abre la vinculación con el código puesto, más la dirección y el código para escribirlos.
+- Cronograma del colaborador: su semana de lunes a domingo, con los turnos registrados hasta hoy y los que tocan según
+  sus asignaciones desde mañana. Colores del semáforo: verde cumplido, gris por venir, amarillo con demora, rojo falta
+  sin justificar o demora mayor al límite de rojo (un turno en curso al que llegó tarde ya pinta el día). Con `P.advertencia`
+  días con llegada tarde en la semana (2, se cambia en Reglas entre 1 y 7) hay advertencia: la ve la persona en su
+  cronograma y supervisión en su vista. Se mira hasta cuatro semanas adelante y hacia atrás hasta donde hay datos.
+- Sueldos (pestaña de Administración): convenio, categorías con básico y no remunerativo por mes para la jornada
+  completa, regla de antigüedad (porcentaje por año) y de presentismo (monto; se pierde con N faltas sin justificar o
+  N llegadas tarde en el mes, contadas por día), y la categoría y la fecha de ingreso de cada persona. Arranca vacío.
+  Solo quien tiene categoría suma algo, aparte de sus asignaciones: antigüedad sobre lo cumplido de sus asignaciones
+  (el mes que viene, sobre lo previsto) por los años cumplidos al último día del mes, y presentismo si no lo pierde.
+  Lo no remunerativo se guarda pero todavía no se suma. La planilla trae la hoja Por persona, con fórmulas que toman
+  lo de cada asignación de la hoja Preliquidación. Una asignación fija nueva propone el básico de la categoría.
+  En uso hasta que el dueño pase el convenio (CCT 144/90, SOTELSYM Mendoza) y se ajusten las reglas.
 - Configuración está en la barra de arriba, para todos los roles: apariencia, la cuenta (ahí está Cambiar clave), la
-  instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sedes y Personas.
+  instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sueldos, Sedes y Personas.
 - Apariencia: la aplicación se ve en claro aunque el equipo esté en modo oscuro. Cada persona puede elegir Claro,
   Oscuro o Automático (sigue al equipo). Se guarda en el equipo (`localStorage`, clave `plataforma-tema`), no en la
   cuenta, y vale también para la pantalla de ingreso.
@@ -119,5 +142,8 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   los cambios.
 - Por definir con el dueño: liquidación de lo fijo según convenio, valor de la hora extra, descuento por
   inasistencia y pago del traslado entre sedes. También, confirmar las reglas de la preliquidación que están en uso.
+- Con el convenio de SOTELSYM: cargar la escala, revisar la base de la antigüedad y del presentismo, cómo se suma lo no
+  remunerativo y qué pasa con la jornada parcial. Decidir si la plataforma calcula el recibo completo (aportes y
+  contribuciones) o prepara las novedades para el estudio contable.
 - Antes de cargar a todo el personal: consulta legal por el uso de DNI y ubicación, y pasar Supabase a un plan pago
   (el gratuito pausa el proyecto si pasa una semana sin uso).

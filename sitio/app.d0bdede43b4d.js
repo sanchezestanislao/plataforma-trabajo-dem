@@ -7,7 +7,7 @@ const CONFIG = {"url": "https://zaiqjrxohqbxrsqynjjr.supabase.co", "clave": "sb_
    Se trabaja todos los días, las 24 horas: los horarios se guardan en minutos desde las 00:00 del día
    en que empieza el tramo, y un turno nocturno termina pasado el minuto 1440. */
 
-const VERSION = 3;
+const VERSION = 4;
 const CLAVE = 'prototipo-jornadas-v' + VERSION;
 const INICIO = '2026-11-27';
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -272,6 +272,57 @@ function racha(S, cId) {
   return n;
 }
 
+/* ---------- Cronograma de la semana ---------- */
+
+/* El color de un día en el cronograma: manda lo peor que pasó. Si no salió nada mal y todavía falta algo, el día queda gris. */
+const ORDEN_DIA = ['rojo', 'amarillo', 'revision', 'en_curso', 'programada', 'estrella', 'verde', 'justificada'];
+function estadoDelDia(estados) {
+  for (const e of ORDEN_DIA) if (estados.indexOf(e) >= 0) return e;
+  return 'libre';
+}
+/* Llegó tarde: marcó la entrada pasada la gracia, en un turno sin justificar. Cuenta apenas ficha, aunque el turno siga abierto. */
+function llegoTarde(j, e, P) { return !j.justif && j.entrada != null && e.demora > P.gracia; }
+function limiteAdvertencia(S) { return S.P.advertencia || 2; }
+/* La semana de una persona, de lunes a domingo. Hasta hoy, sus turnos registrados; desde mañana, los que tocan según sus
+   asignaciones de hoy, con las ausencias cargadas. La advertencia salta cuando llegó tarde tantos días como dice P.advertencia. */
+function semanaColab(S, cId, lunes) {
+  const c = colab(S, cId), dias = [], tardes = [];
+  for (let i = 0; i < 7; i++) {
+    const f = sumarDias(lunes, i), turnos = [];
+    for (const j of S.jornadas) {
+      if (j.c !== cId || j.f !== f) continue;
+      const e = ev(S, j), tarde = llegoTarde(j, e, S.P) ? e.demora : 0;
+      /* Un turno en curso al que llegó tarde ya pinta el día: amarillo, o rojo si la demora pasa el límite. */
+      const dia = e.estado === 'en_curso' && tarde ? (tarde > S.P.rojo ? 'rojo' : 'amarillo') : e.estado;
+      turnos.push({ j: j, a: j.a, sede: j.sede, ti: j.ti, tf: j.tf, estado: e.estado, dia: dia, detalle: e.detalle, tarde: tarde });
+    }
+    if (f > S.hoy && !(c && c.activa === false)) {
+      for (const a of asigsDe(S, cId)) {
+        if (!trabajaEl(a, f) || turnos.some(t => t.a === a.id)) continue;
+        const l = licenciaEl(S, cId, f);
+        const estado = l ? 'justificada' : 'programada';
+        turnos.push({ j: null, a: a.id, sede: a.sede, ti: a.ti, tf: a.tf, estado: estado, dia: estado, detalle: l ? TIPOS_LIC[l.tipo] : 'Por venir', tarde: 0 });
+      }
+    }
+    turnos.sort((x, y) => x.ti - y.ti);
+    const tarde = turnos.reduce((m, t) => Math.max(m, t.tarde), 0);
+    if (tarde) tardes.push(f);
+    dias.push({ f: f, turnos: turnos, estado: estadoDelDia(turnos.map(t => t.dia)), tarde: tarde });
+  }
+  const limite = limiteAdvertencia(S);
+  return { lunes: lunes, domingo: sumarDias(lunes, 6), dias: dias, tardes: tardes, limite: limite, advertencia: tardes.length >= limite };
+}
+/* Quiénes llegaron tarde en la semana tantos días como para una advertencia. */
+function advertencias(S, lunes) {
+  const o = [];
+  for (const c of S.colabs) {
+    if (!S.jornadas.some(j => j.c === c.id && j.f >= lunes && j.f <= sumarDias(lunes, 6))) continue;
+    const w = semanaColab(S, c.id, lunes);
+    if (w.advertencia) o.push({ c: c, tardes: w.tardes, dias: w.dias.filter(d => d.tarde) });
+  }
+  return o;
+}
+
 /* ---------- Feriados ---------- */
 
 function feriadoEl(S, f) { return S.feriados.find(x => x.f === f) || null; }
@@ -456,8 +507,8 @@ function desviosDe(v) {
 }
 /* La preliquidación de un mes: una línea por asignación con turnos en el mes, agrupadas por persona, y el total del equipo. */
 function preliquidacion(S, mes) {
-  const cero = () => ({ lineas: 0, turnos: 0, cerrados: 0, prev: 0, prevHoy: 0, cumplido: 0, falta: 0, extra: 0, enRevision: 0, impMes: 0, impHoy: 0, impCumplido: 0, debajo: 0, conExtra: 0, aRevisar: 0, avance: 0, esperado: 0 });
-  const o = { mes: mes, enCurso: mes === mesDe(S.hoy), futuro: mes > mesDe(S.hoy), personas: [], total: cero() };
+  const cero = () => ({ lineas: 0, turnos: 0, cerrados: 0, prev: 0, prevHoy: 0, cumplido: 0, falta: 0, extra: 0, enRevision: 0, impMes: 0, impHoy: 0, impCumplido: 0, debajo: 0, conExtra: 0, aRevisar: 0, avance: 0, esperado: 0, antig: 0, pres: 0, adicionales: 0 });
+  const o = { mes: mes, enCurso: mes === mesDe(S.hoy), futuro: mes > mesDe(S.hoy), personas: [], total: cero(), conConvenio: 0 };
   for (const c of S.colabs) {
     const p = { c: c, lineas: [], total: cero() };
     for (const a of asigsDe(S, c.id)) {
@@ -476,11 +527,149 @@ function preliquidacion(S, mes) {
     if (!p.lineas.length) continue;
     p.total.avance = p.total.impMes ? p.total.impCumplido / p.total.impMes : 0;
     p.total.esperado = p.total.impMes ? p.total.impHoy / p.total.impMes : 0;
+    /* Lo del convenio va aparte de las asignaciones: no cambia lo previsto ni el avance de cada una. */
+    p.conv = convenioPersona(S, c, mes, p.total, o.futuro);
+    if (p.conv) {
+      o.conConvenio++;
+      for (const t of [p.total, o.total]) { t.antig += p.conv.antig; t.pres += p.conv.presMonto; t.adicionales += p.conv.total; }
+    }
     o.personas.push(p);
   }
   o.total.avance = o.total.impMes ? o.total.impCumplido / o.total.impMes : 0;
   o.total.esperado = o.total.impMes ? o.total.impHoy / o.total.impMes : 0;
   return o;
+}
+
+/* ---------- Sueldos: convenio, categorías, antigüedad y presentismo ---------- */
+
+/* Lo del convenio que vale para toda la empresa. Vacío hasta que administración lo carga en la pestaña Sueldos.
+     convenio, escalaDesde   nombre del convenio y desde cuándo rige la escala cargada
+     antiguedad              porcentaje por cada año de antigüedad
+     presMonto               monto del presentismo
+     presFaltas, presTardes  con cuántas faltas sin justificar o llegadas tarde en el mes se pierde (vacío: no se pierde por eso) */
+const SUELDOS_VACIOS = { convenio: '', escalaDesde: '', antiguedad: null, presMonto: null, presFaltas: null, presTardes: null };
+function sueldosDe(S) { return Object.assign({}, SUELDOS_VACIOS, S.sueldos || {}); }
+function categorias(S) { return S.categorias || []; }
+function categoria(S, id) { return id ? categorias(S).find(x => x.id === id) || null : null; }
+/* Pesos como se escriben acá: 1250000, 1.250.000 o $ 1.250.000, sin centavos. Devuelve null si no se entiende. */
+function leerPesos(t) {
+  let v = String(t == null ? '' : t).replace(/\$|\s/g, '');
+  if (/^\d{1,3}(\.\d{3})+$/.test(v)) v = v.replace(/\./g, '');
+  if (!/^\d{1,10}$/.test(v)) return null;
+  const n = Number(v);
+  return n <= 1e9 ? n : null;
+}
+/* Un porcentaje como 1, 1,5 o 1.5, de 0 a 10. */
+function leerPorcentaje(t) {
+  const v = String(t == null ? '' : t).replace('%', '').trim().replace(',', '.');
+  if (!/^\d{1,2}(\.\d{1,2})?$/.test(v)) return null;
+  const n = Number(v);
+  return n <= 10 ? n : null;
+}
+function ponerSueldo(S, campo, valor) {
+  const v = String(valor == null ? '' : valor).trim(), s = sueldosDe(S);
+  if (campo === 'convenio') {
+    if (v.length > 80) return 'Escribí el nombre del convenio en menos de 80 letras.';
+    s.convenio = v;
+  } else if (campo === 'escalaDesde') {
+    if (v && !esFecha(v)) return 'Elegí una fecha válida.';
+    s.escalaDesde = v;
+  } else if (campo === 'antiguedad') {
+    const n = leerPorcentaje(v);
+    if (v && n == null) return 'Usá un porcentaje entre 0 y 10.';
+    s.antiguedad = v ? n : null;
+  } else if (campo === 'presMonto') {
+    const n = leerPesos(v);
+    if (v && n == null) return 'Escribí el monto en pesos, sin centavos.';
+    s.presMonto = v ? n : null;
+  } else if (campo === 'presFaltas' || campo === 'presTardes') {
+    const n = Number(v);
+    if (v && !(/^\d{1,2}$/.test(v) && n >= 1 && n <= 31)) return 'Usá un número entre 1 y 31, o dejalo vacío.';
+    s[campo] = v ? n : null;
+  } else return '';
+  S.sueldos = s;
+  return '';
+}
+/* Revisa los datos de una categoría. Devuelve el error o la categoría lista para guardar. */
+function datosCategoria(S, d, id) {
+  const codigo = String(d.codigo == null ? '' : d.codigo).trim().toUpperCase(), nombre = String(d.nombre == null ? '' : d.nombre).trim();
+  if (!nombre) return { error: 'Escribí el nombre de la categoría.' };
+  if (nombre.length > 60 || codigo.length > 12) return { error: 'El código o el nombre de la categoría es demasiado largo.' };
+  if (codigo && categorias(S).some(x => x.codigo === codigo && x.id !== id)) return { error: 'Ya hay una categoría con ese código.' };
+  const pesos = t => (String(t == null ? '' : t).trim() === '' ? null : leerPesos(t));
+  const basico = pesos(d.basico), noRem = pesos(d.noRem);
+  if ((basico == null && String(d.basico == null ? '' : d.basico).trim()) || (noRem == null && String(d.noRem == null ? '' : d.noRem).trim())) return { error: 'Escribí los montos en pesos, sin centavos.' };
+  return { cat: { codigo: codigo, nombre: nombre, basico: basico, noRem: noRem } };
+}
+function agregarCategoria(S, d) {
+  const r = datosCategoria(S, d, null);
+  if (r.error) return r.error;
+  S.categorias = categorias(S).concat([Object.assign({ id: 'k' + (S.sig++) }, r.cat)]);
+  return '';
+}
+function editarCategoria(S, id, campo, valor) {
+  const k = categoria(S, id);
+  if (!k || ['codigo', 'nombre', 'basico', 'noRem'].indexOf(campo) < 0) return 'No se encontró la categoría.';
+  const r = datosCategoria(S, Object.assign({}, k, { [campo]: valor }), id);
+  if (r.error) return r.error;
+  Object.assign(k, r.cat);
+  return '';
+}
+/* Quitar una categoría: deja de ofrecerse y quien la tenía queda sin categoría. */
+function quitarCategoria(S, id) {
+  S.categorias = categorias(S).filter(x => x.id !== id);
+  for (const c of S.colabs) if (c.cat === id) c.cat = null;
+}
+function ponerCategoriaPersona(S, cId, catId) {
+  const c = colab(S, cId);
+  if (!c) return 'No se encontró la persona.';
+  if (catId && !categoria(S, catId)) return 'Elegí una categoría de la lista.';
+  c.cat = catId || null;
+  return '';
+}
+function ponerIngreso(S, cId, f) {
+  const c = colab(S, cId), v = String(f == null ? '' : f).trim();
+  if (!c) return 'No se encontró la persona.';
+  if (v && !esFecha(v)) return 'Elegí una fecha válida.';
+  if (v > S.hoy) return 'La fecha de ingreso no puede ser posterior a hoy.';
+  c.ingreso = v || null;
+  return '';
+}
+/* Años cumplidos entre dos fechas. */
+function aniosEntre(desde, hasta) {
+  if (!desde || !hasta || hasta < desde) return 0;
+  const a = fechaObj(desde), b = fechaObj(hasta);
+  let n = b.getUTCFullYear() - a.getUTCFullYear();
+  if (b.getUTCMonth() < a.getUTCMonth() || (b.getUTCMonth() === a.getUTCMonth() && b.getUTCDate() < a.getUTCDate())) n--;
+  return Math.max(0, n);
+}
+/* El presentismo de una persona en el mes: los días con falta sin justificar y con llegada tarde, y si con eso se pierde. */
+function presentismoDe(S, cId, mes) {
+  const s = sueldosDe(S), faltas = [], tardes = [];
+  for (const j of S.jornadas) {
+    if (j.c !== cId || mesDe(j.f) !== mes || j.justif) continue;
+    const e = ev(S, j);
+    if (e.inasistencia) { if (faltas.indexOf(j.f) < 0) faltas.push(j.f); }
+    else if (llegoTarde(j, e, S.P) && tardes.indexOf(j.f) < 0) tardes.push(j.f);
+  }
+  faltas.sort(); tardes.sort();
+  const porFaltas = s.presFaltas != null && faltas.length >= s.presFaltas, porTardes = s.presTardes != null && tardes.length >= s.presTardes;
+  return { regla: s.presMonto != null, monto: s.presMonto || 0, faltas: faltas, tardes: tardes, porFaltas: porFaltas, porTardes: porTardes, pierde: porFaltas || porTardes };
+}
+/* Lo que el convenio suma a una persona en el mes, además de sus asignaciones. Solo para quien tiene categoría.
+   Antigüedad: el porcentaje por cada año cumplido al último día del mes, sobre lo cumplido de sus asignaciones (el mes que
+   viene, sobre lo previsto): así respeta la jornada y la modalidad de cada uno. Presentismo: el monto, salvo que en el mes
+   llegue a las faltas sin justificar o a las llegadas tarde que lo hacen perder. Lo no remunerativo todavía no se suma. */
+function convenioPersona(S, c, mes, t, futuro) {
+  const cat = categoria(S, c.cat);
+  if (!cat) return null;
+  const s = sueldosDe(S), fin = diasDelMes(mes).slice(-1)[0];
+  const anios = c.ingreso && c.ingreso <= fin ? aniosEntre(c.ingreso, fin) : null;
+  const base = futuro ? t.impMes : t.impCumplido;
+  const antig = anios && s.antiguedad ? Math.round(base * s.antiguedad / 100 * anios) : 0;
+  const pres = presentismoDe(S, c.id, mes);
+  const presMonto = pres.regla && !pres.pierde ? pres.monto : 0;
+  return { cat: cat, anios: anios, pct: s.antiguedad, base: base, antig: antig, pres: pres, presMonto: presMonto, total: antig + presMonto };
 }
 
 /* ---------- Topes de horas y avisos ---------- */
@@ -741,7 +930,10 @@ function editarNombre(S, cId, valor) {
   return '';
 }
 /* Valor que se propone para una modalidad: el de referencia o, si no hay, el de la última asignación cargada con esa modalidad. */
-function valorSugerido(S, modalidad, salvoId) {
+function valorSugerido(S, modalidad, salvoId, cId) {
+  /* Para una asignación fija de alguien con categoría, el básico de su categoría. */
+  const c = cId ? colab(S, cId) : null, k = c ? categoria(S, c.cat) : null;
+  if (modalidad === 'fijo' && k && k.basico > 0) return k.basico;
   if (S.ref && S.ref[modalidad] > 0) return S.ref[modalidad];
   let v = 0;
   for (const a of S.asigs) if (a.modalidad === modalidad && a.id !== salvoId && a.valor > 0) v = a.valor;
@@ -831,7 +1023,7 @@ function agregarAsig(S, d) {
   });
 }
 function ponerParam(S, k, v) {
-  const lim = { gracia: [0, 180], rojo: [0, 180], margen: [0, 180], topeFijo: [1, 24], topeHora: [1, 24], traslado: [0, 180], recFeriado: [0, 300], recNoLab: [0, 300] };
+  const lim = { gracia: [0, 180], rojo: [0, 180], margen: [0, 180], topeFijo: [1, 24], topeHora: [1, 24], traslado: [0, 180], recFeriado: [0, 300], recNoLab: [0, 300], advertencia: [1, 7] };
   if (!lim[k]) return '';
   const n = Math.round(Number(v));
   if (v === '' || !(n >= lim[k][0] && n <= lim[k][1])) return 'Usá un número entre ' + lim[k][0] + ' y ' + lim[k][1] + '.';
@@ -1069,18 +1261,24 @@ function sembrar() {
   const L = [1, 2, 3, 4, 5];
   const S = {
     v: VERSION, rng: 20261127, sig: 1, hoy: INICIO, ahora: 14 * 60 + 5,
-    P: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30, recFeriado: SUGERIDO.recFeriado, recNoLab: SUGERIDO.recNoLab },
+    P: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30, recFeriado: SUGERIDO.recFeriado, recNoLab: SUGERIDO.recNoLab, advertencia: 2 },
     ref: { hora: 6500, fijo: 950000 },
+    sueldos: { convenio: 'Convenio de ejemplo', escalaDesde: '2026-11-01', antiguedad: 1, presMonto: 45000, presFaltas: 1, presTardes: 3 },
+    categorias: [
+      { id: 'cat-l1', codigo: 'L1', nombre: 'Operario de limpieza', basico: 950000, noRem: 60000 },
+      { id: 'cat-l2', codigo: 'L2', nombre: 'Operario calificado', basico: 990000, noRem: 60000 },
+      { id: 'cat-l3', codigo: 'L3', nombre: 'Encargado', basico: 1120000, noRem: 70000 }
+    ],
     sedes: [{ id: 'centro', nombre: 'Sede Centro' }, { id: 'norte', nombre: 'Sede Norte' }, { id: 'parque', nombre: 'Sede Parque' }],
     colabs: [
-      { id: 'c1', nombre: 'Marta', apellido: 'Giménez' },
-      { id: 'c2', nombre: 'Diego', apellido: 'Rojas' },
-      { id: 'c3', nombre: 'Lucía', apellido: 'Paredes' },
-      { id: 'c4', nombre: 'Ramón', apellido: 'Ortiz' },
-      { id: 'c5', nombre: 'Carla', apellido: 'Sosa' },
-      { id: 'c6', nombre: 'Néstor', apellido: 'Vega' },
-      { id: 'c7', nombre: 'Hugo', apellido: 'Luna' },
-      { id: 'c8', nombre: 'Paula', apellido: 'Funes' }
+      { id: 'c1', nombre: 'Marta', apellido: 'Giménez', cat: 'cat-l1', ingreso: '2019-03-04' },
+      { id: 'c2', nombre: 'Diego', apellido: 'Rojas', cat: 'cat-l3', ingreso: '2016-08-01' },
+      { id: 'c3', nombre: 'Lucía', apellido: 'Paredes', cat: 'cat-l1', ingreso: '2024-02-12' },
+      { id: 'c4', nombre: 'Ramón', apellido: 'Ortiz', cat: 'cat-l2', ingreso: '2021-05-03' },
+      { id: 'c5', nombre: 'Carla', apellido: 'Sosa', cat: 'cat-l1', ingreso: '2025-09-01' },
+      { id: 'c6', nombre: 'Néstor', apellido: 'Vega', cat: 'cat-l2', ingreso: '2018-11-26' },
+      { id: 'c7', nombre: 'Hugo', apellido: 'Luna', cat: 'cat-l1', ingreso: '2023-07-10' },
+      { id: 'c8', nombre: 'Paula', apellido: 'Funes', cat: null, ingreso: null }
     ],
     asigs: [
       { id: 'a1', c: 'c1', sede: 'centro', dias: L.slice(), ti: 480, tf: 840, modalidad: 'fijo', valor: 950000 },
@@ -1413,7 +1611,7 @@ function alIngreso(mensaje) {
 
 function uiInicial() {
   return { colab: null, tab: 'hoy', cierre: null, recien: null, drafts: {}, casos: {}, detalle: null, descargo: null, festejo: null, errores: {},
-    admin: 'cronograma', sedeGrilla: null, semana: null, mesLiq: null, fichaje: null, anular: null, vinculo: null, vinculada: null, pasar: null, qrSede: null, cambiarInicial: false, editar: null };
+    admin: 'cronograma', sedeGrilla: null, semana: null, mesLiq: null, fichaje: null, anular: null, vinculo: null, vinculada: null, pasar: null, semanaC: null, qrSede: null, cambiarInicial: false, editar: null };
 }
 const JORNADA_BASE = { entrada: null, salida: null, metodoIn: null, metodoOut: null, cerrada: false, conf: false, decl: null, rev: null, salidaVal: null, justif: null, descargo: null, lic: null, guion: null, manual: true, tocada: true };
 /* Arma el estado que usan las reglas y las vistas a partir de lo que manda el servidor. */
@@ -1427,12 +1625,13 @@ function adoptar(o) {
     yo: o.yo, hoy: o.hoy, ahora: o.ahora, ts: o.ts, recibido: Date.now(),
     /* Diferencia entre la hora de Mendoza y la hora universal, tomada de lo que informa el servidor. */
     desfase: Date.UTC(p[0], p[1] - 1, p[2]) + o.ahora * 60000 - Math.floor(o.ts / 60000) * 60000,
-    P: o.P, ref: o.ref || { hora: 0, fijo: 0 },
+    P: Object.assign({ advertencia: 2 }, o.P), ref: o.ref || { hora: 0, fijo: 0 },
     sedes: o.sedes || [], colabs: o.colabs || [],
     asigs: (o.asigs || []).map(a => Object.assign({}, a, { desde: a.desde || null, hasta: a.hasta || null })),
     franjas: o.franjas || [], licencias: o.licencias || [], feriados: o.feriados || [],
     jornadas: (o.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)),
     novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: o.marcas || [],
+    sueldos: o.sueldos || {}, categorias: o.categorias || [],
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
@@ -1521,12 +1720,27 @@ function cambiosAdmin(A, B) {
   if (fer.length) o.feriados = fer;
   const feQ = A.feriados.filter(x => !feB[x.f]).map(x => x.f);
   if (feQ.length) o.feriadosQuitar = feQ;
-  if (!igualJ(A.P, B.P)) o.P = B.P;
+  /* La regla de la advertencia la guarda admin_sueldos; admin_aplicar conoce las demás. */
+  const sinNuevas = P => { const x = Object.assign({}, P); delete x.advertencia; return x; };
+  if (!igualJ(sinNuevas(A.P), sinNuevas(B.P))) o.P = sinNuevas(B.P);
+  if (A.P.advertencia !== B.P.advertencia) o.reglas = { advertencia: B.P.advertencia };
+  if (!igualJ(A.sueldos || {}, B.sueldos || {})) o.sueldos = B.sueldos;
+  const caA = indice(A.categorias || [], 'id'), caB = indice(B.categorias || [], 'id');
+  const cats = (B.categorias || []).filter(x => !caA[x.id] || !igualJ(caA[x.id], x));
+  if (cats.length) o.categorias = cats;
+  const caQ = (A.categorias || []).filter(x => !caB[x.id]).map(x => x.id);
+  if (caQ.length) o.categoriasQuitar = caQ;
+  const coA = indice(A.colabs, 'id');
+  const pers = B.colabs.filter(x => coA[x.id] && ((coA[x.id].cat || null) !== (x.cat || null) || (coA[x.id].ingreso || null) !== (x.ingreso || null)))
+    .map(x => ({ id: x.id, cat: x.cat || null, ingreso: x.ingreso || null }));
+  if (pers.length) o.personasSueldo = pers;
   const avA = indice(A.avisos, 'id');
   const avisos = B.avisos.filter(x => !avA[x.id]).map(x => x.texto);
   if (avisos.length) o.avisos = avisos;
   return o;
 }
+/* Lo que guarda admin_sueldos: la pestaña Sueldos y la regla de la advertencia. Lo demás va a admin_aplicar. */
+const CLAVES_SUELDOS = ['reglas', 'sueldos', 'categorias', 'categoriasQuitar', 'personasSueldo'];
 /* Un cambio de administración: `accion` lo aplica sobre una copia y devuelve '' o el error de las reglas. */
 async function aplicarAdmin(accion) {
   const X = clonar(S);
@@ -1534,7 +1748,11 @@ async function aplicarAdmin(accion) {
   if (err) return { error: err, avisos: 0 };
   const c = cambiosAdmin(S, X);
   if (!Object.keys(c).length) return { error: '', avisos: 0 };
-  const r = await llamar('admin_aplicar', { p: c });
+  const generales = {}, sueldos = {};
+  for (const k of Object.keys(c)) (CLAVES_SUELDOS.indexOf(k) >= 0 ? sueldos : generales)[k] = c[k];
+  let r = { ok: true };
+  if (Object.keys(generales).length) r = await llamar('admin_aplicar', { p: generales });
+  if (r.ok && Object.keys(sueldos).length) r = await llamar('admin_sueldos', { p: sueldos });
   return { error: r.ok ? '' : (r.error || 'No se pudo guardar.'), avisos: (c.avisos || []).length };
 }
 
@@ -2307,6 +2525,15 @@ function clicReal(b) {
     });
     return true;
   }
+  if (a === 'quitar-categoria' || a === 'quitar-categoria-si') {
+    if (a === 'quitar-categoria' && S.colabs.some(c => c.cat === id && c.activa !== false)) { S.ui.quitarCat = id; render(); return true; }
+    S.ui.quitarCat = null;
+    conServidor(async () => {
+      const r = await aplicarAdmin(X => { quitarCategoria(X, id); return ''; });
+      aviso(r.error || (a === 'quitar-categoria-si' ? 'Categoría quitada. Quien la tenía quedó sin categoría.' : 'Categoría quitada.'));
+    });
+    return true;
+  }
   if (a === 'sede-pasar' || a === 'sede-pasar-no') { S.ui.pasar = a === 'sede-pasar' ? id : null; render(); return true; }
   if (a === 'sede-pasar-si') {
     const s = S.sedes.find(x => x.id === id);
@@ -2358,10 +2585,15 @@ function cambioReal(t) {
   else if (ds.franja) accion = X => editarFranja(X, ds.franja, ds.campo, valor, ds.dia);
   else if (ds.feriado) accion = X => editarFeriado(X, ds.feriado, t.value);
   else if (ds.param) { accion = X => ponerParam(X, ds.param, t.value); exceso = 'Tope actualizado. Supervisión ya tiene el aviso.'; }
+  else if (ds.sueldo) accion = X => ponerSueldo(X, ds.sueldo, t.value);
+  else if (ds.categoria) accion = X => editarCategoria(X, ds.categoria, ds.campo, t.value);
+  else if (ds.catPersona) accion = X => ponerCategoriaPersona(X, ds.catPersona, t.value);
+  else if (ds.ingreso) accion = X => ponerIngreso(X, ds.ingreso, t.value);
   if (accion) {
     conServidor(async () => {
       const r = await aplicarAdmin(accion);
       if (r.error) aviso(r.error);
+      else if (ds.sueldo || ds.categoria) aviso('Guardado.');
       else if (r.avisos && exceso) aviso(exceso);
       else if (ds.asig && ds.campo === 'modalidad') aviso('Modalidad cambiada. Revisá que el valor sea el que corresponde.');
     });
@@ -2478,6 +2710,15 @@ function envioReal(f) {
       const r = await aplicarAdmin(X => agregarLicencia(X, p));
       S.ui.errores.licencia = r.error;
       if (!r.error) { limpiar(['licColab', 'licTipo', 'licDesde', 'licHasta']); aviso('Ausencia cargada. La grilla ya muestra las franjas que quedan sin cubrir.'); }
+    });
+    return true;
+  }
+  if (tipo === 'categoria') {
+    const p = { codigo: val('nc-codigo'), nombre: val('nc-nombre'), basico: val('nc-basico'), noRem: val('nc-norem') };
+    conServidor(async () => {
+      const r = await aplicarAdmin(X => agregarCategoria(X, p));
+      S.ui.errores.categoria = r.error;
+      if (!r.error) { limpiar(['catCodigo', 'catNombre', 'catBasico', 'catNoRem']); aviso('Categoría agregada.'); }
     });
     return true;
   }
@@ -2716,9 +2957,12 @@ const $ = (s, r) => (r || document).querySelector(s);
 const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const ARS = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 });
 const NOMBRE_ESTADO = { verde: 'Verde', amarillo: 'Amarillo', rojo: 'Rojo', estrella: 'Estrella', revision: 'En revisión', justificada: 'Justificada', programada: 'Sin empezar', en_curso: 'En curso' };
+/* Cómo se nombra cada día en el cronograma del colaborador. */
+const DIA_CRONOGRAMA = { verde: 'cumplido', estrella: 'cumplido con hora extra', amarillo: 'con demora', rojo: 'con falta o demora grande', revision: 'en revisión', en_curso: 'en curso', programada: 'por venir', justificada: 'justificado', libre: 'sin turno' };
 const ESTRELLA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l3 6.3 6.9 1-5 4.8 1.2 6.9L12 17.9l-6.1 3.3 1.2-6.9-5-4.8 6.9-1z"/></svg>';
 const ICONOS = {
   hoy: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  cronograma: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="8.5" cy="14.5" r="1"/><circle cx="12" cy="14.5" r="1"/><circle cx="15.5" cy="14.5" r="1"/></svg>',
   jornadas: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2.5" width="8" height="19" rx="4"/><circle cx="12" cy="7" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="17" r="1.2"/></svg>',
   novedades: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 15.5H3z"/><path d="M12 10v4.5M12 17.3v.2"/></svg>',
   capacitacion: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg>'
@@ -2736,8 +2980,8 @@ const LETRA_DIA = { 1: 'L', 2: 'M', 3: 'M', 4: 'J', 5: 'V', 6: 'S', 7: 'D' };
 const LIC_CORTA = { vacaciones: 'Vacac.', licencia: 'Licencia', franco: 'Franco' };
 const nb = t => String(t).replace(/ /g, '&nbsp;');
 const ADMIN_TABS = REAL
-  ? [['cronograma', 'Cronograma'], ['personas', 'Personas'], ['personal', 'Asignaciones'], ['sedes', 'Sedes'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['preliquidacion', 'Preliquidación']]
-  : [['cronograma', 'Cronograma'], ['personal', 'Personal y asignaciones'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['preliquidacion', 'Preliquidación']];
+  ? [['cronograma', 'Cronograma'], ['personas', 'Personas'], ['personal', 'Asignaciones'], ['sedes', 'Sedes'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación']]
+  : [['cronograma', 'Cronograma'], ['personal', 'Personal y asignaciones'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación']];
 
 /* ---------- Estado en el navegador ---------- */
 
@@ -2842,8 +3086,8 @@ function pillFeriado(f) {
 function vistaColab() {
   const c = colabSel(S);
   if (!c) return '<div class="pagina"><p class="vacio">' + (REAL ? 'Todavía no tenés turnos asignados. Cuando administración cargue tu asignación, tu turno aparece acá.' : 'No hay colaboradores con asignaciones activas. Agregá una desde Administración.') + '</p></div>';
-  const tabs = [['hoy', 'Hoy'], ['jornadas', 'Mis jornadas'], ['novedades', 'Novedades'], ['capacitacion', 'Capacitación']];
-  const cuerpo = S.ui.tab === 'jornadas' ? jornadasHtml(c) : S.ui.tab === 'novedades' ? novedadesColabHtml(c) : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : hoyHtml(c);
+  const tabs = [['hoy', 'Hoy'], ['cronograma', 'Cronograma'], ['jornadas', 'Mis jornadas'], ['novedades', 'Novedades'], ['capacitacion', 'Capacitación']];
+  const cuerpo = S.ui.tab === 'cronograma' ? cronogramaHtml(c) : S.ui.tab === 'jornadas' ? jornadasHtml(c) : S.ui.tab === 'novedades' ? novedadesColabHtml(c) : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : hoyHtml(c);
   return '<div class="' + (REAL ? 'app-colab' : 'demo-colab') + '">' +
     '<div class="telefono">' +
       '<div class="cabecera-app"><p class="fecha-app">' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p><h1>Hola, ' + esc(c.nombre) + '</h1></div>' +
@@ -3023,6 +3267,67 @@ function cerradaHtml(c, j, e) {
     '<p class="resultado">' + chip(e.estado) + '<span>' + esc(e.detalle) + (j.salida == null ? ', con entrada a las ' + hm(j.entrada) : ', de ' + hm(j.entrada) + ' a ' + hm(j.salida)) + ' en ' + esc(sede) + '</span></p>' +
     lineaRacha +
     '<div class="acciones">' + botones + '</div>' +
+  '</section>';
+}
+
+/* Las semanas que se pueden mirar: desde la primera con datos completos hasta cuatro semanas adelante. */
+function semanasCronograma(c) {
+  const actual = lunesDe(S.hoy);
+  let min;
+  if (REAL) {
+    /* El servidor manda los turnos desde siete días antes del primero del mes: se muestran solo semanas enteras. */
+    const desde = sumarDias(mesDe(S.hoy) + '-01', -7);
+    min = dIso(desde) === 1 ? desde : sumarDias(lunesDe(desde), 7);
+  } else {
+    const fs = S.jornadas.filter(j => j.c === c.id).map(j => j.f).sort();
+    min = lunesDe(fs.length ? fs[0] : S.hoy);
+  }
+  return { actual: actual, min: min < actual ? min : actual, max: sumarDias(actual, 28) };
+}
+function semanaElegida(c) {
+  const r = semanasCronograma(c), l = S.ui.semanaC;
+  return l && esFecha(l) && dIso(l) === 1 && l >= r.min && l <= r.max ? l : r.actual;
+}
+function diaCorto(f) { return DIAS[diaSemana(f)] + ' ' + fechaObj(f).getUTCDate(); }
+function cronogramaHtml(c) {
+  const r = semanasCronograma(c), lunes = semanaElegida(c), w = semanaColab(S, c.id, lunes);
+  const esta = lunes === r.actual, dif = diasEntre(r.actual, lunes) / 7;
+  const titulo = esta ? 'Esta semana' : dif === -1 ? 'La semana pasada' : dif === 1 ? 'La semana que viene' : dif < 0 ? 'Hace ' + (-dif) + ' semanas' : 'Dentro de ' + dif + ' semanas';
+  const luces = w.dias.map(d => {
+    const nombre = cap(diaCorto(d.f)) + ': ' + DIA_CRONOGRAMA[d.estado];
+    return '<span class="sem-celda">' + (d.estado === 'estrella'
+      ? '<span class="luz luz-estrella" role="img" aria-label="' + nombre + '">' + ESTRELLA + '</span>'
+      : '<span class="luz luz-' + d.estado + '" role="img" aria-label="' + nombre + '"></span>') + '</span>';
+  }).join('');
+  const letras = w.dias.map(d => '<span class="sem-dia"' + (d.f === S.hoy ? ' aria-current="date"' : '') + '><b>' + LETRA_DIA[dIso(d.f)] + '</b><span>' + fechaObj(d.f).getUTCDate() + '</span></span>').join('');
+  const n = w.tardes.length, lista = enLista(w.tardes.map(diaCorto));
+  let nota = '';
+  if (w.advertencia) {
+    nota = '<p class="nota falta" role="status"><strong>Advertencia por demoras.</strong> ' + (esta ? 'Esta semana' : 'Esa semana') + ' llegaste tarde ' + n + ' días: ' + lista + '.</p>';
+  } else if (n && esta) {
+    nota = '<p class="nota obs">Llegaste tarde ' + (n === 1 ? 'el ' + lista : n + ' días: ' + lista) + '. Con ' + w.limite + ' llegadas tarde en la semana hay advertencia: el resto de la semana, a horario.</p>';
+  } else if (esta && !n && w.dias.some(d => d.estado === 'verde' || d.estado === 'estrella') && !w.dias.some(d => d.estado === 'rojo')) {
+    nota = '<p class="nota ok">Hasta ahora, toda la semana a horario. ¡Seguí así!</p>';
+  }
+  const varias = asigsDe(S, c.id).length > 1;
+  const filas = w.dias.map(d => {
+    const ts = d.turnos.map(t => '<p class="det">' + (d.turnos.length > 1 ? chip(t.estado) + ' ' : '') + hm(t.ti) + ' a ' + hm(t.tf) + (varias || d.turnos.length > 1 ? ', ' + esc(sedeNombre(S, t.sede)) : '') + '. ' + esc(t.detalle) + '</p>').join('');
+    return '<li class="fila"' + (d.f === S.hoy ? ' aria-current="date"' : '') + '><div class="riel">' + (d.estado === 'libre' ? '<span class="luz luz-libre" role="img" aria-label="Sin turno"></span>' : luz(d.estado)) + '</div>' +
+      '<div class="cont"><div class="linea1"><span class="dia">' + cap(diaCorto(d.f)) + pillFeriado(d.f) + '</span>' + (d.f === S.hoy ? '<span class="pill hoy">Hoy</span>' : '') + '</div>' +
+      (ts || '<p class="det sin-turno">Sin turnos</p>') + '</div></li>';
+  }).join('');
+  return '<section class="bloque cronograma-c">' +
+    '<h2 class="titulo-tab">Cronograma</h2>' +
+    '<div class="semana-c"><p><b>' + titulo + '</b><span>' + cap(rango(w.lunes, w.domingo)) + '</span></p>' +
+      '<div class="botones">' +
+        (lunes > r.min ? '<button class="btn chico" type="button" data-a="semana-c" data-d="-7" id="sc-ant">Anterior</button>' : '') +
+        (esta ? '' : '<button class="btn chico" type="button" data-a="semana-c" data-d="0" id="sc-hoy">Esta semana</button>') +
+        (lunes < r.max ? '<button class="btn chico" type="button" data-a="semana-c" data-d="7" id="sc-sig">Siguiente</button>' : '') +
+      '</div></div>' +
+    '<div class="sem-luces"><div class="sem-carcasa">' + luces + '</div><div class="sem-dias" aria-hidden="true">' + letras + '</div></div>' +
+    '<ul class="leyenda leyenda-c"><li>' + chip('verde') + 'Cumplido</li><li>' + chip('amarillo') + 'Con demora</li><li>' + chip('rojo') + 'Falta</li><li>' + chip('programada') + 'Por venir</li></ul>' +
+    nota +
+    '<ul class="lista-jornadas lista-semana">' + filas + '</ul>' +
   '</section>';
 }
 
@@ -3273,7 +3578,7 @@ function vistaSupervisor() {
       '<li><b>' + novAb + '</b><span>' + (novAb === 1 ? 'novedad abierta' : 'novedades abiertas') + '</span></li>' +
     '</ul>' +
     (avisos ? '<section class="seccion"><h2>Avisos de administración</h2><p class="bajada">Cambios de tope y asignaciones que lo superan. Quedan acá hasta que los marques como vistos.</p><ul class="panel">' + avisos + '</ul></section>' : '') +
-    (REAL ? marcasHtml() : '') +
+    (REAL ? marcasHtml() : '') + advertenciasHtml() +
     '<section class="seccion"><h2>Control excedente de horas</h2><p class="bajada">Cada turno con tiempo de más o sin salida espera acá. Hasta que lo resuelvas no suma horas a la liquidación. En una misma sede, el tiempo de más siempre es hora extra.</p>' +
       '<ul class="panel">' + (pend.length ? pend.map(casoHtml).join('') : '<li class="vacio">No hay turnos para resolver. Todo el tiempo trabajado está validado.</li>') + '</ul></section>' +
     '<section class="seccion"><h2>Equipo de hoy</h2><div class="panel tabla-wrap"><table><thead><tr><th>Colaborador</th><th>Sede</th><th>Turno</th><th>Entrada</th><th>Salida</th><th>Estado</th><th class="num">Fichaje asistido</th></tr></thead><tbody>' +
@@ -3288,6 +3593,15 @@ function vistaSupervisor() {
   '</div>';
 }
 
+/* Quienes llegaron tarde en la semana tantos días como para una advertencia. La persona también la ve en su cronograma. */
+function advertenciasHtml() {
+  const lista = advertencias(S, lunesDe(S.hoy));
+  if (!lista.length) return '';
+  return '<section class="seccion"><h2>Advertencias por demoras</h2><p class="bajada">Personas que esta semana llegaron tarde ' + limiteAdvertencia(S) + ' días o más. Cada una lo ve también en su cronograma.</p><ul class="panel">' +
+    lista.map(x => '<li class="renglon">' + chip('amarillo', x.tardes.length) + '<div><p class="nombre">' + esc(nombreCompleto(x.c)) + '</p><p class="sub">Llegó tarde ' + enLista(x.dias.map(d => diaCorto(d.f) + ' (' + dur(d.tarde) + ')')) + '.</p></div><span></span></li>').join('') +
+    '</ul></section>';
+}
+
 /* ---------- Administración ---------- */
 
 function vistaAdmin() {
@@ -3295,7 +3609,7 @@ function vistaAdmin() {
   const sinSedes = REAL && !S.sedes.length && (t === 'cronograma' || t === 'personal');
   const cuerpo = sinSedes ? '<p class="panel vacio">Primero cargá una sede en la pestaña Sedes.</p>'
     : t === 'personas' ? adminPersonas() : t === 'sedes' ? adminSedes()
-    : t === 'personal' ? adminPersonal() : t === 'licencias' ? adminLicencias() : t === 'feriados' ? adminFeriados() : t === 'reglas' ? adminReglas() : t === 'preliquidacion' ? adminLiquidacion() : adminCronograma();
+    : t === 'personal' ? adminPersonal() : t === 'licencias' ? adminLicencias() : t === 'feriados' ? adminFeriados() : t === 'reglas' ? adminReglas() : t === 'sueldos' ? adminSueldos() : t === 'preliquidacion' ? adminLiquidacion() : adminCronograma();
   return '<div class="pagina">' +
     '<div class="titulo-pagina"><h1>Administración</h1><p>' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p></div>' +
     (REAL ? primerosPasosHtml() : '') +
@@ -3305,7 +3619,7 @@ function vistaAdmin() {
   '</div>';
 }
 function regla(k, titulo, unidad, texto, min, max) {
-  return '<div class="regla"><label for="p-' + k + '">' + titulo + '</label><span class="par"><input type="number" id="p-' + k + '" data-param="' + k + '" min="' + min + '" max="' + max + '" value="' + S.P[k] + '"><span>' + unidad + '</span></span><p>' + texto + '</p></div>';
+  return '<div class="regla"><label for="p-' + k + '">' + titulo + '</label><span class="par"><input type="number" id="p-' + k + '" data-param="' + k + '" min="' + min + '" max="' + max + '" value="' + (S.P[k] == null ? '' : S.P[k]) + '"><span>' + unidad + '</span></span><p>' + texto + '</p></div>';
 }
 
 function diaGrilla(o, y, alto, col) {
@@ -3443,7 +3757,7 @@ function adminPersonal() {
     '<label class="campo" for="as-ti">Turno desde<input type="time" id="as-ti" data-draft="asigTi" value="' + esc(d.asigTi || '08:00') + '"></label>' +
     '<label class="campo" for="as-tf">Turno hasta<input type="time" id="as-tf" data-draft="asigTf" value="' + esc(d.asigTf || '14:00') + '"></label>' +
     '<label class="campo" for="as-mod">Modalidad de pago<select id="as-mod" data-draft="asigMod">' + modOp(mod) + '</select></label>' +
-    '<label class="campo" for="as-valor">' + (mod === 'hora' ? 'Valor hora' : 'Monto fijo mensual') + '<input type="number" id="as-valor" data-draft="asigValor" min="1" step="100" value="' + esc(d.asigValor || valorSugerido(S, mod) || '') + '"></label>' +
+    '<label class="campo" for="as-valor">' + (mod === 'hora' ? 'Valor hora' : 'Monto fijo mensual') + '<input type="number" id="as-valor" data-draft="asigValor" min="1" step="100" value="' + esc(d.asigValor || valorSugerido(S, mod, null, selC) || '') + '"></label>' +
     '<label class="campo" for="as-desde">Vigente desde, opcional<input type="date" id="as-desde" data-draft="asigDesde" value="' + esc(d.asigDesde || '') + '"></label>' +
     '<label class="campo" for="as-hasta">Vigente hasta, opcional<input type="date" id="as-hasta" data-draft="asigHasta" value="' + esc(d.asigHasta || '') + '"></label>' +
     '<button class="btn primario" type="submit" id="btn-asig">Agregar asignación</button>' +
@@ -3519,6 +3833,7 @@ function adminReglas() {
         regla('gracia', 'Gracia de llegada', 'minutos', 'Hasta esta demora el turno sigue en verde.', 0, 180) +
         regla('rojo', 'Demora que pasa a rojo', 'minutos', 'Entre la gracia y este valor queda en amarillo. Por encima, en rojo.', 0, 180) +
         regla('margen', 'Margen de salida', 'minutos', 'Con más tiempo de más que este valor se abre el control excedente.', 0, 180) +
+        regla('advertencia', 'Llegadas tarde para una advertencia', 'por semana', 'Con esta cantidad de días con llegada tarde en la misma semana, la persona ve una advertencia en su cronograma y supervisión también.', 1, 7) +
       '</div></section>' +
     '<section class="seccion"><h2>Topes de horas por día</h2><p class="bajada">Se pueden cambiar cuando haga falta. Cada cambio le llega como aviso al supervisor, igual que cada asignación que supera el tope. No bloquean la carga.</p>' +
       '<div class="panel reglas">' +
@@ -3526,6 +3841,71 @@ function adminReglas() {
         regla('topeHora', 'Tope para quien trabaja por hora', 'horas', 'Total del día de una persona con algún turno por hora, contando también sus horas fijas.', 1, 24) +
         regla('traslado', 'Tiempo mínimo entre sedes', 'minutos', 'Avisa cuando el fin de un turno y el inicio del siguiente en otra sede quedan más cerca que esto.', 0, 180) +
       '</div></section>';
+}
+
+/* ---------- Sueldos: convenio, categorías, antigüedad y presentismo ---------- */
+
+function nombreCategoria(k) { return k ? (k.codigo ? k.codigo + ', ' : '') + k.nombre : ''; }
+function aniosTexto(n) { return n == null ? '' : n < 1 ? 'Menos de 1 año' : cuantos(n, 'año', 'años'); }
+function catOp(sel) {
+  return '<option value=""' + (sel ? '' : ' selected') + '>Sin categoría</option>' +
+    categorias(S).map(k => '<option value="' + esc(k.id) + '"' + (k.id === sel ? ' selected' : '') + '>' + esc(nombreCategoria(k)) + '</option>').join('');
+}
+function campoSueldo(k, titulo, unidad, texto, tipo, extra) {
+  const v = sueldosDe(S)[k];
+  return '<div class="regla"><label for="su-' + k + '">' + titulo + '</label><span class="par"><input type="' + tipo + '" id="su-' + k + '" data-sueldo="' + k + '" value="' + esc(v == null ? '' : v) + '"' + (extra || '') + '>' +
+    (unidad ? '<span>' + unidad + '</span>' : '') + '</span><p>' + texto + '</p></div>';
+}
+function adminSueldos() {
+  const d = S.ui.drafts, cats = categorias(S), personas = S.colabs.filter(c => c.activa !== false);
+  const usan = id => personas.filter(c => c.cat === id).length;
+  const filasCat = cats.map(k => {
+    const n = usan(k.id), id = esc(k.id);
+    const entrada = (campo, etiqueta, tipo, extra) => '<label class="oculto" for="ca-' + campo + '-' + id + '">' + etiqueta + ' de ' + esc(nombreCategoria(k)) + '</label>' +
+      '<input type="' + tipo + '" id="ca-' + campo + '-' + id + '" data-categoria="' + id + '" data-campo="' + campo + '" value="' + esc(k[campo] == null ? '' : k[campo]) + '"' + extra + '>';
+    const quitar = S.ui.quitarCat === k.id
+      ? '<span class="botones"><button class="btn chico primario" type="button" data-a="quitar-categoria-si" data-id="' + id + '" id="ca-qs-' + id + '">Sí, quitar</button><button class="btn chico" type="button" data-a="quitar-categoria-no" id="ca-qn-' + id + '">No</button></span>' +
+        '<span class="sub">' + cuantos(n, 'persona queda', 'personas quedan') + ' sin categoría.</span>'
+      : '<button class="btn chico" type="button" data-a="quitar-categoria" data-id="' + id + '" id="ca-q-' + id + '">Quitar</button>';
+    return '<tr><td>' + entrada('codigo', 'Código', 'text', ' class="c-codigo" maxlength="12"') + '</td><td>' + entrada('nombre', 'Nombre', 'text', ' maxlength="60"') + '</td>' +
+      '<td class="num">' + entrada('basico', 'Básico', 'number', ' min="0" step="1"') + '</td><td class="num">' + entrada('noRem', 'No remunerativo', 'number', ' min="0" step="1"') + '</td>' +
+      '<td class="num">' + cuantos(n, 'persona', 'personas') + '</td><td class="num">' + quitar + '</td></tr>';
+  }).join('');
+  const formCat = '<form class="form-alta form-cat" data-form="categoria" novalidate>' +
+    '<label class="campo" for="nc-codigo">Código<input type="text" id="nc-codigo" maxlength="12" data-draft="catCodigo" placeholder="L1" value="' + esc(d.catCodigo || '') + '"></label>' +
+    '<label class="campo" for="nc-nombre">Categoría<input type="text" id="nc-nombre" maxlength="60" data-draft="catNombre" placeholder="Operario de limpieza" value="' + esc(d.catNombre || '') + '"></label>' +
+    '<label class="campo" for="nc-basico">Básico por mes<input type="number" id="nc-basico" min="0" step="1" data-draft="catBasico" value="' + esc(d.catBasico || '') + '"></label>' +
+    '<label class="campo" for="nc-norem">No remunerativo por mes<input type="number" id="nc-norem" min="0" step="1" data-draft="catNoRem" value="' + esc(d.catNoRem || '') + '"></label>' +
+    '<button class="btn primario" type="submit" id="btn-categoria">Agregar categoría</button>' +
+    '<p class="error" role="alert">' + esc(S.ui.errores.categoria || '') + '</p></form>';
+  const filasPer = personas.map(c => {
+    const k = categoria(S, c.cat), anios = c.ingreso ? aniosEntre(c.ingreso, S.hoy) : null, id = esc(c.id);
+    return '<tr><td><span class="nombre">' + esc(nombreCompleto(c)) + '</span></td>' +
+      '<td><label class="oculto" for="su-cat-' + id + '">Categoría de ' + esc(nombreCompleto(c)) + '</label><select id="su-cat-' + id + '" data-cat-persona="' + id + '">' + catOp(c.cat || null) + '</select></td>' +
+      '<td><label class="oculto" for="su-ing-' + id + '">Fecha de ingreso de ' + esc(nombreCompleto(c)) + '</label><input type="date" id="su-ing-' + id + '" data-ingreso="' + id + '" max="' + S.hoy + '" value="' + esc(c.ingreso || '') + '"></td>' +
+      '<td>' + (anios == null ? '<span class="sub">Sin fecha de ingreso</span>' : aniosTexto(anios)) + '</td>' +
+      '<td class="num">' + (k && k.basico != null ? ARS.format(k.basico) : k ? '<span class="sub">Sin cargar</span>' : '') + '</td></tr>';
+  }).join('');
+  return '<section class="seccion"><h2>Convenio</h2><p class="bajada">Lo que hace falta para liquidar según convenio: la escala de cada categoría, la antigüedad y el presentismo. La preliquidación lo suma a cada persona que tiene categoría.</p>' +
+      '<div class="panel reglas">' +
+        campoSueldo('convenio', 'Convenio', '', 'Su número y el sindicato, para saber qué escala está cargada.', 'text', ' class="largo" maxlength="80" placeholder="CCT 144/90, SOTELSYM Mendoza"') +
+        campoSueldo('escalaDesde', 'Escala vigente desde', '', 'Desde cuándo rigen los montos de las categorías.', 'date', '') +
+      '</div></section>' +
+    '<section class="seccion"><h2>Categorías</h2><p class="bajada">La escala del convenio: el básico y el no remunerativo por mes, para la jornada completa. Al cargar una asignación fija se propone el básico de la categoría de la persona. El no remunerativo queda cargado, pero todavía no se suma en la preliquidación.</p>' +
+      '<div class="panel">' + (cats.length
+        ? '<div class="tabla-wrap"><table class="tabla-edit tabla-cat"><thead><tr><th>Código</th><th>Categoría</th><th class="num">Básico por mes</th><th class="num">No remunerativo</th><th class="num">Personas</th><th class="num"><span class="oculto">Quitar</span></th></tr></thead><tbody>' + filasCat + '</tbody></table></div>'
+        : '<p class="vacio">Todavía no hay categorías. Cargá las de la escala del convenio, con su código, su nombre y sus montos.</p>') +
+      formCat + '</div></section>' +
+    '<section class="seccion"><h2>Antigüedad y presentismo</h2><p class="bajada">Se calculan solos para cada persona con categoría, con sus años de antigüedad y su asistencia del mes. Dejá vacío lo que no corresponda.</p>' +
+      '<div class="panel reglas">' +
+        campoSueldo('antiguedad', 'Antigüedad', '% por año', 'Por cada año cumplido al último día del mes, sobre lo que cobra en el mes por sus asignaciones.', 'number', ' min="0" max="10" step="0.01"') +
+        campoSueldo('presMonto', 'Presentismo', 'pesos por mes', 'El monto que cobra quien no lo pierde en el mes.', 'number', ' min="0" step="1"') +
+        campoSueldo('presFaltas', 'Se pierde con faltas', 'sin justificar', 'Cantidad de días con falta sin justificar en el mes que lo hacen perder.', 'number', ' min="1" max="31" step="1"') +
+        campoSueldo('presTardes', 'Se pierde con llegadas tarde', 'en el mes', 'Cantidad de días con llegada tarde en el mes que lo hacen perder.', 'number', ' min="1" max="31" step="1"') +
+      '</div></section>' +
+    '<section class="seccion"><h2>Categoría y antigüedad de cada persona</h2><p class="bajada">La antigüedad sale de la fecha de ingreso. Quien no tiene categoría se liquida solo por sus asignaciones.</p>' +
+      '<div class="panel tabla-wrap"><table class="tabla-edit tabla-per"><thead><tr><th>Persona</th><th>Categoría</th><th>Fecha de ingreso</th><th>Antigüedad</th><th class="num">Básico de la categoría</th></tr></thead><tbody>' +
+        (filasPer || '<tr><td colspan="5">Todavía no hay personas cargadas.</td></tr>') + '</tbody></table></div></section>';
 }
 
 /* ---------- Preliquidación: lo previsto del mes contra lo cumplido ---------- */
@@ -3628,6 +4008,39 @@ function resumenLiq(P) {
     '<p class="liq-pie"><strong>' + porc(t.avance) + '</strong> de lo previsto para el mes ' + (P.enCurso ? 'ya está cumplido.' : 'quedó cumplido.') + (P.enCurso && t.cerrados ? ' La marca muestra dónde debería ir con los turnos ya cerrados: ' + porc(t.esperado) + '.' : '') + '</p>' +
     (notas ? '<p class="liq-notas">' + notas + '</p>' : '') + '</div>';
 }
+/* Por qué se pierde el presentismo: las faltas sin justificar o las llegadas tarde del mes que llegan al límite. */
+function motivoPresentismo(pres) {
+  const o = [];
+  if (pres.porFaltas) o.push(cuantos(pres.faltas.length, 'falta sin justificar', 'faltas sin justificar') + (pres.faltas.length <= 3 ? ' (' + enLista(pres.faltas.map(diaCorto)) + ')' : ''));
+  if (pres.porTardes) o.push(cuantos(pres.tardes.length, 'llegada tarde', 'llegadas tarde'));
+  return cap(o.join(' y '));
+}
+/* Lo que suma el convenio a cada persona con categoría: antigüedad y presentismo, aparte de sus asignaciones. */
+function convenioLiq(P) {
+  const ps = P.personas.filter(p => p.conv);
+  if (!ps.length) {
+    return '<div class="panel relleno linea-flex"><p>Para sumar antigüedad y presentismo, en la pestaña Sueldos cargá las categorías del convenio y asignale una a cada persona, con su fecha de ingreso.</p>' +
+      '<div class="botones"><button class="btn chico" type="button" data-a="admin" data-tab="sueldos" id="liq-ir-sueldos">Ir a Sueldos</button></div></div>';
+  }
+  const estado = P.futuro ? 'Previsto' : P.enCurso ? 'Se mantiene' : 'Corresponde';
+  const filas = ps.map(p => {
+    const v = p.conv, pres = v.pres, base = P.futuro ? p.total.impMes : p.total.impCumplido;
+    const antig = v.anios == null ? '<span class="sub">Sin fecha de ingreso</span>'
+      : aniosTexto(v.anios) + '<span class="sub">' + (v.pct ? nb(String(v.pct).replace('.', ',') + ' % por año: ' + ARS.format(v.antig)) : 'Sin porcentaje cargado') + '</span>';
+    const presTxt = !pres.regla ? '<span class="sub">Sin monto cargado</span>'
+      : pres.pierde ? '<span class="pill crit-alta">Se pierde</span><span class="sub">' + esc(motivoPresentismo(pres)) + '</span>'
+      : '<span class="pill est-resuelta">' + estado + '</span><span class="sub">' + nb(ARS.format(v.presMonto)) + '</span>';
+    return '<tr><td><span class="nombre">' + esc(nombreCompleto(p.c)) + '</span><span class="sub">' + esc(nombreCategoria(v.cat)) + '</span></td>' +
+      '<td>' + antig + '</td><td>' + presTxt + '</td>' +
+      '<td class="num">' + ARS.format(base) + '</td><td class="num"><strong>' + ARS.format(v.total) + '</strong></td><td class="num"><strong>' + ARS.format(base + v.total) + '</strong></td></tr>';
+  }).join('');
+  const t = P.total, base = ps.reduce((n, p) => n + (P.futuro ? p.total.impMes : p.total.impCumplido), 0);
+  const conv = sueldosDe(S).convenio;
+  return '<div class="panel"><div class="tabla-wrap"><table class="tabla-conv"><thead><tr><th>Colaborador y categoría</th><th>Antigüedad</th><th>Presentismo</th>' +
+      '<th class="num">' + (P.futuro ? 'Previsto de sus asignaciones' : 'Cumplido de sus asignaciones') + '</th><th class="num">Antigüedad y presentismo</th><th class="num">Total</th></tr></thead><tbody>' + filas + '</tbody>' +
+      '<tfoot><tr><td>' + cuantos(ps.length, 'persona con categoría', 'personas con categoría') + '</td><td colspan="2"></td><td class="num"><strong>' + ARS.format(base) + '</strong></td><td class="num"><strong>' + ARS.format(t.adicionales) + '</strong></td><td class="num"><strong>' + ARS.format(base + t.adicionales) + '</strong></td></tr></tfoot></table></div>' +
+    '<p class="pie-tabla">' + (REAL ? '' : 'Valores de ejemplo. ') + (conv ? esc(conv) + '. ' : '') + 'Antigüedad: el porcentaje por cada año cumplido al último día del mes, sobre lo que cobra en el mes por sus asignaciones. Presentismo: el monto, salvo que en el mes llegue a las faltas sin justificar o a las llegadas tarde que lo hacen perder' + (P.enCurso ? '; mientras el mes corre, puede perderse todavía' : '') + '. Lo no remunerativo de la categoría todavía no se suma.</p></div>';
+}
 function adminLiquidacion() {
   const ms = mesesLiquidables(S), mes = mesLiq(), actual = mesDe(S.hoy), P = preliquidacion(S, mes), t = P.total, nombre = nombreMes(mes + '-01');
   let filas = '';
@@ -3661,7 +4074,8 @@ function adminLiquidacion() {
   return '<section class="seccion">' + cabeza +
     '<div class="liq-barra">' + selector + '<button class="btn primario" type="button" data-a="liq-planilla" id="btn-planilla">Descargar planilla de Excel</button></div>' +
     resumenLiq(P) +
-    '<div class="panel"><div class="tabla-wrap">' + tabla + '</div><p class="pie-tabla">' + pie + '</p></div></section>';
+    '<div class="panel"><div class="tabla-wrap">' + tabla + '</div><p class="pie-tabla">' + pie + '</p></div></section>' +
+    '<section class="seccion" id="liq-convenio"><h2>Antigüedad y presentismo de ' + nombre + '</h2><p class="bajada">Lo que el convenio suma a cada persona con categoría, además de sus asignaciones. Las reglas se cargan en la pestaña Sueldos.</p>' + convenioLiq(P) + '</section>';
 }
 
 /* La planilla de Excel de la preliquidación: el resumen por asignación con una columna para ajustar, el detalle turno por turno y las referencias. */
@@ -3687,7 +4101,7 @@ function planillaLiquidacion(P) {
       turnos: v.turnos, hPrev: dec(v.prev), iPrev: ent(v.impMes), cerr: v.cerrados, hHoy: dec(v.prevHoy), hCum: dec(v.cumplido),
       hFalta: { v: Math.round((h2(v.prevHoy) - h2(v.cumplido)) * 100) / 100, e: 'dec', f: L.hHoy + n + '-' + L.hCum + n },
       inas: r.inasistencias, just: v.justificados, hFer: dec(r.fer.feriado), hNoLab: dec(r.fer.no_laborable), rec: ent(recargoFeriado(S, a, r)), iCum: ent(v.impCumplido),
-      av: { v: v.avance, e: 'pct', f: razon('iCum', 'iPrev', n) }, cumpl: { v: v.prevHoy ? v.cumplido / v.prevHoy : 0, e: 'pct', f: razon('hCum', 'hHoy', n) },
+      av: { v: v.avance, e: 'pct', f: razon('iCum', 'iPrev', n) }, cumpl: { v: h2(v.prevHoy) ? h2(v.cumplido) / h2(v.prevHoy) : 0, e: 'pct', f: razon('hCum', 'hHoy', n) },
       hExtra: dec(r.extra), hRev: dec(r.enRevision), sinSal: r.sinSalida, sit: P.futuro ? 'Todavía no empezó' : situacionTexto(v),
       ajuste: { v: null, e: 'ajuste' }, liquidar: { v: v.impCumplido, e: 'entero', f: L.iCum + n + '+' + L.ajuste + n }
     };
@@ -3695,10 +4109,45 @@ function planillaLiquidacion(P) {
   }
   const ult = resumen.length, nt = ult + 1, t = P.total;
   const suma = (k, e) => ({ v: resumen.slice(1).reduce((s, fila) => { const c = fila[cols.findIndex(x => x[0] === k)]; return s + (c && typeof c === 'object' ? c.v || 0 : c || 0); }, 0), e: e, f: 'SUM(' + L[k] + '2:' + L[k] + ult + ')' });
-  const tot = { colab: { v: 'Total del equipo', e: 'total' }, av: { v: t.avance, e: 'totalPct', f: razon('iCum', 'iPrev', nt) }, cumpl: { v: t.prevHoy ? t.cumplido / t.prevHoy : 0, e: 'totalPct', f: razon('hCum', 'hHoy', nt) } };
+  const tot = { colab: { v: 'Total del equipo', e: 'total' }, av: { v: t.avance, e: 'totalPct', f: razon('iCum', 'iPrev', nt) } };
   for (const k of ['turnos', 'cerr', 'inas', 'just', 'sinSal', 'iPrev', 'rec', 'iCum', 'ajuste', 'liquidar']) tot[k] = suma(k, 'totalEntero');
   for (const k of ['hPrev', 'hHoy', 'hCum', 'hFalta', 'hFer', 'hNoLab', 'hExtra', 'hRev']) tot[k] = suma(k, 'totalDec');
+  /* Lo guardado da lo mismo que la fórmula: sale de las horas redondeadas que se ven en la planilla. */
+  tot.cumpl = { v: tot.hHoy.v ? tot.hCum.v / tot.hHoy.v : 0, e: 'totalPct', f: razon('hCum', 'hHoy', nt) };
   resumen.push(cols.map(c => tot[c[0]] || { v: null, e: 'total' }));
+
+  /* Por persona: lo de sus asignaciones, la antigüedad y el presentismo, con un ajuste y el total a liquidar. El mes que viene no la lleva. */
+  const porPersona = [];
+  const colsP = [['colab', 'Colaborador', 26], ['cat', 'Categoría', 26], ['ingreso', 'Fecha de ingreso', 12], ['anios', 'Antigüedad, años', 10], ['base', 'Cumplido de sus asignaciones ($)', 15],
+    ['pct', 'Antigüedad, % por año', 10], ['antig', 'Antigüedad ($)', 13], ['faltas', 'Faltas sin justificar', 10], ['tardes', 'Llegadas tarde', 10], ['pres', 'Presentismo', 30], ['presM', 'Presentismo ($)', 13],
+    ['asig', 'A liquidar de sus asignaciones ($)', 15], ['ajuste', 'Ajuste ($)', 13], ['total', 'Total a liquidar ($)', 15]];
+  const LP = {};
+  colsP.forEach((c, i) => { LP[c[0]] = columna(i); });
+  if (!P.futuro) {
+    const hoja = "'Preliquidación'!", rango = k => hoja + '$' + L[k] + '$2:$' + L[k] + '$' + ult;
+    porPersona.push(colsP.map(c => ({ v: c[1], e: 'titulo' })));
+    for (const p of P.personas) {
+      const n = porPersona.length + 1, v = p.conv, pres = v ? v.pres : presentismoDe(S, p.c.id, P.mes);
+      const liq = p.total.impCumplido;
+      const f = {
+        colab: nombreCompleto(p.c), cat: v ? nombreCategoria(v.cat) : null, ingreso: p.c.ingreso ? { v: p.c.ingreso, e: 'fecha' } : null, anios: v && v.anios != null ? v.anios : null,
+        base: { v: p.total.impCumplido, e: 'entero', f: 'SUMIF(' + rango('colab') + ',' + LP.colab + n + ',' + rango('iCum') + ')' },
+        pct: v && v.pct ? { v: v.pct, e: 'dec' } : null,
+        antig: { v: v ? v.antig : 0, e: 'entero', f: 'IF(OR(' + LP.anios + n + '="",' + LP.pct + n + '=""),0,ROUND(' + LP.base + n + '*' + LP.pct + n + '/100*' + LP.anios + n + ',0))' },
+        faltas: pres.faltas.length, tardes: pres.tardes.length,
+        pres: !v ? 'Sin categoría' : !pres.regla ? 'Sin monto cargado' : pres.pierde ? 'Se pierde: ' + motivoPresentismo(pres).toLowerCase() : P.enCurso ? 'Se mantiene hasta hoy' : 'Corresponde',
+        presM: { v: v ? v.presMonto : 0, e: 'entero' },
+        asig: { v: liq, e: 'entero', f: 'SUMIF(' + rango('colab') + ',' + LP.colab + n + ',' + rango('liquidar') + ')' },
+        ajuste: { v: null, e: 'ajuste' },
+        total: { v: liq + (v ? v.total : 0), e: 'entero', f: LP.asig + n + '+' + LP.antig + n + '+' + LP.presM + n + '+' + LP.ajuste + n }
+      };
+      porPersona.push(colsP.map(c => f[c[0]]));
+    }
+    const ultP = porPersona.length, sumaP = (k, e) => ({ v: porPersona.slice(1).reduce((s0, fila) => { const c = fila[colsP.findIndex(x => x[0] === k)]; return s0 + (c && typeof c === 'object' ? c.v || 0 : c || 0); }, 0), e: e, f: 'SUM(' + LP[k] + '2:' + LP[k] + ultP + ')' });
+    const totP = { colab: { v: 'Total del equipo', e: 'total' } };
+    for (const k of ['base', 'antig', 'faltas', 'tardes', 'presM', 'asig', 'ajuste', 'total']) totP[k] = sumaP(k, 'totalEntero');
+    porPersona.push(colsP.map(c => totP[c[0]] || { v: null, e: 'total' }));
+  }
 
   const colsT = [['Fecha', 12], ['Día', 11], ['Colaborador', 26], ['Sede', 22], ['Modalidad', 11], ['Entrada prevista', 9], ['Salida prevista', 9], ['Entrada', 9], ['Salida', 9], ['Salida validada', 10],
     ['Horas previstas', 10], ['Horas cumplidas', 10], ['Horas extra verificadas', 10], ['Horas en revisión', 10], ['Semáforo', 13], ['Detalle', 38], ['Feriado', 32], ['Entrada por', 24], ['Salida por', 24]];
@@ -3733,11 +4182,22 @@ function planillaLiquidacion(P) {
     [N('Ajuste y A liquidar'), N('La columna Ajuste viene vacía para cargar sumas o descuentos. A liquidar es el importe cumplido más el ajuste.')],
     [N('Semáforo'), N('Verde: turno correcto. Amarillo: llegó o salió fuera de la tolerancia de ' + S.P.gracia + ' min. Rojo: inasistencia o demora mayor a ' + S.P.rojo + ' min. Estrella: hora extra verificada.')]
   ];
+  if (!P.futuro) {
+    const su = sueldosDe(S);
+    refs.push([],
+      [B('Por persona')],
+      [N('Convenio'), N(su.convenio || 'Sin cargar')],
+      [N('Antigüedad'), N(su.antiguedad ? String(su.antiguedad).replace('.', ',') + ' % por cada año cumplido al último día del mes, sobre lo cumplido de sus asignaciones. Solo para quien tiene categoría y fecha de ingreso.' : 'Sin porcentaje cargado.')],
+      [N('Presentismo'), N(su.presMonto != null ? ARS.format(su.presMonto) + ' por mes. Se pierde con ' + [su.presFaltas != null ? cuantos(su.presFaltas, 'falta sin justificar', 'faltas sin justificar') : '', su.presTardes != null ? cuantos(su.presTardes, 'llegada tarde', 'llegadas tarde') : ''].filter(Boolean).join(' o con ') + ' en el mes.' : 'Sin monto cargado.')],
+      [N('Total a liquidar'), N('Lo que va a liquidar de sus asignaciones (con los ajustes de la hoja Preliquidación), más la antigüedad, el presentismo y el ajuste de esta hoja. Lo no remunerativo de la categoría todavía no se suma.')]);
+    if (su.escalaDesde) refs.splice(refs.length - 4, 0, [N('Escala vigente desde'), N(fechaMedia(su.escalaDesde) + ' de ' + su.escalaDesde.slice(0, 4) + '.')]);
+  }
   return [
-    { nombre: 'Preliquidación', anchos: cols.map(c => c[2]), fijas: 1, filtro: ult, apaisada: true, filas: resumen },
+    { nombre: 'Preliquidación', anchos: cols.map(c => c[2]), fijas: 1, filtro: ult, apaisada: true, filas: resumen }].concat(P.futuro ? [] : [
+    { nombre: 'Por persona', anchos: colsP.map(c => c[2]), fijas: 1, filtro: porPersona.length - 1, apaisada: true, filas: porPersona }]).concat([
     { nombre: 'Turnos', anchos: colsT.map(c => c[1]), fijas: 1, filtro: true, apaisada: true, filas: [colsT.map(c => ({ v: c[0], e: 'titulo' }))].concat(turnos.map(x => x.fila)) },
     { nombre: 'Referencias', anchos: [28, 110], filas: refs }
-  ];
+  ]);
 }
 /* Arma la planilla del mes que se está mirando y la baja al equipo. Devuelve el nombre del archivo. */
 function descargarPlanilla() {
@@ -3775,6 +4235,7 @@ function vistaConfig() {
   const destinos = [
     ['reglas', 'Reglas', 'Tolerancias del semáforo, topes de horas por día y tiempo entre sedes'],
     ['feriados', 'Feriados', 'Calendario y recargo para el pago por hora'],
+    ['sueldos', 'Sueldos', 'Convenio, categorías, antigüedad y presentismo'],
     ['sedes', 'Sedes', 'Ubicación, forma de fichar y pantallas'],
     ['personas', 'Personas', 'Altas, roles, claves y teléfonos']
   ].filter(d => ADMIN_TABS.some(x => x[0] === d[0]));
@@ -3865,7 +4326,7 @@ document.addEventListener('click', ev0 => {
   if (!S) return;
   const a = b.dataset.a, c = colabSel(S);
   const act = c ? tramoActual(S, c.id) : null;
-  let subir = false;
+  let subir = false, arriba = false;
   if (a === 'tab') { limpiarColab(); S.ui.tab = b.dataset.tab; }
   else if (a === 'entrada') {
     const j = act ? marcarEntrada(S, act.id) : null;
@@ -3891,21 +4352,30 @@ document.addEventListener('click', ev0 => {
   else if (a === 'detalle') S.ui.detalle = S.ui.detalle === b.dataset.j ? null : b.dataset.j;
   else if (a === 'deshacer') { deshacer(S, b.dataset.b); aviso('Resolución deshecha.'); }
   else if (a === 'quitar-aviso') quitarAviso(S, b.dataset.id);
-  else if (a === 'admin') { S.ui.admin = b.dataset.tab; S.ui.errores = {}; }
+  else if (a === 'admin') { S.ui.admin = b.dataset.tab; S.ui.errores = {}; if (!b.closest('.subtabs')) arriba = true; }
   else if (a === 'ir-admin') { S.ui.admin = b.dataset.tab; S.ui.errores = {}; guardar(); return; } /* es un enlace: la dirección cambia sola y ahí se dibuja */
   else if (a === 'sede-grilla') S.ui.sedeGrilla = b.dataset.sede;
   else if (a === 'semana') { const n = Number(b.dataset.d); S.ui.semana = n ? sumarDias(S.ui.semana || lunesDe(S.hoy), n) : lunesDe(S.hoy); }
+  else if (a === 'semana-c') { const n = Number(b.dataset.d), cs = colabSel(S); S.ui.semanaC = n && cs ? sumarDias(semanaElegida(cs), n) : null; S.ui.arriba = true; }
   else if (a === 'ver-hueco') { S.ui.sedeGrilla = b.dataset.sede; S.ui.semana = lunesDe(b.dataset.f); S.ui.admin = 'cronograma'; subir = true; }
   else if (a === 'quitar-franja') { quitarFranja(S, b.dataset.id); aviso('Franja contratada quitada.'); }
   else if (a === 'quitar-licencia') { quitarLicencia(S, b.dataset.id); aviso('Ausencia quitada.'); }
   else if (a === 'quitar-feriado') { quitarFeriado(S, b.dataset.f); aviso('Fecha quitada del calendario.'); }
   else if (a === 'sugerido') { ponerParam(S, 'recFeriado', SUGERIDO.recFeriado); ponerParam(S, 'recNoLab', SUGERIDO.recNoLab); aviso('Tratamiento sugerido aplicado.'); }
   else if (a === 'liq-mes') S.ui.mesLiq = b.dataset.mes;
+  else if (a === 'quitar-categoria') {
+    const k = b.dataset.id;
+    if (S.colabs.some(c => c.cat === k && c.activa !== false)) S.ui.quitarCat = k;
+    else { quitarCategoria(S, k); aviso('Categoría quitada.'); }
+  }
+  else if (a === 'quitar-categoria-no') S.ui.quitarCat = null;
+  else if (a === 'quitar-categoria-si') { quitarCategoria(S, b.dataset.id); S.ui.quitarCat = null; aviso('Categoría quitada. Quien la tenía quedó sin categoría.'); }
   else if (a === 'liq-planilla') {
     try { aviso('Planilla descargada: ' + descargarPlanilla() + '.'); } catch (e) { aviso('No pudimos armar la planilla. Probá de nuevo.'); }
   }
   render();
   if (subir) { const g = $('#grilla-seccion'); if (g) { try { g.scrollIntoView({ block: 'start' }); } catch (e) { /* sin desplazamiento */ } } }
+  if (arriba) { try { window.scrollTo(0, 0); } catch (e) { /* sin desplazamiento */ } }
 });
 
 document.addEventListener('input', ev0 => {
@@ -3938,6 +4408,10 @@ document.addEventListener('change', ev0 => {
   else if (ds.franja) err = editarFranja(S, ds.franja, ds.campo, t.type === 'checkbox' ? t.checked : t.value, ds.dia);
   else if (ds.feriado) err = editarFeriado(S, ds.feriado, t.value);
   else if (ds.param) err = ponerParam(S, ds.param, t.value);
+  else if (ds.sueldo) err = ponerSueldo(S, ds.sueldo, t.value);
+  else if (ds.categoria) err = editarCategoria(S, ds.categoria, ds.campo, t.value);
+  else if (ds.catPersona) err = ponerCategoriaPersona(S, ds.catPersona, t.value);
+  else if (ds.ingreso) err = ponerIngreso(S, ds.ingreso, t.value);
   if (err !== null) {
     if (err) aviso(err);
     else if (S.avisos.length > avisosAntes) aviso(ds.param ? 'Tope actualizado. Supervisión ya tiene el aviso.' : 'La asignación supera el tope diario. Supervisión ya tiene el aviso.');
@@ -4021,6 +4495,11 @@ document.addEventListener('submit', ev0 => {
     const err = agregarLicencia(S, { colab: val('li-colab'), tipo: val('li-tipo'), desde: val('li-desde'), hasta: val('li-hasta') });
     S.ui.errores.licencia = err;
     if (!err) { limpiar(['licColab', 'licTipo', 'licDesde', 'licHasta']); tick(S); aviso('Ausencia cargada. La grilla ya muestra las franjas que quedan sin cubrir.'); }
+  }
+  else if (tipo === 'categoria') {
+    const err = agregarCategoria(S, { codigo: val('nc-codigo'), nombre: val('nc-nombre'), basico: val('nc-basico'), noRem: val('nc-norem') });
+    S.ui.errores.categoria = err;
+    if (!err) { limpiar(['catCodigo', 'catNombre', 'catBasico', 'catNoRem']); aviso('Categoría agregada.'); }
   }
   else if (tipo === 'feriado') {
     const err = agregarFeriado(S, { f: val('fe-f'), nombre: val('fe-nombre'), tipo: val('fe-tipo') });

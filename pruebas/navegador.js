@@ -130,7 +130,7 @@ function contiene(real, parte, nombre) {
   // Administración: cronograma de siete días
   await page.goto(archivo + '#administracion');
   await page.waitForSelector('.grilla');
-  igual(await page.locator('.subtabs button').count(), 6, 'seis secciones de administración');
+  igual(await page.locator('.subtabs button').count(), 7, 'siete secciones de administración');
   igual(await page.locator('.grilla .g-dia').count(), 7, 'la grilla muestra los siete días');
   contiene(await txt('.semana-nav strong'), 'Semana del 23 al 29 de noviembre', 'semana en curso, de lunes a domingo');
   contiene(await txt('.g-dia >> nth=0 >> .g-cab'), 'Feriado', 'el lunes 23 lleva la marca de feriado');
@@ -317,7 +317,14 @@ function contiene(real, parte, nombre) {
   const [bajada] = await Promise.all([page.waitForEvent('download'), page.click('#btn-planilla')]);
   igual([bajada.suggestedFilename(), await txt('#aviso')], ['preliquidacion-2026-11.xlsx', 'Planilla descargada: preliquidacion-2026-11.xlsx.'], 'la planilla se descarga con el mes en el nombre');
   const planilla = leerPlanilla(fs.readFileSync(await bajada.path())), hp = planilla.hojas['Preliquidación'], ht = planilla.hojas.Turnos;
-  igual(Object.keys(planilla.hojas), ['Preliquidación', 'Turnos', 'Referencias'], 'trae el resumen, el detalle de turnos y las referencias');
+  igual(Object.keys(planilla.hojas), ['Preliquidación', 'Por persona', 'Turnos', 'Referencias'], 'trae el resumen, el total por persona, el detalle de turnos y las referencias');
+  const hpp = planilla.hojas['Por persona'];
+  igual([hpp.celdas.A2, hpp.celdas.B2, hpp.celdas.D2, hpp.celdas.E2, hpp.celdas.F2, hpp.celdas.G2, hpp.celdas.H2, hpp.celdas.J2, hpp.celdas.K2, hpp.celdas.N2],
+    ['Marta Giménez', 'L1, Operario de limpieza', 7, 909272, 1, 63649, 1, 'Se pierde: 1 falta sin justificar (viernes 20)', 0, 972921], 'por persona: Marta suma sus dos asignaciones y 7 años de antigüedad, y pierde el presentismo por la falta del 20');
+  igual([hpp.formulas.E2, hpp.formulas.G2, hpp.formulas.L2, hpp.formulas.N2], ["SUMIF('Preliquidación'!$A$2:$A$10,A2,'Preliquidación'!$Q$2:$Q$10)", 'IF(OR(D2="",F2=""),0,ROUND(E2*F2/100*D2,0))', "SUMIF('Preliquidación'!$A$2:$A$10,A2,'Preliquidación'!$Y$2:$Y$10)", 'L2+G2+K2+M2'],
+    'con fórmulas: lo de sus asignaciones sale de la hoja Preliquidación, y el total suma antigüedad, presentismo y ajuste');
+  igual([hpp.celdas.A5, hpp.celdas.I5, hpp.celdas.J5, hpp.celdas.A9, hpp.celdas.J9, hpp.celdas.N9, hpp.celdas.A10, hpp.celdas.N10],
+    ['Ramón Ortiz', 5, 'Se pierde: 5 llegadas tarde', 'Paula Funes', 'Sin categoría', 234000, 'Total del equipo', 6616198], 'Ramón lo pierde por llegadas tarde, quien no tiene categoría cobra sus asignaciones, y el total del equipo suma todo');
   igual([hp.celdas.A2, hp.celdas.B2, hp.celdas.C2, hp.celdas.D2, hp.celdas.E2, hp.celdas.F2, hp.celdas.G2, hp.celdas.I2, hp.celdas.J2, hp.celdas.Q2, hp.celdas.W2],
     ['Marta Giménez', 'Sede Centro', 'Fijo', 950000, 20, 120, 950000, 108, 101.67, 811772, 'Por debajo, con horas extra, con turnos en revisión'], 'en el resumen, la línea de Marta con los mismos números de la pantalla');
   igual([hp.formulas.K2, hp.formulas.R2, hp.formulas.Y2, 'X2' in hp.celdas, hp.celdas.Y2], ['I2-J2', 'IF(G2=0,0,Q2/G2)', 'Q2+X2', false, 811772], 'con la columna de ajuste vacía, y lo que hay que liquidar como la suma del importe y el ajuste');
@@ -347,6 +354,56 @@ function contiene(real, parte, nombre) {
   igual([bajadaDic.suggestedFilename(), hd.celdas.A5, hd.celdas.G5, hd.celdas.Q5, hd.celdas.W5, Object.keys(planillaDic.hojas.Turnos.celdas).filter(k => /^O/.test(k) && planillaDic.hojas.Turnos.celdas[k] === 'Verde').length],
     ['preliquidacion-2026-12.xlsx', 'Lucía Paredes', 819000, 0, 'Todavía no empezó', 0], 'y su planilla sirve de presupuesto del mes: todo previsto, nada cumplido');
   await cap('15b-preliquidacion-mes-que-viene', { fullPage: true });
+  igual(Object.keys(planillaDic.hojas), ['Preliquidación', 'Turnos', 'Referencias'], 'la del mes que viene no lleva el total por persona');
+
+  // Sueldos: convenio, categorías, antigüedad y presentismo
+  await page.click('#lm-2026-11');
+  const conv = page.locator('#liq-convenio');
+  contiene(await plano(conv.locator('tr', { hasText: 'Marta Giménez' })), 'Marta GiménezL1, Operario de limpieza7 años1 % por año: $ 63.649Se pierde1 falta sin justificar (viernes 20)$ 909.272$ 63.649$ 972.921', 'la preliquidación muestra la antigüedad y el presentismo de cada persona con categoría');
+  contiene(await plano(conv.locator('tr', { hasText: 'Diego Rojas' })), 'Se mantiene$ 45.000', 'quien no faltó ni llegó tarde de más conserva el presentismo');
+  igual(await conv.locator('tbody tr', { hasText: 'Paula Funes' }).count(), 0, 'quien no tiene categoría no figura');
+  contiene(await plano(conv.locator('tfoot')), '7 personas con categoría$ 5.849.132$ 533.066$ 6.382.198', 'con el total del equipo');
+  await page.click('#adm-sueldos');
+  igual(await page.locator('.seccion > h2').allTextContents(), ['Convenio', 'Categorías', 'Antigüedad y presentismo', 'Categoría y antigüedad de cada persona'], 'la pestaña Sueldos tiene el convenio, las categorías, las reglas y cada persona');
+  igual(await page.locator('.tabla-cat tbody tr').count(), 3, 'con las tres categorías de ejemplo');
+  const perSueldo = n => page.locator('.tabla-per tbody tr', { hasText: n });
+  contiene(await plano(perSueldo('Diego Rojas')), '10 años$ 1.120.000', 'cada persona con su antigüedad y el básico de su categoría');
+  await page.fill('#ca-basico-cat-l3', '1150000');
+  await page.locator('#ca-basico-cat-l3').blur();
+  contiene(await plano(perSueldo('Diego Rojas')), '$ 1.150.000', 'cambiar el básico de una categoría se ve en cada persona');
+  await page.fill('#nc-codigo', 'l1');
+  await page.fill('#nc-nombre', 'Otra');
+  await page.click('#btn-categoria');
+  igual(await txt('form[data-form="categoria"] .error'), 'Ya hay una categoría con ese código.', 'no repite códigos');
+  await page.fill('#nc-codigo', 's1');
+  await page.fill('#nc-nombre', 'Operario de servicios');
+  await page.fill('#nc-basico', '900000');
+  await page.click('#btn-categoria');
+  igual([await txt('#aviso'), await page.locator('.tabla-cat tbody tr').count(), await page.inputValue('.tabla-cat tbody tr >> nth=3 >> input >> nth=0')], ['Categoría agregada.', 4, 'S1'], 'agrega una categoría, con el código en mayúsculas');
+  await page.selectOption('#su-cat-c8', { label: 'S1, Operario de servicios' });
+  await page.fill('#su-ing-c8', '2026-12-01');
+  await page.locator('#su-ing-c8').blur();
+  igual(await txt('#aviso'), 'La fecha de ingreso no puede ser posterior a hoy.', 'la fecha de ingreso no puede ser futura');
+  await page.fill('#su-ing-c8', '2026-03-02');
+  await page.locator('#su-ing-c8').blur();
+  contiene(await plano(perSueldo('Paula Funes')), 'Menos de 1 año$ 900.000', 'Paula queda con su categoría y su fecha de ingreso');
+  await cap('29-sueldos', { fullPage: true });
+  await page.click('#ca-q-k' + await page.evaluate(() => S.categorias[3].id.slice(1)));
+  contiene(await txt('.tabla-cat tbody tr >> nth=3'), '1 persona queda sin categoría.', 'quitar una categoría en uso pide confirmar');
+  await page.click('.tabla-cat button[data-a="quitar-categoria-si"]');
+  igual([await txt('#aviso'), await page.locator('.tabla-cat tbody tr').count(), await page.inputValue('#su-cat-c8')], ['Categoría quitada. Quien la tenía quedó sin categoría.', 3, ''], 'y quien la tenía queda sin categoría');
+  await page.fill('#su-presTardes', '6');
+  await page.locator('#su-presTardes').blur();
+  await page.fill('#su-antiguedad', '12');
+  await page.locator('#su-antiguedad').blur();
+  igual(await txt('#aviso'), 'Usá un porcentaje entre 0 y 10.', 'la antigüedad va de 0 a 10 % por año');
+  await page.click('#adm-preliquidacion');
+  contiene(await plano(conv.locator('tr', { hasText: 'Ramón Ortiz' })), 'Se mantiene$ 45.000', 'con 6 llegadas tarde como límite, Ramón conserva el presentismo');
+  await page.click('#adm-personal');
+  await page.selectOption('#as-colab', 'c2');
+  await page.selectOption('#as-mod', 'fijo');
+  igual(await page.inputValue('#as-valor'), '1150000', 'una asignación fija nueva propone el básico de la categoría de la persona');
+  await page.selectOption('#as-mod', 'hora');
 
   // Días siguientes: fin de semana, llegada tarde, horas de más y olvido
   await page.goto(archivo + '#colaborador');
@@ -563,7 +620,7 @@ function contiene(real, parte, nombre) {
   await page.waitForSelector('.config');
   await page.check('#tema-claro');
   igual([await fondo(), await temaPuesto(), await paleta() === clara], [CLARO, [null, null], true], 'volver a Claro no deja nada guardado');
-  igual(await page.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados'], 'lo que es de toda la empresa se alcanza desde Configuración');
+  igual(await page.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados', 'Sueldos'], 'lo que es de toda la empresa se alcanza desde Configuración');
   await page.setViewportSize({ width: 1320, height: 500 });
   await page.evaluate(() => window.scrollTo(0, 400));
   igual(await page.evaluate(() => window.scrollY > 0), true, 'la página de Configuración quedó desplazada');
@@ -592,6 +649,71 @@ function contiene(real, parte, nombre) {
   await page.goto(archivo + '#colaborador');
   await page.waitForSelector('.telefono');
   igual(await sinDesborde(), true, 'la barra con Configuración no desborda en un teléfono angosto');
+
+  // Cronograma de la semana del colaborador
+  const etiquetasTabs = () => page.$$eval('.tabs button span', l => l.map(e => e.textContent + (e.scrollWidth <= e.parentElement.clientWidth ? '' : ' (no entra)')));
+  igual(await etiquetasTabs(), ['Hoy', 'Cronograma', 'Mis jornadas', 'Novedades', 'Capacitación'], 'cinco pestañas que entran en un teléfono angosto');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click('#reloj-reiniciar');
+  await page.click('#tab-cronograma');
+  const luces = () => page.$$eval('.sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label')));
+  const semana = async () => [await txt('.semana-c b'), await txt('.semana-c p span')];
+  igual(await semana(), ['Esta semana', 'Del 23 al 29 de noviembre'], 'el cronograma abre en la semana actual');
+  igual(await luces(), ['Lunes 23: cumplido', 'Martes 24: en revisión', 'Miércoles 25: con demora', 'Jueves 26: cumplido con hora extra', 'Viernes 27: en curso', 'Sábado 28: sin turno', 'Domingo 29: sin turno'],
+    'una luz por día: verde lo cumplido, amarillo la demora, y lo que no terminó se distingue');
+  igual(await page.locator('.lista-semana .fila').count(), 7, 'y el detalle de los siete días');
+  contiene(await page.locator('.lista-semana .fila', { hasText: 'Miércoles 25' }).textContent(), '08:00 a 14:00, Sede Centro. Llegada 9 min tarde', 'cada día con sus horarios, su sede y cómo quedó');
+  contiene(await txt('.lista-semana .fila[aria-current="date"]'), 'Viernes 27Hoy', 'el día de hoy se distingue');
+  igual(await txt('.lista-semana .fila >> nth=5'), 'Sábado 28Sin turnos', 'los días sin turno lo dicen');
+  igual(await txt('.cronograma-c .nota'), 'Llegaste tarde el miércoles 25. Con 2 llegadas tarde en la semana hay advertencia: el resto de la semana, a horario.', 'con una llegada tarde, avisa antes de que haya advertencia');
+  await cap('27-cronograma', telefono);
+  await page.click('#sc-sig');
+  igual(await semana(), ['La semana que viene', 'Del 30 de noviembre al 6 de diciembre'], 'pasa a la semana que viene');
+  igual(await luces(), ['Lunes 30: por venir', 'Martes 1: por venir', 'Miércoles 2: por venir', 'Jueves 3: por venir', 'Viernes 4: por venir', 'Sábado 5: sin turno', 'Domingo 6: sin turno'], 'lo que viene queda en gris, según sus asignaciones');
+  contiene(await page.locator('.lista-semana .fila', { hasText: 'Miércoles 2' }).textContent(), '15:00 a 18:00, Sede Parque. Por venir', 'con cada turno de cada sede');
+  await page.click('#sc-hoy');
+  await page.click('#sc-ant');
+  igual(await semana(), ['La semana pasada', 'Del 16 al 22 de noviembre'], 'y vuelve a la semana pasada');
+  for (let i = 0; i < 6; i++) if (await page.locator('#sc-ant').count()) await page.click('#sc-ant');
+  igual([(await semana())[1], await page.locator('#sc-ant').count()], ['Del 2 al 8 de noviembre', 0], 'hasta la primera semana con turnos');
+  await page.click('#sc-hoy');
+
+  // La segunda llegada tarde de la semana da una advertencia
+  await page.click('#tab-hoy');
+  await page.click('#btn-abrir-cierre');
+  await page.check('#cierre-ok');
+  await page.click('#btn-cerrar');
+  await page.click('#btn-proximo');
+  await hora('15:12');
+  await page.click('#btn-entrada');
+  contiene(await txt('.pantalla'), 'Entrada con 12 min de demora', 'Marta llega 12 minutos tarde a su segundo turno');
+  await page.click('#tab-cronograma');
+  igual(await txt('.cronograma-c .nota.falta'), 'Advertencia por demoras. Esta semana llegaste tarde 2 días: miércoles 25 y viernes 27.', 'con la segunda llegada tarde de la semana aparece la advertencia');
+  igual((await luces())[4], 'Viernes 27: con demora', 'y el viernes queda en amarillo');
+  await cap('28-cronograma-advertencia', telefono);
+  await page.setViewportSize({ width: 1320, height: 900 });
+  await page.goto(archivo + '#supervisor');
+  await page.waitForSelector('.titulo-pagina h1');
+  const advSup = page.locator('.seccion', { has: page.locator('h2', { hasText: 'Advertencias por demoras' }) });
+  igual(await advSup.locator('.renglon').count(), 1, 'supervisión ve la advertencia');
+  contiene(await advSup.textContent(), 'Marta GiménezLlegó tarde miércoles 25 (9 min) y viernes 27 (12 min).', 'con los días y las demoras');
+  await page.goto(archivo + '#administracion');
+  await page.waitForSelector('.subtabs');
+  await page.click('#adm-reglas');
+  igual(await page.inputValue('#p-advertencia'), '2', 'la cantidad de llegadas tarde para la advertencia está en Reglas');
+  await page.fill('#p-advertencia', '3');
+  await page.locator('#p-advertencia').blur();
+  await page.goto(archivo + '#supervisor');
+  await page.waitForSelector('.titulo-pagina h1');
+  igual(await advSup.count(), 0, 'con 3, Marta todavía no tiene advertencia');
+  await page.goto(archivo + '#administracion');
+  await page.waitForSelector('.subtabs');
+  await page.click('#adm-reglas');
+  await page.fill('#p-advertencia', '9');
+  await page.locator('#p-advertencia').blur();
+  igual(await txt('#aviso'), 'Usá un número entre 1 y 7.', 'acepta de 1 a 7 llegadas tarde por semana');
+  await page.fill('#p-advertencia', '2');
+  await page.locator('#p-advertencia').blur();
 
   await browser.close();
   if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }

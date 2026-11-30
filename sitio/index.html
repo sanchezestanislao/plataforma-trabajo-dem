@@ -152,8 +152,10 @@ input:disabled{opacity:.6}
 .fecha-app{font-size:14px;color:var(--tinta-2)}
 .cabecera-app h1{font-size:30px;letter-spacing:-.01em;margin-top:2px}
 .pantalla{overflow-y:auto;padding:6px 22px 24px;display:flex;flex-direction:column;gap:16px}
-.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--linea);background:var(--superficie)}
-.tabs button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 2px 12px;background:none;border:0;color:var(--tinta-2);font-size:12px}
+/* Cinco pestañas: la letra se achica con el ancho del teléfono para que «Capacitación» entre en una línea */
+.tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--linea);background:var(--superficie);container-type:inline-size}
+.tabs button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 2px 12px;background:none;border:0;color:var(--tinta-2);font-size:11px;font-size:clamp(9.5px,3cqi,12px)}
+.tabs button span{white-space:nowrap}
 .tabs button[aria-current="true"]{color:var(--accion);font-weight:600}
 .tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .bloque{display:flex;flex-direction:column;gap:14px}
@@ -322,6 +324,27 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .dias input:focus-visible + span{outline:3px solid var(--accion);outline-offset:2px}
 
 /* Turnos del día en el teléfono */
+/* Cronograma del colaborador: la semana como un semáforo de siete luces, y abajo el detalle de cada día */
+.semana-c{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
+.semana-c p{display:flex;flex-direction:column}
+.semana-c p b{font-family:var(--display);font-weight:800;font-size:17px}
+.semana-c p span{font-size:14px;color:var(--tinta-2)}
+.semana-c .botones{gap:6px}
+.sem-luces{display:flex;flex-direction:column;gap:6px}
+.sem-carcasa,.sem-dias{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.sem-carcasa{padding:10px 4px;background:var(--carcasa);border:1px solid var(--borde-carcasa);border-radius:999px}
+.sem-celda{display:grid;place-items:center;min-height:24px}
+.sem-celda .luz{--d:22px}
+.sem-dia{display:flex;flex-direction:column;align-items:center;line-height:1.2;font-size:13px;color:var(--tinta-2)}
+.sem-dia b{font-weight:800;color:var(--tinta)}
+.sem-dia[aria-current="date"] b,.sem-dia[aria-current="date"] span{color:var(--accion)}
+.luz-libre{background:var(--apagada);opacity:.45;transform:scale(.4)}
+.leyenda.leyenda-c{padding:0;gap:6px 14px;font-size:13px}
+.leyenda-c .chip-luz{height:22px;min-width:22px}
+.lista-semana .det + .det{margin-top:2px}
+.lista-semana .det .chip-luz{height:22px;min-width:22px;padding:0 4px;vertical-align:-5px}
+.sin-turno{color:var(--tinta-2)}
+.pill.hoy{background:var(--accion);border-color:var(--accion);color:var(--accion-tinta)}
 .turnos-hoy{border:1px solid var(--linea);border-radius:var(--r);overflow:hidden}
 .turnos-hoy li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--linea)}
 .turnos-hoy li:last-child{border-bottom:0}
@@ -383,13 +406,21 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .subtotal td{background:var(--fondo);font-weight:600}
 td > .sub{display:block;font-size:13px}
 .tabla-fer td:nth-child(2){min-width:230px}
-.tabla-liq th{white-space:normal;vertical-align:bottom}
-.tabla-liq th,.tabla-liq td{padding-left:10px;padding-right:10px}
-.tabla-liq th:first-child,.tabla-liq td:first-child{padding-left:20px}
-.tabla-liq th:last-child,.tabla-liq td:last-child{padding-right:20px}
+.tabla-liq th,.tabla-conv th{white-space:normal;vertical-align:bottom}
+.tabla-liq th,.tabla-liq td,.tabla-conv th,.tabla-conv td{padding-left:10px;padding-right:10px}
+.tabla-liq th:first-child,.tabla-liq td:first-child,.tabla-conv th:first-child,.tabla-conv td:first-child{padding-left:20px}
+.tabla-liq th:last-child,.tabla-liq td:last-child,.tabla-conv th:last-child,.tabla-conv td:last-child{padding-right:20px}
 .tabla-liq .chips{min-width:150px}
-.tabla-liq td .sub{display:block;font-size:13px;font-weight:400;white-space:normal}
-.tabla-liq td:first-child .sub{white-space:nowrap}
+.tabla-liq td .sub,.tabla-conv td .sub{display:block;font-size:13px;font-weight:400;white-space:normal}
+.tabla-liq td:first-child .sub,.tabla-conv td:first-child .sub{white-space:nowrap}
+.tabla-conv .pill{margin-bottom:2px}
+/* Sueldos: la escala por categoría y la categoría de cada persona */
+.regla input.largo{width:min(320px,100%)}
+.regla input[type="date"]{width:auto}
+.tabla-cat input{width:100%;min-width:120px}
+.tabla-cat input.c-codigo{min-width:64px;max-width:90px}
+.tabla-cat td:nth-child(2) input{min-width:240px}
+.tabla-cat td .sub{display:block;margin-top:4px;font-size:13px;white-space:normal}
 /* Preliquidación: lo previsto del mes contra lo cumplido. La barra es el avance; la marca, dónde debería ir con los turnos ya cerrados. */
 .liq-barra{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
 .liq-resumen{display:flex;flex-direction:column;gap:14px;padding:18px 20px 20px}
@@ -599,6 +630,6 @@ body.modo-pantalla .acceso{padding:24px 16px;color:var(--tinta)}
 </section>
 <main id="vista"></main>
 <div id="aviso" role="status" aria-live="polite"></div>
-<script src="app.1eee2d1e1ffe.js"></script>
+<script src="app.d0bdede43b4d.js"></script>
 </body>
 </html>

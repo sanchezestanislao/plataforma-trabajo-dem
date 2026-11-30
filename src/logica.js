@@ -6,7 +6,7 @@
    Se trabaja todos los días, las 24 horas: los horarios se guardan en minutos desde las 00:00 del día
    en que empieza el tramo, y un turno nocturno termina pasado el minuto 1440. */
 
-const VERSION = 3;
+const VERSION = 4;
 const CLAVE = 'prototipo-jornadas-v' + VERSION;
 const INICIO = '2026-11-27';
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -271,6 +271,57 @@ function racha(S, cId) {
   return n;
 }
 
+/* ---------- Cronograma de la semana ---------- */
+
+/* El color de un día en el cronograma: manda lo peor que pasó. Si no salió nada mal y todavía falta algo, el día queda gris. */
+const ORDEN_DIA = ['rojo', 'amarillo', 'revision', 'en_curso', 'programada', 'estrella', 'verde', 'justificada'];
+function estadoDelDia(estados) {
+  for (const e of ORDEN_DIA) if (estados.indexOf(e) >= 0) return e;
+  return 'libre';
+}
+/* Llegó tarde: marcó la entrada pasada la gracia, en un turno sin justificar. Cuenta apenas ficha, aunque el turno siga abierto. */
+function llegoTarde(j, e, P) { return !j.justif && j.entrada != null && e.demora > P.gracia; }
+function limiteAdvertencia(S) { return S.P.advertencia || 2; }
+/* La semana de una persona, de lunes a domingo. Hasta hoy, sus turnos registrados; desde mañana, los que tocan según sus
+   asignaciones de hoy, con las ausencias cargadas. La advertencia salta cuando llegó tarde tantos días como dice P.advertencia. */
+function semanaColab(S, cId, lunes) {
+  const c = colab(S, cId), dias = [], tardes = [];
+  for (let i = 0; i < 7; i++) {
+    const f = sumarDias(lunes, i), turnos = [];
+    for (const j of S.jornadas) {
+      if (j.c !== cId || j.f !== f) continue;
+      const e = ev(S, j), tarde = llegoTarde(j, e, S.P) ? e.demora : 0;
+      /* Un turno en curso al que llegó tarde ya pinta el día: amarillo, o rojo si la demora pasa el límite. */
+      const dia = e.estado === 'en_curso' && tarde ? (tarde > S.P.rojo ? 'rojo' : 'amarillo') : e.estado;
+      turnos.push({ j: j, a: j.a, sede: j.sede, ti: j.ti, tf: j.tf, estado: e.estado, dia: dia, detalle: e.detalle, tarde: tarde });
+    }
+    if (f > S.hoy && !(c && c.activa === false)) {
+      for (const a of asigsDe(S, cId)) {
+        if (!trabajaEl(a, f) || turnos.some(t => t.a === a.id)) continue;
+        const l = licenciaEl(S, cId, f);
+        const estado = l ? 'justificada' : 'programada';
+        turnos.push({ j: null, a: a.id, sede: a.sede, ti: a.ti, tf: a.tf, estado: estado, dia: estado, detalle: l ? TIPOS_LIC[l.tipo] : 'Por venir', tarde: 0 });
+      }
+    }
+    turnos.sort((x, y) => x.ti - y.ti);
+    const tarde = turnos.reduce((m, t) => Math.max(m, t.tarde), 0);
+    if (tarde) tardes.push(f);
+    dias.push({ f: f, turnos: turnos, estado: estadoDelDia(turnos.map(t => t.dia)), tarde: tarde });
+  }
+  const limite = limiteAdvertencia(S);
+  return { lunes: lunes, domingo: sumarDias(lunes, 6), dias: dias, tardes: tardes, limite: limite, advertencia: tardes.length >= limite };
+}
+/* Quiénes llegaron tarde en la semana tantos días como para una advertencia. */
+function advertencias(S, lunes) {
+  const o = [];
+  for (const c of S.colabs) {
+    if (!S.jornadas.some(j => j.c === c.id && j.f >= lunes && j.f <= sumarDias(lunes, 6))) continue;
+    const w = semanaColab(S, c.id, lunes);
+    if (w.advertencia) o.push({ c: c, tardes: w.tardes, dias: w.dias.filter(d => d.tarde) });
+  }
+  return o;
+}
+
 /* ---------- Feriados ---------- */
 
 function feriadoEl(S, f) { return S.feriados.find(x => x.f === f) || null; }
@@ -455,8 +506,8 @@ function desviosDe(v) {
 }
 /* La preliquidación de un mes: una línea por asignación con turnos en el mes, agrupadas por persona, y el total del equipo. */
 function preliquidacion(S, mes) {
-  const cero = () => ({ lineas: 0, turnos: 0, cerrados: 0, prev: 0, prevHoy: 0, cumplido: 0, falta: 0, extra: 0, enRevision: 0, impMes: 0, impHoy: 0, impCumplido: 0, debajo: 0, conExtra: 0, aRevisar: 0, avance: 0, esperado: 0 });
-  const o = { mes: mes, enCurso: mes === mesDe(S.hoy), futuro: mes > mesDe(S.hoy), personas: [], total: cero() };
+  const cero = () => ({ lineas: 0, turnos: 0, cerrados: 0, prev: 0, prevHoy: 0, cumplido: 0, falta: 0, extra: 0, enRevision: 0, impMes: 0, impHoy: 0, impCumplido: 0, debajo: 0, conExtra: 0, aRevisar: 0, avance: 0, esperado: 0, antig: 0, pres: 0, adicionales: 0 });
+  const o = { mes: mes, enCurso: mes === mesDe(S.hoy), futuro: mes > mesDe(S.hoy), personas: [], total: cero(), conConvenio: 0 };
   for (const c of S.colabs) {
     const p = { c: c, lineas: [], total: cero() };
     for (const a of asigsDe(S, c.id)) {
@@ -475,11 +526,149 @@ function preliquidacion(S, mes) {
     if (!p.lineas.length) continue;
     p.total.avance = p.total.impMes ? p.total.impCumplido / p.total.impMes : 0;
     p.total.esperado = p.total.impMes ? p.total.impHoy / p.total.impMes : 0;
+    /* Lo del convenio va aparte de las asignaciones: no cambia lo previsto ni el avance de cada una. */
+    p.conv = convenioPersona(S, c, mes, p.total, o.futuro);
+    if (p.conv) {
+      o.conConvenio++;
+      for (const t of [p.total, o.total]) { t.antig += p.conv.antig; t.pres += p.conv.presMonto; t.adicionales += p.conv.total; }
+    }
     o.personas.push(p);
   }
   o.total.avance = o.total.impMes ? o.total.impCumplido / o.total.impMes : 0;
   o.total.esperado = o.total.impMes ? o.total.impHoy / o.total.impMes : 0;
   return o;
+}
+
+/* ---------- Sueldos: convenio, categorías, antigüedad y presentismo ---------- */
+
+/* Lo del convenio que vale para toda la empresa. Vacío hasta que administración lo carga en la pestaña Sueldos.
+     convenio, escalaDesde   nombre del convenio y desde cuándo rige la escala cargada
+     antiguedad              porcentaje por cada año de antigüedad
+     presMonto               monto del presentismo
+     presFaltas, presTardes  con cuántas faltas sin justificar o llegadas tarde en el mes se pierde (vacío: no se pierde por eso) */
+const SUELDOS_VACIOS = { convenio: '', escalaDesde: '', antiguedad: null, presMonto: null, presFaltas: null, presTardes: null };
+function sueldosDe(S) { return Object.assign({}, SUELDOS_VACIOS, S.sueldos || {}); }
+function categorias(S) { return S.categorias || []; }
+function categoria(S, id) { return id ? categorias(S).find(x => x.id === id) || null : null; }
+/* Pesos como se escriben acá: 1250000, 1.250.000 o $ 1.250.000, sin centavos. Devuelve null si no se entiende. */
+function leerPesos(t) {
+  let v = String(t == null ? '' : t).replace(/\$|\s/g, '');
+  if (/^\d{1,3}(\.\d{3})+$/.test(v)) v = v.replace(/\./g, '');
+  if (!/^\d{1,10}$/.test(v)) return null;
+  const n = Number(v);
+  return n <= 1e9 ? n : null;
+}
+/* Un porcentaje como 1, 1,5 o 1.5, de 0 a 10. */
+function leerPorcentaje(t) {
+  const v = String(t == null ? '' : t).replace('%', '').trim().replace(',', '.');
+  if (!/^\d{1,2}(\.\d{1,2})?$/.test(v)) return null;
+  const n = Number(v);
+  return n <= 10 ? n : null;
+}
+function ponerSueldo(S, campo, valor) {
+  const v = String(valor == null ? '' : valor).trim(), s = sueldosDe(S);
+  if (campo === 'convenio') {
+    if (v.length > 80) return 'Escribí el nombre del convenio en menos de 80 letras.';
+    s.convenio = v;
+  } else if (campo === 'escalaDesde') {
+    if (v && !esFecha(v)) return 'Elegí una fecha válida.';
+    s.escalaDesde = v;
+  } else if (campo === 'antiguedad') {
+    const n = leerPorcentaje(v);
+    if (v && n == null) return 'Usá un porcentaje entre 0 y 10.';
+    s.antiguedad = v ? n : null;
+  } else if (campo === 'presMonto') {
+    const n = leerPesos(v);
+    if (v && n == null) return 'Escribí el monto en pesos, sin centavos.';
+    s.presMonto = v ? n : null;
+  } else if (campo === 'presFaltas' || campo === 'presTardes') {
+    const n = Number(v);
+    if (v && !(/^\d{1,2}$/.test(v) && n >= 1 && n <= 31)) return 'Usá un número entre 1 y 31, o dejalo vacío.';
+    s[campo] = v ? n : null;
+  } else return '';
+  S.sueldos = s;
+  return '';
+}
+/* Revisa los datos de una categoría. Devuelve el error o la categoría lista para guardar. */
+function datosCategoria(S, d, id) {
+  const codigo = String(d.codigo == null ? '' : d.codigo).trim().toUpperCase(), nombre = String(d.nombre == null ? '' : d.nombre).trim();
+  if (!nombre) return { error: 'Escribí el nombre de la categoría.' };
+  if (nombre.length > 60 || codigo.length > 12) return { error: 'El código o el nombre de la categoría es demasiado largo.' };
+  if (codigo && categorias(S).some(x => x.codigo === codigo && x.id !== id)) return { error: 'Ya hay una categoría con ese código.' };
+  const pesos = t => (String(t == null ? '' : t).trim() === '' ? null : leerPesos(t));
+  const basico = pesos(d.basico), noRem = pesos(d.noRem);
+  if ((basico == null && String(d.basico == null ? '' : d.basico).trim()) || (noRem == null && String(d.noRem == null ? '' : d.noRem).trim())) return { error: 'Escribí los montos en pesos, sin centavos.' };
+  return { cat: { codigo: codigo, nombre: nombre, basico: basico, noRem: noRem } };
+}
+function agregarCategoria(S, d) {
+  const r = datosCategoria(S, d, null);
+  if (r.error) return r.error;
+  S.categorias = categorias(S).concat([Object.assign({ id: 'k' + (S.sig++) }, r.cat)]);
+  return '';
+}
+function editarCategoria(S, id, campo, valor) {
+  const k = categoria(S, id);
+  if (!k || ['codigo', 'nombre', 'basico', 'noRem'].indexOf(campo) < 0) return 'No se encontró la categoría.';
+  const r = datosCategoria(S, Object.assign({}, k, { [campo]: valor }), id);
+  if (r.error) return r.error;
+  Object.assign(k, r.cat);
+  return '';
+}
+/* Quitar una categoría: deja de ofrecerse y quien la tenía queda sin categoría. */
+function quitarCategoria(S, id) {
+  S.categorias = categorias(S).filter(x => x.id !== id);
+  for (const c of S.colabs) if (c.cat === id) c.cat = null;
+}
+function ponerCategoriaPersona(S, cId, catId) {
+  const c = colab(S, cId);
+  if (!c) return 'No se encontró la persona.';
+  if (catId && !categoria(S, catId)) return 'Elegí una categoría de la lista.';
+  c.cat = catId || null;
+  return '';
+}
+function ponerIngreso(S, cId, f) {
+  const c = colab(S, cId), v = String(f == null ? '' : f).trim();
+  if (!c) return 'No se encontró la persona.';
+  if (v && !esFecha(v)) return 'Elegí una fecha válida.';
+  if (v > S.hoy) return 'La fecha de ingreso no puede ser posterior a hoy.';
+  c.ingreso = v || null;
+  return '';
+}
+/* Años cumplidos entre dos fechas. */
+function aniosEntre(desde, hasta) {
+  if (!desde || !hasta || hasta < desde) return 0;
+  const a = fechaObj(desde), b = fechaObj(hasta);
+  let n = b.getUTCFullYear() - a.getUTCFullYear();
+  if (b.getUTCMonth() < a.getUTCMonth() || (b.getUTCMonth() === a.getUTCMonth() && b.getUTCDate() < a.getUTCDate())) n--;
+  return Math.max(0, n);
+}
+/* El presentismo de una persona en el mes: los días con falta sin justificar y con llegada tarde, y si con eso se pierde. */
+function presentismoDe(S, cId, mes) {
+  const s = sueldosDe(S), faltas = [], tardes = [];
+  for (const j of S.jornadas) {
+    if (j.c !== cId || mesDe(j.f) !== mes || j.justif) continue;
+    const e = ev(S, j);
+    if (e.inasistencia) { if (faltas.indexOf(j.f) < 0) faltas.push(j.f); }
+    else if (llegoTarde(j, e, S.P) && tardes.indexOf(j.f) < 0) tardes.push(j.f);
+  }
+  faltas.sort(); tardes.sort();
+  const porFaltas = s.presFaltas != null && faltas.length >= s.presFaltas, porTardes = s.presTardes != null && tardes.length >= s.presTardes;
+  return { regla: s.presMonto != null, monto: s.presMonto || 0, faltas: faltas, tardes: tardes, porFaltas: porFaltas, porTardes: porTardes, pierde: porFaltas || porTardes };
+}
+/* Lo que el convenio suma a una persona en el mes, además de sus asignaciones. Solo para quien tiene categoría.
+   Antigüedad: el porcentaje por cada año cumplido al último día del mes, sobre lo cumplido de sus asignaciones (el mes que
+   viene, sobre lo previsto): así respeta la jornada y la modalidad de cada uno. Presentismo: el monto, salvo que en el mes
+   llegue a las faltas sin justificar o a las llegadas tarde que lo hacen perder. Lo no remunerativo todavía no se suma. */
+function convenioPersona(S, c, mes, t, futuro) {
+  const cat = categoria(S, c.cat);
+  if (!cat) return null;
+  const s = sueldosDe(S), fin = diasDelMes(mes).slice(-1)[0];
+  const anios = c.ingreso && c.ingreso <= fin ? aniosEntre(c.ingreso, fin) : null;
+  const base = futuro ? t.impMes : t.impCumplido;
+  const antig = anios && s.antiguedad ? Math.round(base * s.antiguedad / 100 * anios) : 0;
+  const pres = presentismoDe(S, c.id, mes);
+  const presMonto = pres.regla && !pres.pierde ? pres.monto : 0;
+  return { cat: cat, anios: anios, pct: s.antiguedad, base: base, antig: antig, pres: pres, presMonto: presMonto, total: antig + presMonto };
 }
 
 /* ---------- Topes de horas y avisos ---------- */
@@ -740,7 +929,10 @@ function editarNombre(S, cId, valor) {
   return '';
 }
 /* Valor que se propone para una modalidad: el de referencia o, si no hay, el de la última asignación cargada con esa modalidad. */
-function valorSugerido(S, modalidad, salvoId) {
+function valorSugerido(S, modalidad, salvoId, cId) {
+  /* Para una asignación fija de alguien con categoría, el básico de su categoría. */
+  const c = cId ? colab(S, cId) : null, k = c ? categoria(S, c.cat) : null;
+  if (modalidad === 'fijo' && k && k.basico > 0) return k.basico;
   if (S.ref && S.ref[modalidad] > 0) return S.ref[modalidad];
   let v = 0;
   for (const a of S.asigs) if (a.modalidad === modalidad && a.id !== salvoId && a.valor > 0) v = a.valor;
@@ -830,7 +1022,7 @@ function agregarAsig(S, d) {
   });
 }
 function ponerParam(S, k, v) {
-  const lim = { gracia: [0, 180], rojo: [0, 180], margen: [0, 180], topeFijo: [1, 24], topeHora: [1, 24], traslado: [0, 180], recFeriado: [0, 300], recNoLab: [0, 300] };
+  const lim = { gracia: [0, 180], rojo: [0, 180], margen: [0, 180], topeFijo: [1, 24], topeHora: [1, 24], traslado: [0, 180], recFeriado: [0, 300], recNoLab: [0, 300], advertencia: [1, 7] };
   if (!lim[k]) return '';
   const n = Math.round(Number(v));
   if (v === '' || !(n >= lim[k][0] && n <= lim[k][1])) return 'Usá un número entre ' + lim[k][0] + ' y ' + lim[k][1] + '.';
@@ -1068,18 +1260,24 @@ function sembrar() {
   const L = [1, 2, 3, 4, 5];
   const S = {
     v: VERSION, rng: 20261127, sig: 1, hoy: INICIO, ahora: 14 * 60 + 5,
-    P: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30, recFeriado: SUGERIDO.recFeriado, recNoLab: SUGERIDO.recNoLab },
+    P: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30, recFeriado: SUGERIDO.recFeriado, recNoLab: SUGERIDO.recNoLab, advertencia: 2 },
     ref: { hora: 6500, fijo: 950000 },
+    sueldos: { convenio: 'Convenio de ejemplo', escalaDesde: '2026-11-01', antiguedad: 1, presMonto: 45000, presFaltas: 1, presTardes: 3 },
+    categorias: [
+      { id: 'cat-l1', codigo: 'L1', nombre: 'Operario de limpieza', basico: 950000, noRem: 60000 },
+      { id: 'cat-l2', codigo: 'L2', nombre: 'Operario calificado', basico: 990000, noRem: 60000 },
+      { id: 'cat-l3', codigo: 'L3', nombre: 'Encargado', basico: 1120000, noRem: 70000 }
+    ],
     sedes: [{ id: 'centro', nombre: 'Sede Centro' }, { id: 'norte', nombre: 'Sede Norte' }, { id: 'parque', nombre: 'Sede Parque' }],
     colabs: [
-      { id: 'c1', nombre: 'Marta', apellido: 'Giménez' },
-      { id: 'c2', nombre: 'Diego', apellido: 'Rojas' },
-      { id: 'c3', nombre: 'Lucía', apellido: 'Paredes' },
-      { id: 'c4', nombre: 'Ramón', apellido: 'Ortiz' },
-      { id: 'c5', nombre: 'Carla', apellido: 'Sosa' },
-      { id: 'c6', nombre: 'Néstor', apellido: 'Vega' },
-      { id: 'c7', nombre: 'Hugo', apellido: 'Luna' },
-      { id: 'c8', nombre: 'Paula', apellido: 'Funes' }
+      { id: 'c1', nombre: 'Marta', apellido: 'Giménez', cat: 'cat-l1', ingreso: '2019-03-04' },
+      { id: 'c2', nombre: 'Diego', apellido: 'Rojas', cat: 'cat-l3', ingreso: '2016-08-01' },
+      { id: 'c3', nombre: 'Lucía', apellido: 'Paredes', cat: 'cat-l1', ingreso: '2024-02-12' },
+      { id: 'c4', nombre: 'Ramón', apellido: 'Ortiz', cat: 'cat-l2', ingreso: '2021-05-03' },
+      { id: 'c5', nombre: 'Carla', apellido: 'Sosa', cat: 'cat-l1', ingreso: '2025-09-01' },
+      { id: 'c6', nombre: 'Néstor', apellido: 'Vega', cat: 'cat-l2', ingreso: '2018-11-26' },
+      { id: 'c7', nombre: 'Hugo', apellido: 'Luna', cat: 'cat-l1', ingreso: '2023-07-10' },
+      { id: 'c8', nombre: 'Paula', apellido: 'Funes', cat: null, ingreso: null }
     ],
     asigs: [
       { id: 'a1', c: 'c1', sede: 'centro', dias: L.slice(), ti: 480, tf: 840, modalidad: 'fijo', valor: 950000 },

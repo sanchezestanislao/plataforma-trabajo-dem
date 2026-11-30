@@ -819,6 +819,49 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     contiene(await txt(adm, '.nota.pasar'), 'El QR impreso de esta sede deja de servir.', 'y avisa que el QR impreso deja de servir');
     await adm.click('#se-pn-' + parque);
 
+    /* ---------- Sueldos: convenio, categorías, antigüedad y presentismo, guardados en el servidor ---------- */
+    await adm.click('#adm-sueldos');
+    igual([await adm.locator('.tabla-cat').count(), await adm.locator('.seccion', { has: adm.locator('h2', { hasText: 'Categorías' }) }).locator('.vacio').textContent()], [0, 'Todavía no hay categorías. Cargá las de la escala del convenio, con su código, su nombre y sus montos.'], 'Sueldos arranca vacío: sin categorías de ejemplo');
+    const guardar = async (sel, valor) => { await borrarAviso(adm); await adm.fill(sel, valor); await adm.locator(sel).blur(); await listo(adm); return txt(adm, '#aviso'); };
+    igual(await guardar('#su-convenio', 'CCT 144/90, SOTELSYM Mendoza'), 'Guardado.', 'guarda el nombre del convenio');
+    await guardar('#su-antiguedad', '1');
+    await guardar('#su-presMonto', '40000');
+    await guardar('#su-presFaltas', '1');
+    igual(srv.M.config.sueldos, { convenio: 'CCT 144/90, SOTELSYM Mendoza', escalaDesde: '', antiguedad: 1, presMonto: 40000, presFaltas: 1, presTardes: null }, 'y las reglas de antigüedad y presentismo quedan en el servidor');
+    igual(await guardar('#su-presTardes', '40'), 'Usá un número entre 1 y 31, o dejalo vacío.', 'revisa los límites antes de mandar');
+    igual(await adm.evaluate(() => llamar('admin_sueldos', { p: { sueldos: { presFaltas: 'tres' } } }).then(r => r.error)), 'Usá un número entre 1 y 31, o dejalo vacío.', 'y el servidor también');
+    await adm.fill('#nc-codigo', 'l1');
+    await adm.fill('#nc-nombre', 'Operario de limpieza');
+    await adm.fill('#nc-basico', '950000');
+    await adm.fill('#nc-norem', '60000');
+    igual(await pulsar(adm, '#btn-categoria'), 'Categoría agregada.', 'agrega una categoría');
+    const catL1 = srv.M.categorias.find(k => k.codigo === 'L1');
+    igual([catL1.nombre, catL1.basico, catL1.no_rem, await adm.inputValue('#ca-codigo-' + catL1.id)], ['Operario de limpieza', 950000, 60000, 'L1'], 'que queda guardada en el servidor con su código en mayúsculas');
+    const martaId = String(persona('Marta').id);
+    await borrarAviso(adm);
+    await adm.selectOption('#su-cat-' + martaId, String(catL1.id));
+    await listo(adm);
+    igual(await guardar('#su-ing-' + martaId, '2019-03-04'), '', 'asigna la categoría y la fecha de ingreso de Marta');
+    igual([persona('Marta').categoria_id, persona('Marta').ingreso], [catL1.id, '2019-03-04'], 'y quedan en el servidor');
+    contiene((await adm.locator('.tabla-per tbody tr', { hasText: 'Marta Giménez' }).textContent()).replace(/\u00a0/g, ' '), '7 años$ 950.000', 'con su antigüedad y el básico de su categoría');
+    await adm.click('#adm-reglas');
+    igual([await adm.inputValue('#p-advertencia'), await guardar('#p-advertencia', '3'), srv.M.config.p.advertencia], ['2', '', 3], 'la regla de la advertencia se cambia en Reglas y queda en el servidor');
+    await guardar('#p-advertencia', '2');
+    await adm.click('#adm-preliquidacion');
+    await adm.click('#lm-2026-11');
+    contiene((await adm.locator('#liq-convenio tbody').innerText()).replace(/\u00a0/g, ' ').replace(/\s+/g, ' '), 'Marta Giménez L1, Operario de limpieza 7 años 1 % por año: $ 3.430 Se pierde 1 falta sin justificar (lunes 30) $ 49.000 $ 3.430 $ 52.430',
+      'la preliquidación de noviembre suma la antigüedad de Marta y le saca el presentismo por la falta del lunes 30');
+    const [bajadaConv] = await Promise.all([adm.waitForEvent('download'), adm.click('#btn-planilla')]);
+    const hojaPer = leerPlanilla(fs.readFileSync(await bajadaConv.path())).hojas['Por persona'];
+    igual([hojaPer.celdas.A2, hojaPer.celdas.D2, hojaPer.celdas.G2, hojaPer.celdas.J2, hojaPer.celdas.N2], ['Marta Giménez', 7, 3430, 'Se pierde: 1 falta sin justificar (lunes 30)', 52430], 'y la planilla trae el total por persona');
+    igual(await marta2.evaluate(() => llamar('admin_sueldos', { p: { sueldos: { convenio: 'x' } } }).then(r => r.error)), 'No tenés permiso para hacer esto.', 'solo administración cambia los datos de sueldos');
+    igual(await marta2.evaluate(() => [S.sueldos, S.categorias, 'cat' in S.colabs[0]]), [{}, [], false], 'y quien no es de administración no los recibe');
+    await adm.click('#adm-sueldos');
+    await adm.click('#ca-q-' + catL1.id);
+    contiene(await txt(adm, '.tabla-cat tbody tr'), '1 persona queda sin categoría.', 'quitar una categoría en uso pide confirmar');
+    igual(await pulsar(adm, '#ca-qs-' + catL1.id), 'Categoría quitada. Quien la tenía quedó sin categoría.', 'y la quita');
+    igual([srv.M.categorias.find(k => k.id === catL1.id).activa, persona('Marta').categoria_id, persona('Marta').ingreso], [false, null, '2019-03-04'], 'en el servidor deja de ofrecerse sin borrarse, y Marta conserva su fecha de ingreso');
+
     /* ---------- Configuración: apariencia, cuenta, instalación y lo que es de la empresa ---------- */
     const CLARO = 'rgb(238, 241, 246)', OSCURO = 'rgb(14, 19, 29)';
     const fondo = page => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -836,7 +879,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
       ['Configuración', 'Volver a Administración', 'page', 0], 'abre la pantalla de Configuración y sabe a dónde volver');
     igual(await titulos(adm), ['Apariencia', 'Tu cuenta', 'Instalación', 'De la empresa'], 'administración ve la apariencia, su cuenta, la instalación y lo de la empresa');
     igual(await adm.locator('.config .seccion', { hasText: 'Tu cuenta' }).locator('.panel p').innerText().then(t => t.replace(/\s+/g, ' ').trim()), 'Estela Funes Administración', 'la cuenta dice quién es y con qué rol');
-    igual(await adm.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados', 'Sedes', 'Personas'], 'lo de la empresa lleva a las pestañas de Administración');
+    igual(await adm.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados', 'Sueldos', 'Sedes', 'Personas'], 'lo de la empresa lleva a las pestañas de Administración');
     igual([await adm.$$eval('.temas input', l => l.map(i => i.value + (i.checked ? ' elegido' : ''))), await adm.$$eval('.tema-muestra', l => l.map(e => getComputedStyle(e).backgroundColor))],
       [['claro elegido', 'oscuro', 'telefono'], [CLARO, OSCURO, CLARO, OSCURO]], 'tres apariencias, cada una con su muestra');
     await cap(adm, '24-configuracion');
@@ -902,6 +945,19 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
       'y su Configuración vuelve a su vista, sin lo de la empresa y con la apariencia que tiene el equipo');
     await adm.check('#tema-claro');
     igual([await fondo(adm), await temaPuesto(adm)], [CLARO, [null, null]], 'volver a Claro no deja nada guardado');
+
+    /* ---------- Cronograma de la semana, en el teléfono de Marta ---------- */
+    await marta2.click('#tab-cronograma');
+    igual(await marta2.$$eval('.sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label'))),
+      ['Lunes 30: con falta o demora grande', 'Martes 1: con falta o demora grande', 'Miércoles 2: por venir', 'Jueves 3: por venir', 'Viernes 4: por venir', 'Sábado 5: sin turno', 'Domingo 6: sin turno'],
+      'el cronograma muestra la falta del lunes, el turno de hoy todavía sin ingresar y lo que viene en gris');
+    contiene(await txt(marta2, '.lista-semana .fila >> nth=0'), '08:00 a 15:00. Inasistencia', 'con el detalle de cada día');
+    igual([await txt(marta2, '.semana-c b'), await txt(marta2, '.semana-c p span'), await marta2.$$eval('.semana-c button', l => l.map(e => e.id))],
+      ['Esta semana', 'Del 30 de noviembre al 6 de diciembre', ['sc-sig']], 'no ofrece semanas de las que el teléfono no tiene todos los turnos');
+    await marta2.click('#sc-sig');
+    igual((await marta2.$$eval('.sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label')))).slice(0, 2), ['Lunes 7: por venir', 'Martes 8: por venir'], 'la semana que viene sale de su asignación');
+    igual(await sinDesborde(marta2), true, 'el cronograma entra en el teléfono');
+    await cap(marta2, '29-cronograma', { fullPage: true });
 
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   } finally {
