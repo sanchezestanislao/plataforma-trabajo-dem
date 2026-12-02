@@ -147,7 +147,7 @@ function adoptar(o) {
     jornadas: (o.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)),
     novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: o.marcas || [],
     sueldos: o.sueldos || {}, categorias: o.categorias || [],
-    pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined,
+    pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined, comunicados: o.comunicados || [],
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
@@ -661,23 +661,21 @@ function usarEnlaceQR() {
 /* ---------- Supervisión: fichajes que no coinciden ---------- */
 
 function distanciaTexto(m) { return m >= 1000 ? String(Math.round(m / 100) / 10).replace('.', ',') + ' km' : Math.round(m) + ' m'; }
-function marcasHtml() {
-  if (!S.marcas || !S.marcas.length) return '';
-  const filas = S.marcas.map(m => {
-    const que = [];
-    if (m.geo === 'lejos') que.push('a ' + distanciaTexto(m.dist) + ' de la sede');
-    if (m.tel === 'otro') que.push('desde un teléfono que no es el suyo');
-    if (m.tel === 'compartido') que.push('desde el teléfono de ' + nombreCompleto(colab(S, m.con)));
-    const confirmar = S.ui.anular === m.id;
-    return '<li class="renglon">' + chip('revision') + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, m.c))) + '</p><p class="sub">' + cap(m.tipo) + ' del ' + fechaLarga(m.f) + ' a las ' + hm(m.m) + ' en ' + esc(sedeNombre(S, m.sede)) + ': ' + esc(que.join(' y ')) + '.</p></div>' +
-      '<div class="renglon-accion">' + (confirmar
-        ? '<button class="btn chico primario" type="button" data-a="marca-anular-si" data-id="' + m.id + '" id="ma-si-' + m.id + '">Sí, anular</button><button class="btn chico" type="button" data-a="marca-anular-no" id="ma-no-' + m.id + '">No</button>'
-        : '<button class="btn chico" type="button" data-a="marca-visto" data-id="' + m.id + '" id="ma-ok-' + m.id + '">Dar por bueno</button><button class="btn chico" type="button" data-a="marca-anular" data-id="' + m.id + '" id="ma-an-' + m.id + '">Anular fichaje</button>') +
-      '</div></li>';
-  }).join('');
-  return '<section class="seccion"><h2>Fichajes para revisar</h2><p class="bajada">Marcas hechas lejos de la sede o desde un teléfono que no es el de la persona. Si anulás una, esa entrada o salida se borra y el turno vuelve a esperarla.</p><ul class="panel">' + filas + '</ul></section>';
+/* Un fichaje para revisar: hecho lejos de la sede o desde un teléfono que no es el de la persona. Va en «Ahora en las
+   sedes», dentro de su sede. */
+function marcaRenglon(m) {
+  const que = [];
+  if (m.geo === 'lejos') que.push('a ' + distanciaTexto(m.dist) + ' de la sede');
+  if (m.tel === 'otro') que.push('desde un teléfono que no es el suyo');
+  if (m.tel === 'compartido') que.push('desde el teléfono de ' + nombreCompleto(colab(S, m.con)));
+  const confirmar = S.ui.anular === m.id;
+  return '<li class="renglon marca-revisar">' + chip('revision') + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, m.c))) + '</p><p class="sub">Fichaje para revisar. ' + cap(m.tipo) + ' del ' + fechaLarga(m.f) + ' a las ' + hm(m.m) + ': ' + esc(que.join(' y ')) + '.</p></div>' +
+    '<div class="renglon-accion">' + (confirmar
+      ? '<button class="btn chico primario" type="button" data-a="marca-anular-si" data-id="' + m.id + '" id="ma-si-' + m.id + '">Sí, anular</button><button class="btn chico" type="button" data-a="marca-anular-no" id="ma-no-' + m.id + '">No</button>'
+      : '<button class="btn chico" type="button" data-a="marca-visto" data-id="' + m.id + '" id="ma-ok-' + m.id + '">Dar por bueno</button><button class="btn chico" type="button" data-a="marca-anular" data-id="' + m.id + '" id="ma-an-' + m.id + '">Anular fichaje</button>') +
+    '</div></li>';
 }
-/* Lo que le falta a una marca, para la tabla del equipo de hoy. */
+/* Lo que le falta a una marca, para el equipo de hoy. */
 function respaldoCorto(u) { return !u ? '' : u.g === 'lejos' ? ', lejos de la sede' : u.g === 'sin_dato' ? ', sin ubicación' : ''; }
 /* Lo que respalda una marca, para el detalle del tablero. */
 function evidenciaTexto(u) {
@@ -1072,8 +1070,13 @@ function planillaCopia(d) {
         GEO_TEXTO[m.geo] || m.geo, m.distancia, TEL_TEXTO[m.tel] || m.tel, si(m.revisada), si(m.anulada), m.via === 'supervisor' ? nom(m.autor) : ''])),
     hoja('Ausencias', [22, 12, 14, 12, 12], ['Persona', 'DNI', 'Tipo', 'Desde', 'Hasta'],
       d.licencias.map(l => [nom(l.c), dni(l.c), TIPOS_LIC[l.tipo] || l.tipo, f(l.desde), f(l.hasta)])),
+    hoja('Pedidos', [16, 22, 12, 16, 12, 12, 40, 20, 22, 40, 16], ['Pedido el', 'Persona', 'DNI', 'Qué pidió', 'Desde', 'Hasta', 'Detalle', 'Estado', 'Respondió', 'Respuesta', 'Respondido el'],
+      (d.pedidos || []).map(x => [x.momento, nom(x.c), dni(x.c), TIPOS_PEDIDO[x.tipo] || x.tipo, f(x.desde), f(x.hasta), x.texto, ESTADOS_PEDIDO[x.estado] || x.estado,
+        x.estado === 'cancelado' ? '' : nom(x.quien), x.respuesta, x.resuelto || ''])),
     hoja('Novedades', [16, 22, 20, 26, 10, 50, 12], ['Fecha y hora', 'Persona', 'Sede', 'Tipo', 'Urgencia', 'Qué pasó', 'Estado'],
       d.novedades.map(n => [n.momento, nom(n.c), sede(n.sede), TIPOS_NOV[n.tipo] || n.tipo, CRITICIDAD[n.crit] || n.crit, n.texto, ESTADOS_NOV[n.estado] || n.estado])),
+    hoja('Comunicados', [16, 22, 22, 60, 10, 11, 16], ['Fecha y hora', 'Lo mandó', 'Para', 'Mensaje', 'Personas', 'Lo leyeron', 'Retirado el'],
+      (d.comunicados || []).map(x => [x.momento, nom(x.autor), x.sede ? sede(x.sede) : 'Todo el personal', x.texto, x.personas, x.leyeron, x.retirado || ''])),
     hoja('Categorías', [10, 28, 14, 16, 10], ['Código', 'Nombre', 'Básico', 'No remunerativo', 'Vigente'],
       d.categorias.map(k => [k.codigo, k.nombre, plata(k.basico), plata(k.noRem), si(k.activa)])),
     hoja('Registro', [16, 24, 90], ['Fecha y hora', 'Quién', 'Qué'],
@@ -1216,6 +1219,16 @@ function clicReal(b) {
       const r = await llamar('sup_pedido', { p_id: Number(id), p_accion: aprobar ? 'aprobar' : 'rechazar', p_respuesta: el ? el.value : '' });
       aviso(r.ok ? (aprobar ? 'Pedido aprobado.' + (S.pedidos.some(p => p.id === id && p.tipo === 'cambio') ? ' El cambio de turno se carga en Asignaciones.' : ' La ausencia ya quedó cargada.') : 'Pedido respondido: no aprobado.') : r.error);
     });
+    return true;
+  }
+  if (a === 'comunicado-leido') {
+    conServidor(async () => { const r = await llamar('comunicado_leido', { p_id: Number(id) }); aviso(r.ok ? 'Gracias. Quedó registrado que lo leíste.' : r.error); });
+    return true;
+  }
+  if (a === 'comunicado-retirar') { S.ui.retirar = id; render(); return true; }
+  if (a === 'comunicado-retirar-no') { S.ui.retirar = null; render(); return true; }
+  if (a === 'comunicado-retirar-si') {
+    conServidor(async () => { const r = await llamar('comunicado_retirar', { p_id: Number(id) }); S.ui.retirar = null; aviso(r.ok ? 'Comunicado retirado. Ya no lo ve quien no lo leyó.' : r.error); });
     return true;
   }
   if (a === 'sup-restablecer') { S.ui.restablecer = id; S.ui.provisoria = null; render(); return true; }
@@ -1447,6 +1460,17 @@ function envioReal(f) {
     conServidor(async () => {
       const r = await llamar('pedido_nuevo', { p: p });
       if (r.ok) { limpiar(['pdTipo', 'pdDesde', 'pdHasta', 'pdTexto']); aviso('Pedido enviado. La respuesta te llega acá.'); } else S.ui.errores.pedido = r.error;
+    });
+    return true;
+  }
+  if (tipo === 'comunicado') {
+    const p = { sede: val('co-sede'), texto: val('co-texto') };
+    const err = mandarComunicado(clonar(S), colab(S, S.yo.id) || S.yo, p);
+    S.ui.errores.comunicado = err;
+    if (err) { render(); return true; }
+    conServidor(async () => {
+      const r = await llamar('comunicado_nuevo', { p: p });
+      if (r.ok) { limpiar(['coSede', 'coTexto']); aviso('Comunicado enviado a ' + cuantos(r.personas, 'persona', 'personas') + '.'); } else S.ui.errores.comunicado = r.error;
     });
     return true;
   }

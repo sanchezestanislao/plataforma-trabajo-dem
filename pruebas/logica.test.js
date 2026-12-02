@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido'];
+const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido', 'comunicados', 'destinatarios', 'mandarComunicado', 'leerComunicado', 'retirarComunicado', 'comunicadosPara', 'comunicadosSinLeer', 'faltanLeer', 'paraQuien'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -514,6 +514,38 @@ igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 
   igual([L.textoCambio(SP, { fuente: 'c', que: 'pedido', datos: { persona: 'c2', tipo: 'vacaciones', desde: '2026-12-21', hasta: '2026-12-24', accion: 'aprobar' } }),
          L.textoCambio(SP, { fuente: 'c', que: 'pedido', datos: { persona: 'c3', tipo: 'franco', desde: '2026-12-11', hasta: '2026-12-11', accion: 'rechazar' } })],
     ['Aprobó las vacaciones de Diego Rojas del 21 de diciembre al 24 de diciembre', 'No aprobó el franco de Lucía Paredes el viernes 11 de diciembre'], 'y queda en el registro');
+}
+
+/* --- Comunicados al equipo --- */
+{
+  const SC = L.sembrar();
+  igual([L.comunicadosSinLeer(SC, 'c1').length, L.comunicadosSinLeer(SC, 'c7').map(x => x.id), L.faltanLeer(SC.comunicados[0])], [0, ['k1'], ['c7', 'c8']],
+    'el comunicado de ejemplo: Marta y Lucía ya lo leyeron, faltan Hugo y Paula');
+  igual(L.destinatarios(SC, 'centro', ''), ['c1', 'c3', 'c7', 'c8'], 'a una sede le llega a quien tiene una asignación vigente ahí');
+  igual(L.destinatarios(SC, '', 'c2').length, 7, 'a todo el personal le llega a cada persona una sola vez, menos a quien lo manda');
+  SC.asigs.find(a => a.id === 'a9').hasta = '2026-11-26';
+  SC.colabs.find(c => c.id === 'c7').activa = false;
+  igual(L.destinatarios(SC, 'centro', ''), ['c1', 'c3'], 'ni a quien está de baja ni a quien terminó su asignación');
+  SC.colabs.find(c => c.id === 'c7').activa = true;
+  SC.asigs.find(a => a.id === 'a9').hasta = null;
+  igual([L.mandarComunicado(SC, null, { sede: '', texto: '  ' }), L.mandarComunicado(SC, null, { sede: '', texto: 'x'.repeat(501) }), L.mandarComunicado(SC, null, { sede: 'otra', texto: 'Hola' })],
+    ['Escribí el comunicado.', 'El comunicado puede tener hasta 500 letras.', 'Elegí a quién va.'], 'revisa el comunicado antes de mandarlo');
+  SC.sedes.push({ id: 'sur', nombre: 'Sede Sur' });
+  igual(L.mandarComunicado(SC, null, { sede: 'sur', texto: 'Hola' }), 'Nadie tiene turnos en esa sede.', 'una sede sin personal no lo recibe');
+  const diego = SC.colabs.find(c => c.id === 'c2');
+  igual([L.mandarComunicado(SC, Object.assign({ rol: 'supervisor' }, diego), { sede: 'norte', texto: ' Mañana se corta el agua de 8 a 10. ' }), SC.comunicados[0].texto, SC.comunicados[0].destinos, SC.comunicados[0].quien, SC.comunicados[0].f],
+    ['', 'Mañana se corta el agua de 8 a 10.', ['c6'], 'Diego Rojas', '2026-11-27'], 'quien lo manda no se lo manda a sí mismo');
+  const k = SC.comunicados[0];
+  igual([L.comunicadosSinLeer(SC, 'c6').length, L.leerComunicado(SC, 'c6', k.id), L.comunicadosSinLeer(SC, 'c6').length, L.leerComunicado(SC, 'c6', k.id), k.leidos],
+    [1, '', 0, '', ['c6']], 'la persona lo confirma una vez y deja de verlo arriba de su día');
+  igual(L.leerComunicado(SC, 'c1', k.id), 'Ese comunicado no es para vos.', 'nadie confirma uno que no le llegó');
+  igual([L.retirarComunicado(SC, 'k1', { id: 'c2', rol: 'supervisor' }), L.retirarComunicado(SC, 'k1', { id: 'c9', rol: 'admin' }), L.comunicadosSinLeer(SC, 'c7').length, L.retirarComunicado(SC, 'k1')],
+    ['Lo retira quien lo mandó o administración.', '', 0, 'Ese comunicado ya no está.'], 'lo retira quien lo mandó o administración, y deja de verse');
+  igual([L.paraQuien(SC, k), L.paraQuien(SC, { sede: '' })], ['Sede Norte', 'todo el personal'], 'dice para quién fue');
+  igual([L.textoCambio(SC, { fuente: 'c', que: 'comunicado', datos: { sede: 'norte', personas: 1, texto: 'Mañana se corta el agua de 8 a 10.' } }),
+         L.textoCambio(SC, { fuente: 'c', que: 'comunicado', datos: { sede: null, personas: 8, texto: 'x'.repeat(80) } }).slice(0, 52) + L.textoCambio(SC, { fuente: 'c', que: 'comunicado', datos: { sede: null, personas: 8, texto: 'x'.repeat(80) } }).slice(-3),
+         L.textoCambio(SC, { fuente: 'c', que: 'comunicado_retirar', datos: { sede: null, autor: 'c2', texto: 'Hola' } })],
+    ['Mandó un comunicado a Sede Norte (una persona): «Mañana se corta el agua de 8 a 10.»', 'Mandó un comunicado a todo el personal (8 personas):x…»', 'Retiró el comunicado de Diego Rojas a todo el personal: «Hola»'], 'y queda en el registro');
 }
 
 /* --- Pantallas de sede que no se conectan --- */

@@ -774,6 +774,54 @@ function responderPedido(S, id, accion, respuesta, quien) {
   p.quien = quien || '';
   return '';
 }
+/* ---------- Comunicados al equipo ---------- */
+
+function comunicados(S) { return S.comunicados || []; }
+/* Quiénes reciben un comunicado: cada persona activa con una asignación vigente, en la sede elegida o en cualquiera.
+   Nunca quien lo manda. Quedan fijos al mandarlo. */
+function destinatarios(S, sede, autor) {
+  const ids = [];
+  for (const a of S.asigs) {
+    if (a.activa === false || (a.hasta && a.hasta < S.hoy) || (sede && a.sede !== sede)) continue;
+    const c = colab(S, a.c);
+    if (!c || c.activa === false || c.id === autor || ids.indexOf(c.id) >= 0) continue;
+    ids.push(c.id);
+  }
+  return ids;
+}
+/* autor: la persona que lo manda (en la demo, nadie: lo manda «Supervisión»). */
+function mandarComunicado(S, autor, d) {
+  const texto = String(d.texto || '').trim(), sede = d.sede || '';
+  if (!texto) return 'Escribí el comunicado.';
+  if (texto.length > 500) return 'El comunicado puede tener hasta 500 letras.';
+  if (sede && !S.sedes.some(s => s.id === sede && s.activa !== false)) return 'Elegí a quién va.';
+  const destinos = destinatarios(S, sede, autor ? autor.id : '');
+  if (!destinos.length) return sede ? 'Nadie tiene turnos en esa sede.' : 'Todavía no hay personas con turnos para recibirlo.';
+  S.comunicados = comunicados(S);
+  S.comunicados.unshift({ id: 'k' + (S.sig++), autor: autor ? autor.id : '', quien: autor ? nombreCompleto(autor) : 'Supervisión', rolAutor: autor ? autor.rol : 'supervisor',
+    sede: sede, texto: texto, f: S.hoy, m: S.ahora, retirado: false, destinos: destinos, leidos: [] });
+  return '';
+}
+function leerComunicado(S, cId, id) {
+  const x = comunicados(S).find(k => k.id === id);
+  if (!x || x.destinos.indexOf(cId) < 0) return 'Ese comunicado no es para vos.';
+  if (x.leidos.indexOf(cId) < 0) x.leidos.push(cId);
+  return '';
+}
+/* Retirar: deja de verse para quien no lo leyó. Lo retira quien lo mandó o administración. */
+function retirarComunicado(S, id, yo) {
+  const x = comunicados(S).find(k => k.id === id);
+  if (!x || x.retirado) return 'Ese comunicado ya no está.';
+  if (yo && x.autor !== yo.id && yo.rol !== 'admin') return 'Lo retira quien lo mandó o administración.';
+  x.retirado = true;
+  return '';
+}
+/* Los que le llegaron a una persona, del más nuevo al más viejo, y los que todavía no confirmó. */
+function comunicadosPara(S, cId) { return comunicados(S).filter(x => !x.retirado && x.destinos.indexOf(cId) >= 0); }
+function comunicadosSinLeer(S, cId) { return comunicadosPara(S, cId).filter(x => x.leidos.indexOf(cId) < 0); }
+function faltanLeer(x) { return x.destinos.filter(id => x.leidos.indexOf(id) < 0); }
+function paraQuien(S, x) { return x.sede ? sedeNombre(S, x.sede) || 'una sede que ya no figura' : 'todo el personal'; }
+
 /* Lo que el convenio suma a una persona en el mes, además de sus asignaciones. Solo para quien tiene categoría.
    Antigüedad: el porcentaje por cada año cumplido al último día del mes, sobre lo cumplido de sus asignaciones (el mes que
    viene, sobre lo previsto): así respeta la jornada y la modalidad de cada uno. Presentismo: el monto, salvo que en el mes
@@ -1130,6 +1178,8 @@ function textoCambio(S, x) {
     const que = { vacaciones: 'las vacaciones', franco: 'el franco', licencia: 'la licencia', cambio: 'el cambio de turno' }[d.tipo] || 'el pedido';
     return (d.accion === 'aprobar' ? 'Aprobó ' : 'No aprobó ') + que + ' de ' + quien(d.persona) + ' ' + fechasPedido(d);
   }
+  if (x.que === 'comunicado') return 'Mandó un comunicado a ' + (d.sede ? sede(d.sede) : 'todo el personal') + ' (' + (d.personas === 1 ? 'una persona' : (d.personas || 0) + ' personas') + ')' + (d.texto ? ': «' + d.texto + (d.texto.length >= 80 ? '…' : '') + '»' : '');
+  if (x.que === 'comunicado_retirar') return 'Retiró el comunicado de ' + quien(d.autor) + ' a ' + (d.sede ? sede(d.sede) : 'todo el personal') + (d.texto ? ': «' + d.texto + (d.texto.length >= 80 ? '…' : '') + '»' : '');
   if (x.que === 'aplicar') {
     for (const a of d.asigs || []) {
       if (nuevo(a.id)) o.push('Asignó a ' + quien(a.c) + ' en ' + sede(a.sede) + ', de ' + horario(a) + (a.modalidad === 'hora' ? ', por hora' : ', fijo'));
@@ -1726,6 +1776,10 @@ function sembrar() {
   ];
   S.pedidos = [
     { id: 'p1', c: 'c3', tipo: 'franco', desde: '2026-12-11', hasta: '2026-12-11', texto: 'Tengo turno con el médico a la mañana.', estado: 'pendiente', f: '2026-11-26', respuesta: '', quien: '' }
+  ];
+  S.comunicados = [
+    { id: 'k1', autor: '', quien: 'Supervisión', rolAutor: 'supervisor', sede: 'centro', texto: 'El lunes 30 a las 9 llega el camión de insumos. Quien esté en la sede, que lo reciba en el depósito del subsuelo.',
+      f: '2026-11-26', m: 600, retirado: false, destinos: ['c1', 'c3', 'c7', 'c8'], leidos: ['c1', 'c3'] }
   ];
   const jm = S.jornadas.find(j => j.a === 'a1' && j.f === '2026-11-26');
   if (jm) S.bitacora.push({ id: 'b0', f: '2026-11-27', m: 500, tipo: 'rev', j: jm.id, texto: textoResolucion(S, jm) });

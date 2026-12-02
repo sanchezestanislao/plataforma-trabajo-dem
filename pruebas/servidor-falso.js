@@ -35,7 +35,7 @@ function crear(opciones) {
     usuarios: [], llaves: {}, renovables: {},
     personas: [], sedes: [], pantallas: [], vinculos: [], asignaciones: [], franjas: [], licencias: [], categorias: [],
     feriados: L.CALENDARIO.map(x => ({ f: x.f, nombre: x.nombre, tipo: x.tipo, nota: x.nota || '', propio: false })),
-    jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], bitacora: [], avisos: [], cambios: [], pedidos: [],
+    jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], bitacora: [], avisos: [], cambios: [], pedidosDias: [], comunicados: [], comunicadoDestinos: [],
     sig: 0
   };
   const nuevoId = () => ++M.sig;
@@ -198,10 +198,24 @@ function crear(opciones) {
     /* Lo que suma dem.estado_mas: la regla del presentismo que le toca, sin el monto, y los pedidos de días. */
     const su = M.config.sueldos || {};
     e.presentismo = r.categoria_id != null && su.presMonto != null ? { faltas: su.presFaltas == null ? null : su.presFaltas, tardes: su.presTardes == null ? null : su.presTardes } : null;
-    e.pedidos = M.pedidos.filter(x => (x.persona_id === r.id && (x.estado === 'pendiente' || x.creado >= t - 90 * 86400000)) || (staff && (x.estado === 'pendiente' || (x.resuelto != null && x.resuelto >= t - 30 * 86400000))))
+    e.pedidos = M.pedidosDias.filter(x => (x.persona_id === r.id && (x.estado === 'pendiente' || x.creado >= t - 90 * 86400000)) || (staff && (x.estado === 'pendiente' || (x.resuelto != null && x.resuelto >= t - 30 * 86400000))))
       .sort((a, b) => b.creado - a.creado || b.id - a.id)
       .map(x => { const q = x.resuelto_por != null && x.resuelto_por !== x.persona_id ? persona(x.resuelto_por) : null;
         return { id: String(x.id), c: String(x.persona_id), tipo: x.tipo, desde: x.desde, hasta: x.hasta, texto: x.texto, estado: x.estado, f: fechaDe(x.creado), respuesta: x.respuesta, quien: q ? (q.nombre + ' ' + q.apellido).trim() : '' }; });
+    /* Y los comunicados (017): los que le llegaron en 60 días y no se retiraron; supervisión y administración, todos los de
+       30 días con quiénes los recibieron y quiénes los leyeron. */
+    const destinosDe = id => M.comunicadoDestinos.filter(d => d.comunicado_id === id);
+    e.comunicados = M.comunicados
+      .filter(x => (staff && x.creado >= t - 30 * 86400000) || (x.retirado == null && x.creado >= t - 60 * 86400000 && destinosDe(x.id).some(d => d.persona_id === r.id)))
+      .sort((a, b) => b.creado - a.creado || b.id - a.id).slice(0, 30)
+      .map(x => {
+        const a = persona(x.autor_id), ds = destinosDe(x.id);
+        const mio = ds.find(d => d.persona_id === r.id);
+        return Object.assign({ id: String(x.id), autor: String(x.autor_id), quien: (a.nombre + ' ' + a.apellido).trim(), rolAutor: a.rol, sede: x.sede_id == null ? '' : String(x.sede_id), texto: x.texto },
+          cuando(x.creado), { retirado: x.retirado != null,
+            destinos: staff ? ds.slice().sort((p, q) => p.persona_id - q.persona_id).map(d => String(d.persona_id)) : [String(r.id)],
+            leidos: staff ? ds.filter(d => d.leido != null).sort((p, q) => p.leido - q.leido || p.persona_id - q.persona_id).map(d => String(d.persona_id)) : (mio && mio.leido != null ? [String(r.id)] : []) });
+      });
     if (admin) {
       e.claveInicial = M.config.clave_inicial != null;
       e.sueldos = M.config.sueldos;
@@ -460,18 +474,18 @@ function crear(opciones) {
     if ((Date.parse(hasta) - Date.parse(desde)) / 86400000 > 60) error('Un pedido puede ser de hasta 60 días.');
     if (tipo === 'cambio' && !texto0) error('Contá qué cambio necesitás.');
     if (texto0.length > 280) error('El detalle es demasiado largo.');
-    if (M.pedidos.filter(x => x.persona_id === r.id && x.estado === 'pendiente').length >= 10) error('Ya tenés 10 pedidos esperando respuesta.');
-    M.pedidos.push({ id: nuevoId(), persona_id: r.id, tipo: tipo, desde: desde, hasta: hasta, texto: texto0, estado: 'pendiente', creado: ahora(), resuelto: null, resuelto_por: null, respuesta: '', licencia_id: null });
+    if (M.pedidosDias.filter(x => x.persona_id === r.id && x.estado === 'pendiente').length >= 10) error('Ya tenés 10 pedidos esperando respuesta.');
+    M.pedidosDias.push({ id: nuevoId(), persona_id: r.id, tipo: tipo, desde: desde, hasta: hasta, texto: texto0, estado: 'pendiente', creado: ahora(), resuelto: null, resuelto_por: null, respuesta: '', licencia_id: null });
     return conEstado(r);
   };
   F.pedido_cancelar = (uid, a) => {
-    const r = yo(uid), x = M.pedidos.find(q => q.id === Number(a.p_id));
+    const r = yo(uid), x = M.pedidosDias.find(q => q.id === Number(a.p_id));
     if (!x || x.persona_id !== r.id || x.estado !== 'pendiente') error('Ese pedido ya no se puede cancelar.');
     Object.assign(x, { estado: 'cancelado', resuelto: ahora(), resuelto_por: r.id });
     return conEstado(r);
   };
   F.sup_pedido = (uid, a) => {
-    const r = exigir(uid, 'supervisor', 'admin'), x = M.pedidos.find(q => q.id === Number(a.p_id));
+    const r = exigir(uid, 'supervisor', 'admin'), x = M.pedidosDias.find(q => q.id === Number(a.p_id));
     if (!x || x.estado !== 'pendiente') error('Ese pedido ya fue respondido.');
     if (a.p_accion !== 'aprobar' && a.p_accion !== 'rechazar') error('Elegí qué hacer con el pedido.');
     if (x.persona_id === r.id) error('Un pedido tuyo lo responde otra persona de supervisión o administración.');
@@ -484,6 +498,40 @@ function crear(opciones) {
     Object.assign(x, { estado: a.p_accion === 'aprobar' ? 'aprobado' : 'rechazado', resuelto: ahora(), resuelto_por: r.id, respuesta: texto(a.p_respuesta).trim().slice(0, 200), licencia_id: lic ? lic.id : null });
     cambio(r, 'pedido', { persona: x.persona_id, tipo: x.tipo, desde: x.desde, hasta: x.hasta, accion: a.p_accion });
     asegurar(true);
+    return conEstado(r);
+  };
+  F.comunicado_nuevo = (uid, a) => {
+    const r = exigir(uid, 'supervisor', 'admin'), p = a.p || {}, h = hoy(), t0 = texto(p.texto).trim(), st = texto(p.sede);
+    if (!t0) error('Escribí el comunicado.');
+    if (t0.length > 500) error('El comunicado puede tener hasta 500 letras.');
+    if (!/^[0-9]{0,9}$/.test(st)) error('Elegí a quién va.');
+    const sede = st === '' ? null : Number(st);
+    if (sede != null && !M.sedes.some(x => x.id === sede && x.activa)) error('Elegí a quién va.');
+    const ids = [];
+    for (const x of M.asignaciones) {
+      const q = persona(x.persona_id);
+      if (!x.activa || !q || !q.activa || (x.hasta && x.hasta < h) || (sede != null && x.sede_id !== sede) || x.persona_id === r.id || ids.indexOf(x.persona_id) >= 0) continue;
+      ids.push(x.persona_id);
+    }
+    if (!ids.length) error(sede == null ? 'Todavía no hay personas con turnos para recibirlo.' : 'Nadie tiene turnos en esa sede.');
+    const k = { id: nuevoId(), autor_id: r.id, sede_id: sede, texto: t0, creado: ahora(), retirado: null, retirado_por: null };
+    M.comunicados.push(k);
+    for (const id of ids) M.comunicadoDestinos.push({ comunicado_id: k.id, persona_id: id, leido: null });
+    cambio(r, 'comunicado', { id: k.id, sede: sede, personas: ids.length, texto: t0.slice(0, 80) });
+    return conEstado(r, { personas: ids.length });
+  };
+  F.comunicado_leido = (uid, a) => {
+    const r = yo(uid), d = M.comunicadoDestinos.find(x => x.comunicado_id === Number(a.p_id) && x.persona_id === r.id);
+    if (!d) error('Ese comunicado no es para vos.');
+    if (d.leido == null) d.leido = ahora();
+    return conEstado(r);
+  };
+  F.comunicado_retirar = (uid, a) => {
+    const r = exigir(uid, 'supervisor', 'admin'), x = M.comunicados.find(k => k.id === Number(a.p_id));
+    if (!x || x.retirado != null) error('Ese comunicado ya no está.');
+    if (x.autor_id !== r.id && r.rol !== 'admin') error('Lo retira quien lo mandó o administración.');
+    x.retirado = ahora(); x.retirado_por = r.id;
+    cambio(r, 'comunicado_retirar', { id: x.id, sede: x.sede_id, autor: x.autor_id, texto: x.texto.slice(0, 80) });
     return conEstado(r);
   };
   F.sup_restablecer = (uid, a) => {
@@ -786,7 +834,13 @@ function crear(opciones) {
       licencias: M.licencias.map(l => ({ id: String(l.id), c: String(l.persona_id), tipo: l.tipo, desde: l.desde, hasta: l.hasta })),
       novedades: M.novedades.map(n => ({ id: String(n.id), c: String(n.persona_id), sede: n.sede_id == null ? null : String(n.sede_id), tipo: n.tipo, crit: n.crit, texto: n.texto, momento: local(n.creada), estado: n.estado })),
       categorias: M.categorias.map(k => ({ id: String(k.id), codigo: k.codigo, nombre: k.nombre, basico: k.basico, noRem: k.no_rem, activa: k.activa })),
-      registro: lineasRegistro().reverse().map(x => ({ fuente: x.fuente, momento: local(x.momento), quien: quienFue(x.autor_id), que: x.que, datos: x.datos, texto: x.texto }))
+      registro: lineasRegistro().reverse().map(x => ({ fuente: x.fuente, momento: local(x.momento), quien: quienFue(x.autor_id), que: x.que, datos: x.datos, texto: x.texto })),
+      /* Lo que suma dem.copia_mas (017). */
+      pedidos: M.pedidosDias.slice().sort((x, y) => x.creado - y.creado || x.id - y.id).map(x => ({ id: String(x.id), c: String(x.persona_id), tipo: x.tipo, desde: x.desde, hasta: x.hasta, texto: x.texto, estado: x.estado,
+        momento: local(x.creado), resuelto: x.resuelto == null ? null : local(x.resuelto), quien: x.resuelto_por == null ? null : String(x.resuelto_por), respuesta: x.respuesta })),
+      comunicados: M.comunicados.slice().sort((x, y) => x.creado - y.creado || x.id - y.id).map(x => ({ id: String(x.id), autor: String(x.autor_id), sede: x.sede_id == null ? null : String(x.sede_id), texto: x.texto,
+        momento: local(x.creado), retirado: x.retirado == null ? null : local(x.retirado),
+        personas: M.comunicadoDestinos.filter(d => d.comunicado_id === x.id).length, leyeron: M.comunicadoDestinos.filter(d => d.comunicado_id === x.id && d.leido != null).length }))
     };
   };
   F.admin_restablecer = (uid, a) => {

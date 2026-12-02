@@ -494,17 +494,21 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual(await diego.isVisible('#nav-roles'), false, 'sin acceso a Administración');
     igual(await diego.evaluate(() => llamar('admin_sede_codigo', { p_sede: 1 }).then(r => r.error)), 'No tenés permiso para hacer esto.', 'y el servidor se lo niega aunque lo pida');
     igual(await diego.evaluate(() => S.asigs.every(a => a.valor === 0) && S.colabs.every(c => !('dni' in c))), true, 'tampoco recibe valores de pago ni DNI');
-    const seccion = (page, titulo) => page.locator('section.seccion', { hasText: titulo });
+    /* Cada parte de la vista de supervisión, por su lugar: lo urgente, el equipo de hoy y lo que se pliega. */
+    const LUGAR = { 'Avisos de administración': '#pl-avisos', 'Fichajes para revisar': '#urgente', 'Equipo de hoy': '#equipo-hoy', 'Últimas resoluciones': '#pl-resoluciones',
+      'Inasistencias sin justificar': '#pl-inasistencias', 'Tablero de noviembre': '#pl-tablero' };
+    const seccion = (page, titulo) => page.locator(LUGAR[titulo]);
     igual((await diego.locator('.indicadores b').allTextContents()).join(' '), '0 4 0 1', 'indicadores: nadie para resolver, cuatro trabajando, ninguna demora y una novedad');
     igual(await seccion(diego, 'Avisos de administración').locator('.renglon').count(), 2, 've los avisos de administración: el cambio de tope y la asignación que lo supera');
     contiene(await seccion(diego, 'Avisos de administración').locator('.renglon').first().textContent(), 'Lucía Paredes suma 8 h de lunes a viernes, por encima del tope de 5 h', 'con el detalle de cada uno');
     await pulsar(diego, seccion(diego, 'Avisos de administración').locator('button').first());
     await pulsar(diego, seccion(diego, 'Avisos de administración').locator('button').first());
     igual(await seccion(diego, 'Avisos de administración').count(), 0, 'y los marca como vistos');
-    const revisar = () => seccion(diego, 'Fichajes para revisar').locator('.renglon');
+    const revisar = () => diego.locator('#urgente .marca-revisar');
     igual(await revisar().count(), 2, 'dos fichajes para revisar');
-    contiene(await revisar().filter({ hasText: 'Carla Sosa' }).textContent(), 'Entrada del viernes 27 de noviembre a las 07:48 en Sede Centro: desde el teléfono de Marta Giménez.', 'el de Carla, por el teléfono compartido');
-    contiene(await revisar().filter({ hasText: 'Lucía Paredes' }).textContent(), 'en Sede Parque: a 6,7 km de la sede.', 'y el de Lucía, por la distancia');
+    igual(await diego.locator('#urgente .urg-sede h3').allTextContents(), ['Sede Centro', 'Sede Parque'], 'arriba de todo, lo urgente de cada sede');
+    contiene(await diego.locator('#urgente .urg-sede', { hasText: 'Sede Centro' }).textContent(), 'Carla SosaFichaje para revisar. Entrada del viernes 27 de noviembre a las 07:48: desde el teléfono de Marta Giménez.', 'el de Carla, por el teléfono compartido');
+    contiene(await diego.locator('#urgente .urg-sede', { hasText: 'Sede Parque' }).textContent(), 'Lucía ParedesFichaje para revisar. Entrada del viernes 27 de noviembre a las 07:52: a 6,7 km de la sede.', 'y el de Lucía, por la distancia');
     await cap(diego, '14-supervision', { fullPage: true });
     await pulsar(diego, revisar().filter({ hasText: 'Lucía Paredes' }).locator('button', { hasText: 'Dar por bueno' }));
     igual(await revisar().count(), 1, 'da por bueno el de Lucía');
@@ -512,12 +516,14 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await revisar().locator('button', { hasText: 'Anular fichaje' }).click();
     igual(await revisar().locator('button').allTextContents(), ['Sí, anular', 'No'], 'anular pide confirmación');
     igual(await pulsar(diego, revisar().locator('button', { hasText: 'Sí, anular' })), 'Fichaje anulado. El turno vuelve a esperar esa marca.', 'anula el de Carla');
-    igual([turnoDe('Carla').entrada, turnoDe('Carla').cerrada, await seccion(diego, 'Fichajes para revisar').count()], [null, false, 0], 'el turno de Carla vuelve a estar sin entrada');
-    const equipo = n => seccion(diego, 'Equipo de hoy').locator('tbody tr', { hasText: n });
-    igual(await seccion(diego, 'Equipo de hoy').locator('tbody tr').count(), 5, 'el equipo de hoy tiene cinco turnos');
+    igual([turnoDe('Carla').entrada, turnoDe('Carla').cerrada, await revisar().count()], [null, false, 0], 'el turno de Carla vuelve a estar sin entrada');
+    contiene(await txt(diego, '#urgente'), 'Sede CentroCarla SosaTurno de 08:00 a 09:00. Sin ingresar, 20 min de demora.Fichar entrada', 'y pasa a lo urgente de su sede, con demora');
+    const equipo = (n, sede) => (sede ? diego.locator('#equipo-hoy details', { has: diego.locator('summary h3', { hasText: sede }) }) : diego.locator('#equipo-hoy')).locator('.renglon', { hasText: n });
+    igual(await diego.locator('#equipo-hoy .renglon').count(), 5, 'el equipo de hoy tiene cinco turnos');
+    igual(await diego.locator('#equipo-hoy summary').allTextContents(), ['Depósito1 trabajando', 'Sede Centro1 trabajando, 1 sin ingresar, 1 por venir', 'Sede Parque1 trabajando'], 'por sede, con un resumen de cada una');
     contiene(await equipo('Carla Sosa').textContent(), 'Sin ingresar, 20 min de demora', 'el de Carla figura con demora');
     contiene(await equipo('Marta Giménez').textContent(), '07:45, sin ubicación', 'la entrada de Marta, hecha sin ubicación, lo dice en la tabla');
-    contiene(await equipo('Lucía Paredes').first().textContent(), '07:52, lejos de la sede', 'y la de Lucía, que fue lejos de la sede');
+    contiene(await equipo('Lucía Paredes', 'Sede Parque').textContent(), '07:52, lejos de la sede', 'y la de Lucía, que fue lejos de la sede');
     contiene(await seccion(diego, 'Últimas resoluciones').textContent(), 'Carla Sosa, vie 27 en Sede Centro: fichaje de entrada anulado por supervisión', 'y la anulación queda registrada');
     igual(await seccion(diego, 'Últimas resoluciones').locator('button').count(), 0, 'sin botón para deshacer: una anulación no vuelve atrás');
     igual((await diego.locator('.indicadores b').allTextContents()).join(' '), '0 3 1 1', 'los indicadores siguen el cambio: tres trabajando y una demora');
@@ -572,7 +578,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual(turnoDe('Carla').justif, 'aviso', 'y queda justificada en el servidor');
     srv.vencerLlaves();
     const antes = srv.M.pedidos.length;
-    contiene(await pulsar(diego, equipo('Lucía Paredes').filter({ hasText: 'Sede Centro' }).locator('button')), 'Lucía Paredes en Sede Centro: entrada asistida a las 13:05.', 'ficha la entrada de Lucía en su segunda sede, con la sesión vencida');
+    contiene(await pulsar(diego, equipo('Lucía Paredes', 'Sede Centro').locator('button')), 'Lucía Paredes en Sede Centro: entrada asistida a las 13:05.', 'ficha la entrada de Lucía en su segunda sede, con la sesión vencida');
     igual(srv.M.pedidos.slice(antes).some(x => /refresh_token/.test(x)), true, 'la aplicación renueva la sesión sola, sin pedir la clave');
     igual(srv.M.jornadas.find(j => j.persona_id === persona('Lucía').id && j.sede_id === Number(centro)).metodo_in, 'supervisor', 'y la entrada queda como asistida');
 
@@ -1109,7 +1115,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     const [copia] = await Promise.all([titular.waitForEvent('download'), titular.click('#btn-copia')]);
     igual(copia.suggestedFilename(), 'copia-plataforma-' + srv.hoy() + '.xlsx', 'descarga una copia de los datos en Excel');
     const pc = leerPlanilla(fs.readFileSync(await copia.path()));
-    igual(Object.keys(pc.hojas), ['Personas', 'Sedes', 'Asignaciones', 'Turnos', 'Fichajes', 'Ausencias', 'Novedades', 'Categorías', 'Registro'], 'con una hoja por tema');
+    igual(Object.keys(pc.hojas), ['Personas', 'Sedes', 'Asignaciones', 'Turnos', 'Fichajes', 'Ausencias', 'Pedidos', 'Novedades', 'Comunicados', 'Categorías', 'Registro'], 'con una hoja por tema');
     igual([pc.hojas.Personas.filas, pc.hojas.Sedes.filas, pc.hojas.Asignaciones.filas, pc.hojas.Turnos.filas, pc.hojas.Fichajes.filas],
       [srv.M.personas.length + 1, srv.M.sedes.length + 1, srv.M.asignaciones.length + 1, srv.M.jornadas.length + 1, srv.M.marcas.length + 1], 'y todas las filas que guarda el servidor');
     const valores = h => Object.values(pc.hojas[h].celdas);
@@ -1165,7 +1171,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await marta2.fill('#pd-hasta', '');
     await marta2.fill('#pd-texto', 'Trámite en el banco.');
     igual(await pulsar(marta2, '#btn-pedido'), 'Pedido enviado. La respuesta te llega acá.', 'Marta pide un franco desde su cronograma');
-    const pedido = srv.M.pedidos[srv.M.pedidos.length - 1];
+    const pedido = srv.M.pedidosDias[srv.M.pedidosDias.length - 1];
     igual([pedido.persona_id === persona('Marta').id, pedido.tipo, pedido.desde, pedido.hasta, pedido.estado], [true, 'franco', '2026-12-11', '2026-12-11', 'pendiente'], 'el pedido queda en el servidor, esperando respuesta');
     contiene(await txt(marta2, '#mis-pedidos'), 'Franco, el viernes 11 de diciembreTrámite en el banco.Esperando respuesta', 'y lo ve en su lista');
     igual(await sinDesborde(marta2), true, 'el formulario entra en el teléfono');
@@ -1183,6 +1189,33 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await marta2.evaluate(() => refrescar(true));
     contiene(await txt(marta2, '#mis-pedidos'), 'Respuesta de Estela Funes: Dale, avisale a tu compañera.Aprobado', 'Marta ve que se lo aprobaron');
     igual((await marta2.$$eval('.sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label'))))[4], 'Viernes 11: justificado', 'y su cronograma, que muestra la semana que viene, marca el franco');
+
+    /* ---------- Comunicados al equipo ---------- */
+    igual(await marta2.evaluate(() => llamar('comunicado_nuevo', { p: { texto: 'Hola' } }).then(r => r.error)), 'No tenés permiso para hacer esto.', 'un colaborador no manda comunicados');
+    await titular.selectOption('#co-sede', String(sedeDe('Sede Centro').id));
+    await titular.fill('#co-texto', 'El lunes a las 9 llega el camión de insumos.');
+    const enviado = await pulsar(titular, '#btn-comunicado');
+    const com = srv.M.comunicados[srv.M.comunicados.length - 1], destinos = srv.M.comunicadoDestinos.filter(d => d.comunicado_id === com.id);
+    igual([enviado, com.sede_id, destinos.some(d => d.persona_id === persona('Marta').id), destinos.some(d => d.persona_id === persona('Estela').id)],
+      ['Comunicado enviado a ' + destinos.length + ' personas.', sedeDe('Sede Centro').id, true, false], 'administración manda un comunicado a Sede Centro: le llega a quien trabaja ahí, no a quien lo manda');
+    contiene(await txt(titular, '#co-' + com.id), 'Para Sede CentroEl lunes a las 9 llega el camión de insumos.Estela Funes, administración, hoy a las', 'y lo ve en su lista');
+    contiene(await txt(titular, '#co-' + com.id), 'Todavía no lo leyó nadie.', 'con quién falta leerlo');
+    await marta2.evaluate(() => refrescar(true));
+    await marta2.click('#tab-hoy');
+    contiene(await txt(marta2, '.comunicado'), 'Comunicado de Estela Funes, administraciónEl lunes a las 9 llega el camión de insumos.Hoy a las', 'Marta lo ve arriba de su día');
+    await cap(marta2, '36-comunicado', { fullPage: true });
+    igual(await pulsar(marta2, '.comunicado [data-a="comunicado-leido"]'), 'Gracias. Quedó registrado que lo leíste.', 'y confirma que lo leyó');
+    igual([destinos.find(d => d.persona_id === persona('Marta').id).leido != null, await marta2.locator('.comunicado').count()], [true, 0], 'el servidor guarda cuándo lo leyó y deja de mostrárselo arriba');
+    igual(await marta2.evaluate(() => S.comunicados.every(x => x.destinos.length === 1 && x.destinos[0] === S.yo.id)), true, 'un colaborador no recibe a quién más le llegó');
+    await titular.evaluate(() => refrescar(true));
+    contiene(await txt(titular, '#co-' + com.id), 'Lo leyó 1 de ' + destinos.length + '.', 'administración ve que Marta ya lo leyó');
+    const copiaCom = await titular.evaluate(async () => { const r = await llamar('admin_copia', {}); const h = planillaCopia(r); return [r.comunicados.length, r.comunicados[0].leyeron, r.pedidos.length > 0, h.find(x => x.nombre === 'Comunicados').filas.length]; });
+    igual(copiaCom, [1, 1, true, 2], 'la copia de los datos suma los comunicados y los pedidos');
+    await titular.click('#cr-' + com.id);
+    igual(await pulsar(titular, '#cr-si-' + com.id), 'Comunicado retirado. Ya no lo ve quien no lo leyó.', 'lo retira');
+    igual([com.retirado != null, (await txt(titular, '#co-' + com.id)).indexOf('Retirado.') >= 0], [true, true], 'y queda como retirado');
+    await marta2.evaluate(() => refrescar(true));
+    igual(await marta2.evaluate(() => S.comunicados.length), 0, 'retirado, deja de llegarle a quien lo recibió');
 
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   } finally {

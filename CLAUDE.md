@@ -20,8 +20,9 @@ que usa la aplicación, no por el código.
   falla desde la primera configuración. `supabase/pruebas/sueldos.sql` (sueldos y la regla de la advertencia),
   `supabase/pruebas/superadmin.sql` (resguardos del superadministrador), `supabase/pruebas/supervision.sql` (horas
   cargadas a mano, clave provisoria e historial), `supabase/pruebas/administracion.sql` (registro, copia y alta desde una
-  planilla) y `supabase/pruebas/pedidos.sql` (pedidos de días y regla del presentismo) sí sirven con la base en uso: crean
-  sus personas de prueba dentro de la misma transacción.
+  planilla), `supabase/pruebas/pedidos.sql` (pedidos de días y regla del presentismo) y `supabase/pruebas/comunicados.sql`
+  (comunicados y la copia con pedidos y comunicados) sí sirven con la base en uso: crean sus personas de prueba dentro de
+  la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
@@ -72,6 +73,16 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   pedido propio): aprobar vacaciones, franco o licencia carga la ausencia en `dem.licencias` (si no se pisa con otra) y
   queda en `dem.cambios`; un cambio de turno aprobado no carga nada. `dem.estado_mas` suma `pedidos` (los propios y, para
   supervisión y administración, los del equipo) y `presentismo` (la regla, solo para quien tiene categoría).
+- Comunicados (017): `dem.comunicados` y `dem.comunicado_destinos`, una fila por persona que lo recibe, con `leido`. Los
+  destinatarios quedan fijos al mandarlo. `comunicado_nuevo` (supervisión y administración), `comunicado_leido` (quien lo
+  recibió) y `comunicado_retirar` (quien lo mandó o administración; no se borra, queda con `retirado`). En el estado,
+  `comunicados` trae a cada persona los suyos con `destinos` y `leidos` solo de ella, y a supervisión y administración,
+  los de 30 días con todos los destinatarios. La copia de los datos suma lo que arma `dem.copia_mas` (pedidos y
+  comunicados): lo que se le agregue a la copia de ahora en más va ahí, sin copiar `admin_copia` entera.
+- La vista de supervisión (`vistaSupervisor`): arriba lo urgente por sede (`urgenteHtml`: quién no llegó y los fichajes
+  para revisar), después los pedidos de días, el equipo de hoy por sede y «Seguimiento». Las secciones que se pliegan
+  salen de `plegable()`: en pantallas de más de 900 px arrancan abiertas y en el teléfono plegadas, y lo que cada persona
+  cambia queda en `S.ui.abiertas` (solo lo que difiere de cómo arranca), que se guarda al escuchar `toggle` en la captura.
 - Sueldos en la base: `dem.config.sueldos` (convenio, antigüedad y presentismo), `dem.categorias` (una categoría quitada
   queda con `activa` en falso, no se borra) y `categoria_id` e `ingreso` en `dem.personas`. Solo administración los
   recibe en el estado. La regla de la advertencia vive en `dem.config.p`, pero la guarda `admin_sueldos`.
@@ -86,7 +97,8 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   provisoria se le pasa a él.
 - `supabase/config.json`: dirección del proyecto y llave pública. Ahí nunca va una llave privada.
 - `pruebas/servidor-falso.js`: copia de trabajo de las funciones de la base, con los datos en memoria. Si cambia una
-  función en `supabase/migraciones/`, se cambia también ahí.
+  función en `supabase/migraciones/`, se cambia también ahí. Ahí `M.pedidos` es el registro de llamadas al servidor; los
+  pedidos de días están en `M.pedidosDias`.
 - `sitio/` es salida de `armar.py`: no se edita a mano.
 - Los horarios de los turnos se guardan en minutos desde las 00:00 del día en que empieza el tramo. Un turno de noche
   termina pasado el minuto 1440 y pertenece al día en que empezó. Las marcas reales se guardan como instantes y se
@@ -176,6 +188,16 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   mientras espera. Supervisión los ve arriba de su vista y aprueba o no, con una respuesta opcional que la persona ve con
   quién respondió. Al aprobarse, vacaciones, franco y licencia quedan cargados como ausencia; un cambio de turno se carga
   después en Asignaciones.
+- Supervisión en el teléfono: primero «Ahora en las sedes» (quién no llegó, con demora, y los fichajes para revisar, por
+  sede), después los pedidos de días y el equipo de hoy, una lista por sede con sus luces y un resumen (trabajando, sin
+  ingresar, por venir, terminaron, faltaron, con ausencia). Lo demás va en «Seguimiento», plegado en el teléfono y
+  abierto en la computadora: avisos de administración, control excedente, advertencias, inasistencias, comunicados,
+  tablero, historial, novedades y últimas resoluciones, cada uno con su cantidad a la vista.
+- Comunicados: supervisión o administración manda un mensaje (hasta 500 letras) a todo el personal o a una sede. Le llega
+  a cada persona activa con una asignación vigente (en esa sede, si eligió una), menos a quien lo manda. La persona lo
+  ve arriba de su día hasta que toca «Entendido» (no interrumpe un fichaje ni el cierre del turno) y lo puede volver a leer
+  en Novedades. Quien lo mandó ve quién lo leyó y quién falta. Lo retira quien lo mandó o administración: deja de verse
+  para quien no lo leyó. Queda en el registro de cambios y en la copia de los datos.
 - Configuración está en la barra de arriba, para todos los roles: apariencia, la cuenta (ahí está Cambiar clave), la
   instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sueldos, Sedes, Personas y Registro.
 - Apariencia: la aplicación se ve en claro aunque el equipo esté en modo oscuro. Cada persona puede elegir Claro,

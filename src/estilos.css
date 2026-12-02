@@ -674,3 +674,33 @@ body.modo-pantalla .acceso{padding:24px 16px;color:var(--tinta)}
 .guia p{margin:10px 0 0;max-width:72ch}
 .alerta-pantallas{margin:0 0 20px}
 .alerta-pantallas p{margin:0 0 6px}
+
+/* Supervisión en el teléfono: primero lo urgente por sede, el equipo de hoy por sede y lo demás plegado */
+.urg-sede h3{padding:14px 20px 0;font-size:17px}
+.urg-sede + .urg-sede{border-top:1px solid var(--linea)}
+.plegables{display:flex;flex-direction:column;border-top:1px solid var(--linea)}
+.plegable{border-bottom:1px solid var(--linea)}
+.plegable > summary{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:16px 40px 16px 2px;cursor:pointer;list-style:none}
+.plegable > summary::-webkit-details-marker{display:none}
+.plegable > summary::after{content:"";position:absolute;right:12px;top:calc(50% - 8px);width:10px;height:10px;border-right:2.5px solid var(--tinta-2);border-bottom:2.5px solid var(--tinta-2);transform:rotate(45deg);transition:transform .15s}
+.plegable[open] > summary::after{top:calc(50% - 3px);transform:rotate(-135deg)}
+.plegable > summary h3{font-size:20px;letter-spacing:-.01em}
+#equipo-hoy .plegable > summary h3{font-size:18px}
+.pl-dato{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--tinta-2);font-size:15px}
+.pl-cuerpo{display:flex;flex-direction:column;gap:14px;padding:0 0 20px}
+.pl-cuerpo > .bajada{margin-top:0}
+.luces-sede{gap:5px;height:26px;padding:0 9px}
+.luces-sede .luz{--d:11px}
+.luces-sede .luz-estrella{transform:scale(1.25)}
+.form-comunicado{display:flex;flex-direction:column;gap:12px;max-width:640px}
+.form-comunicado .btn{align-self:flex-start}
+.com-texto{white-space:pre-line}
+.retirado .com-texto,.retirado .nombre{color:var(--tinta-2)}
+/* Comunicado arriba del día del colaborador */
+.comunicado{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:var(--r);background:var(--accion-suave)}
+.com-de{font-weight:800}
+.comunicado .com-texto{font-size:17px}
+#mis-comunicados .btn{align-self:flex-start;margin-top:4px}
+@media (prefers-reduced-motion:reduce){
+  .plegable > summary::after{transition:none}
+}

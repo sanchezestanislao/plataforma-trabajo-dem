@@ -775,6 +775,54 @@ function responderPedido(S, id, accion, respuesta, quien) {
   p.quien = quien || '';
   return '';
 }
+/* ---------- Comunicados al equipo ---------- */
+
+function comunicados(S) { return S.comunicados || []; }
+/* Quiénes reciben un comunicado: cada persona activa con una asignación vigente, en la sede elegida o en cualquiera.
+   Nunca quien lo manda. Quedan fijos al mandarlo. */
+function destinatarios(S, sede, autor) {
+  const ids = [];
+  for (const a of S.asigs) {
+    if (a.activa === false || (a.hasta && a.hasta < S.hoy) || (sede && a.sede !== sede)) continue;
+    const c = colab(S, a.c);
+    if (!c || c.activa === false || c.id === autor || ids.indexOf(c.id) >= 0) continue;
+    ids.push(c.id);
+  }
+  return ids;
+}
+/* autor: la persona que lo manda (en la demo, nadie: lo manda «Supervisión»). */
+function mandarComunicado(S, autor, d) {
+  const texto = String(d.texto || '').trim(), sede = d.sede || '';
+  if (!texto) return 'Escribí el comunicado.';
+  if (texto.length > 500) return 'El comunicado puede tener hasta 500 letras.';
+  if (sede && !S.sedes.some(s => s.id === sede && s.activa !== false)) return 'Elegí a quién va.';
+  const destinos = destinatarios(S, sede, autor ? autor.id : '');
+  if (!destinos.length) return sede ? 'Nadie tiene turnos en esa sede.' : 'Todavía no hay personas con turnos para recibirlo.';
+  S.comunicados = comunicados(S);
+  S.comunicados.unshift({ id: 'k' + (S.sig++), autor: autor ? autor.id : '', quien: autor ? nombreCompleto(autor) : 'Supervisión', rolAutor: autor ? autor.rol : 'supervisor',
+    sede: sede, texto: texto, f: S.hoy, m: S.ahora, retirado: false, destinos: destinos, leidos: [] });
+  return '';
+}
+function leerComunicado(S, cId, id) {
+  const x = comunicados(S).find(k => k.id === id);
+  if (!x || x.destinos.indexOf(cId) < 0) return 'Ese comunicado no es para vos.';
+  if (x.leidos.indexOf(cId) < 0) x.leidos.push(cId);
+  return '';
+}
+/* Retirar: deja de verse para quien no lo leyó. Lo retira quien lo mandó o administración. */
+function retirarComunicado(S, id, yo) {
+  const x = comunicados(S).find(k => k.id === id);
+  if (!x || x.retirado) return 'Ese comunicado ya no está.';
+  if (yo && x.autor !== yo.id && yo.rol !== 'admin') return 'Lo retira quien lo mandó o administración.';
+  x.retirado = true;
+  return '';
+}
+/* Los que le llegaron a una persona, del más nuevo al más viejo, y los que todavía no confirmó. */
+function comunicadosPara(S, cId) { return comunicados(S).filter(x => !x.retirado && x.destinos.indexOf(cId) >= 0); }
+function comunicadosSinLeer(S, cId) { return comunicadosPara(S, cId).filter(x => x.leidos.indexOf(cId) < 0); }
+function faltanLeer(x) { return x.destinos.filter(id => x.leidos.indexOf(id) < 0); }
+function paraQuien(S, x) { return x.sede ? sedeNombre(S, x.sede) || 'una sede que ya no figura' : 'todo el personal'; }
+
 /* Lo que el convenio suma a una persona en el mes, además de sus asignaciones. Solo para quien tiene categoría.
    Antigüedad: el porcentaje por cada año cumplido al último día del mes, sobre lo cumplido de sus asignaciones (el mes que
    viene, sobre lo previsto): así respeta la jornada y la modalidad de cada uno. Presentismo: el monto, salvo que en el mes
@@ -1131,6 +1179,8 @@ function textoCambio(S, x) {
     const que = { vacaciones: 'las vacaciones', franco: 'el franco', licencia: 'la licencia', cambio: 'el cambio de turno' }[d.tipo] || 'el pedido';
     return (d.accion === 'aprobar' ? 'Aprobó ' : 'No aprobó ') + que + ' de ' + quien(d.persona) + ' ' + fechasPedido(d);
   }
+  if (x.que === 'comunicado') return 'Mandó un comunicado a ' + (d.sede ? sede(d.sede) : 'todo el personal') + ' (' + (d.personas === 1 ? 'una persona' : (d.personas || 0) + ' personas') + ')' + (d.texto ? ': «' + d.texto + (d.texto.length >= 80 ? '…' : '') + '»' : '');
+  if (x.que === 'comunicado_retirar') return 'Retiró el comunicado de ' + quien(d.autor) + ' a ' + (d.sede ? sede(d.sede) : 'todo el personal') + (d.texto ? ': «' + d.texto + (d.texto.length >= 80 ? '…' : '') + '»' : '');
   if (x.que === 'aplicar') {
     for (const a of d.asigs || []) {
       if (nuevo(a.id)) o.push('Asignó a ' + quien(a.c) + ' en ' + sede(a.sede) + ', de ' + horario(a) + (a.modalidad === 'hora' ? ', por hora' : ', fijo'));
@@ -1728,6 +1778,10 @@ function sembrar() {
   S.pedidos = [
     { id: 'p1', c: 'c3', tipo: 'franco', desde: '2026-12-11', hasta: '2026-12-11', texto: 'Tengo turno con el médico a la mañana.', estado: 'pendiente', f: '2026-11-26', respuesta: '', quien: '' }
   ];
+  S.comunicados = [
+    { id: 'k1', autor: '', quien: 'Supervisión', rolAutor: 'supervisor', sede: 'centro', texto: 'El lunes 30 a las 9 llega el camión de insumos. Quien esté en la sede, que lo reciba en el depósito del subsuelo.',
+      f: '2026-11-26', m: 600, retirado: false, destinos: ['c1', 'c3', 'c7', 'c8'], leidos: ['c1', 'c3'] }
+  ];
   const jm = S.jornadas.find(j => j.a === 'a1' && j.f === '2026-11-26');
   if (jm) S.bitacora.push({ id: 'b0', f: '2026-11-27', m: 500, tipo: 'rev', j: jm.id, texto: textoResolucion(S, jm) });
   return S;
@@ -2155,7 +2209,7 @@ function adoptar(o) {
     jornadas: (o.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)),
     novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: o.marcas || [],
     sueldos: o.sueldos || {}, categorias: o.categorias || [],
-    pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined,
+    pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined, comunicados: o.comunicados || [],
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
@@ -2669,23 +2723,21 @@ function usarEnlaceQR() {
 /* ---------- Supervisión: fichajes que no coinciden ---------- */
 
 function distanciaTexto(m) { return m >= 1000 ? String(Math.round(m / 100) / 10).replace('.', ',') + ' km' : Math.round(m) + ' m'; }
-function marcasHtml() {
-  if (!S.marcas || !S.marcas.length) return '';
-  const filas = S.marcas.map(m => {
-    const que = [];
-    if (m.geo === 'lejos') que.push('a ' + distanciaTexto(m.dist) + ' de la sede');
-    if (m.tel === 'otro') que.push('desde un teléfono que no es el suyo');
-    if (m.tel === 'compartido') que.push('desde el teléfono de ' + nombreCompleto(colab(S, m.con)));
-    const confirmar = S.ui.anular === m.id;
-    return '<li class="renglon">' + chip('revision') + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, m.c))) + '</p><p class="sub">' + cap(m.tipo) + ' del ' + fechaLarga(m.f) + ' a las ' + hm(m.m) + ' en ' + esc(sedeNombre(S, m.sede)) + ': ' + esc(que.join(' y ')) + '.</p></div>' +
-      '<div class="renglon-accion">' + (confirmar
-        ? '<button class="btn chico primario" type="button" data-a="marca-anular-si" data-id="' + m.id + '" id="ma-si-' + m.id + '">Sí, anular</button><button class="btn chico" type="button" data-a="marca-anular-no" id="ma-no-' + m.id + '">No</button>'
-        : '<button class="btn chico" type="button" data-a="marca-visto" data-id="' + m.id + '" id="ma-ok-' + m.id + '">Dar por bueno</button><button class="btn chico" type="button" data-a="marca-anular" data-id="' + m.id + '" id="ma-an-' + m.id + '">Anular fichaje</button>') +
-      '</div></li>';
-  }).join('');
-  return '<section class="seccion"><h2>Fichajes para revisar</h2><p class="bajada">Marcas hechas lejos de la sede o desde un teléfono que no es el de la persona. Si anulás una, esa entrada o salida se borra y el turno vuelve a esperarla.</p><ul class="panel">' + filas + '</ul></section>';
+/* Un fichaje para revisar: hecho lejos de la sede o desde un teléfono que no es el de la persona. Va en «Ahora en las
+   sedes», dentro de su sede. */
+function marcaRenglon(m) {
+  const que = [];
+  if (m.geo === 'lejos') que.push('a ' + distanciaTexto(m.dist) + ' de la sede');
+  if (m.tel === 'otro') que.push('desde un teléfono que no es el suyo');
+  if (m.tel === 'compartido') que.push('desde el teléfono de ' + nombreCompleto(colab(S, m.con)));
+  const confirmar = S.ui.anular === m.id;
+  return '<li class="renglon marca-revisar">' + chip('revision') + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, m.c))) + '</p><p class="sub">Fichaje para revisar. ' + cap(m.tipo) + ' del ' + fechaLarga(m.f) + ' a las ' + hm(m.m) + ': ' + esc(que.join(' y ')) + '.</p></div>' +
+    '<div class="renglon-accion">' + (confirmar
+      ? '<button class="btn chico primario" type="button" data-a="marca-anular-si" data-id="' + m.id + '" id="ma-si-' + m.id + '">Sí, anular</button><button class="btn chico" type="button" data-a="marca-anular-no" id="ma-no-' + m.id + '">No</button>'
+      : '<button class="btn chico" type="button" data-a="marca-visto" data-id="' + m.id + '" id="ma-ok-' + m.id + '">Dar por bueno</button><button class="btn chico" type="button" data-a="marca-anular" data-id="' + m.id + '" id="ma-an-' + m.id + '">Anular fichaje</button>') +
+    '</div></li>';
 }
-/* Lo que le falta a una marca, para la tabla del equipo de hoy. */
+/* Lo que le falta a una marca, para el equipo de hoy. */
 function respaldoCorto(u) { return !u ? '' : u.g === 'lejos' ? ', lejos de la sede' : u.g === 'sin_dato' ? ', sin ubicación' : ''; }
 /* Lo que respalda una marca, para el detalle del tablero. */
 function evidenciaTexto(u) {
@@ -3080,8 +3132,13 @@ function planillaCopia(d) {
         GEO_TEXTO[m.geo] || m.geo, m.distancia, TEL_TEXTO[m.tel] || m.tel, si(m.revisada), si(m.anulada), m.via === 'supervisor' ? nom(m.autor) : ''])),
     hoja('Ausencias', [22, 12, 14, 12, 12], ['Persona', 'DNI', 'Tipo', 'Desde', 'Hasta'],
       d.licencias.map(l => [nom(l.c), dni(l.c), TIPOS_LIC[l.tipo] || l.tipo, f(l.desde), f(l.hasta)])),
+    hoja('Pedidos', [16, 22, 12, 16, 12, 12, 40, 20, 22, 40, 16], ['Pedido el', 'Persona', 'DNI', 'Qué pidió', 'Desde', 'Hasta', 'Detalle', 'Estado', 'Respondió', 'Respuesta', 'Respondido el'],
+      (d.pedidos || []).map(x => [x.momento, nom(x.c), dni(x.c), TIPOS_PEDIDO[x.tipo] || x.tipo, f(x.desde), f(x.hasta), x.texto, ESTADOS_PEDIDO[x.estado] || x.estado,
+        x.estado === 'cancelado' ? '' : nom(x.quien), x.respuesta, x.resuelto || ''])),
     hoja('Novedades', [16, 22, 20, 26, 10, 50, 12], ['Fecha y hora', 'Persona', 'Sede', 'Tipo', 'Urgencia', 'Qué pasó', 'Estado'],
       d.novedades.map(n => [n.momento, nom(n.c), sede(n.sede), TIPOS_NOV[n.tipo] || n.tipo, CRITICIDAD[n.crit] || n.crit, n.texto, ESTADOS_NOV[n.estado] || n.estado])),
+    hoja('Comunicados', [16, 22, 22, 60, 10, 11, 16], ['Fecha y hora', 'Lo mandó', 'Para', 'Mensaje', 'Personas', 'Lo leyeron', 'Retirado el'],
+      (d.comunicados || []).map(x => [x.momento, nom(x.autor), x.sede ? sede(x.sede) : 'Todo el personal', x.texto, x.personas, x.leyeron, x.retirado || ''])),
     hoja('Categorías', [10, 28, 14, 16, 10], ['Código', 'Nombre', 'Básico', 'No remunerativo', 'Vigente'],
       d.categorias.map(k => [k.codigo, k.nombre, plata(k.basico), plata(k.noRem), si(k.activa)])),
     hoja('Registro', [16, 24, 90], ['Fecha y hora', 'Quién', 'Qué'],
@@ -3224,6 +3281,16 @@ function clicReal(b) {
       const r = await llamar('sup_pedido', { p_id: Number(id), p_accion: aprobar ? 'aprobar' : 'rechazar', p_respuesta: el ? el.value : '' });
       aviso(r.ok ? (aprobar ? 'Pedido aprobado.' + (S.pedidos.some(p => p.id === id && p.tipo === 'cambio') ? ' El cambio de turno se carga en Asignaciones.' : ' La ausencia ya quedó cargada.') : 'Pedido respondido: no aprobado.') : r.error);
     });
+    return true;
+  }
+  if (a === 'comunicado-leido') {
+    conServidor(async () => { const r = await llamar('comunicado_leido', { p_id: Number(id) }); aviso(r.ok ? 'Gracias. Quedó registrado que lo leíste.' : r.error); });
+    return true;
+  }
+  if (a === 'comunicado-retirar') { S.ui.retirar = id; render(); return true; }
+  if (a === 'comunicado-retirar-no') { S.ui.retirar = null; render(); return true; }
+  if (a === 'comunicado-retirar-si') {
+    conServidor(async () => { const r = await llamar('comunicado_retirar', { p_id: Number(id) }); S.ui.retirar = null; aviso(r.ok ? 'Comunicado retirado. Ya no lo ve quien no lo leyó.' : r.error); });
     return true;
   }
   if (a === 'sup-restablecer') { S.ui.restablecer = id; S.ui.provisoria = null; render(); return true; }
@@ -3455,6 +3522,17 @@ function envioReal(f) {
     conServidor(async () => {
       const r = await llamar('pedido_nuevo', { p: p });
       if (r.ok) { limpiar(['pdTipo', 'pdDesde', 'pdHasta', 'pdTexto']); aviso('Pedido enviado. La respuesta te llega acá.'); } else S.ui.errores.pedido = r.error;
+    });
+    return true;
+  }
+  if (tipo === 'comunicado') {
+    const p = { sede: val('co-sede'), texto: val('co-texto') };
+    const err = mandarComunicado(clonar(S), colab(S, S.yo.id) || S.yo, p);
+    S.ui.errores.comunicado = err;
+    if (err) { render(); return true; }
+    conServidor(async () => {
+      const r = await llamar('comunicado_nuevo', { p: p });
+      if (r.ok) { limpiar(['coSede', 'coTexto']); aviso('Comunicado enviado a ' + cuantos(r.personas, 'persona', 'personas') + '.'); } else S.ui.errores.comunicado = r.error;
     });
     return true;
   }
@@ -3887,7 +3965,8 @@ function vistaColab() {
   const c = colabSel(S);
   if (!c) return '<div class="pagina"><p class="vacio">' + (REAL ? 'Todavía no tenés turnos asignados. Cuando administración cargue tu asignación, tu turno aparece acá.' : 'No hay colaboradores con asignaciones activas. Agregá una desde Administración.') + '</p></div>';
   const tabs = [['hoy', 'Hoy'], ['cronograma', 'Cronograma'], ['jornadas', 'Mis jornadas'], ['novedades', 'Novedades'], ['capacitacion', 'Capacitación']];
-  const cuerpo = S.ui.tab === 'cronograma' ? cronogramaHtml(c) + pedidosColabHtml(c) : S.ui.tab === 'jornadas' ? mesHtml(c) + jornadasHtml(c) : S.ui.tab === 'novedades' ? novedadesColabHtml(c) : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : hoyHtml(c);
+  const cuerpo = S.ui.tab === 'cronograma' ? cronogramaHtml(c) + pedidosColabHtml(c) : S.ui.tab === 'jornadas' ? mesHtml(c) + jornadasHtml(c) : S.ui.tab === 'novedades' ? novedadesColabHtml(c) + comunicadosRecibidosHtml(c)
+    : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : comunicadosHoyHtml(c) + hoyHtml(c);
   return '<div class="' + (REAL ? 'app-colab' : 'demo-colab') + '">' +
     '<div class="telefono">' +
       '<div class="cabecera-app"><p class="fecha-app">' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p><h1>Hola, ' + esc(c.nombre) + '</h1></div>' +
@@ -4247,6 +4326,25 @@ function novedadesColabHtml(c) {
   '</section>';
 }
 
+/* Los comunicados que la persona todavía no confirmó, arriba de su día. No interrumpen un fichaje ni el cierre del turno. */
+function comunicadosHoyHtml(c) {
+  if ((REAL && S.ui.fichaje) || S.ui.cierre) return '';
+  return comunicadosSinLeer(S, c.id).map(x => '<section class="comunicado" aria-labelledby="com-' + x.id + '"><p class="com-de" id="com-' + x.id + '">Comunicado de ' + esc(autorTexto(x)) + '</p>' +
+    '<p class="com-texto">' + esc(x.texto) + '</p><p class="sub">' + cuandoTexto(x) + (x.sede ? '. Para ' + esc(paraQuien(S, x)) : '') + '.</p>' +
+    '<button class="btn primario ancho" type="button" data-a="comunicado-leido" data-id="' + x.id + '" id="cl-' + x.id + '">Entendido</button></section>').join('');
+}
+/* Lo que le mandaron en los últimos meses, para volver a leerlo. */
+function comunicadosRecibidosHtml(c) {
+  const xs = comunicadosPara(S, c.id).slice(0, 10);
+  if (!xs.length) return '';
+  return '<section class="bloque" id="mis-comunicados"><h3 class="subtitulo">Comunicados</h3><ul class="lista-nov">' + xs.map(x => {
+    const leido = x.leidos.indexOf(c.id) >= 0;
+    return '<li><div class="linea1"><span class="dia">' + esc(autorTexto(x)) + '</span>' + (leido ? '' : '<span class="pill est-pendiente">Sin leer</span>') + '</div><p class="det">' + esc(x.texto) + '</p>' +
+      '<p class="descargo">' + cuandoTexto(x) + (x.sede ? '. Para ' + esc(paraQuien(S, x)) : '') + '.</p>' +
+      (leido ? '' : '<button class="btn chico" type="button" data-a="comunicado-leido" data-id="' + x.id + '" id="cn-' + x.id + '">Entendido</button>') + '</li>';
+  }).join('') + '</ul></section>';
+}
+
 function capacitacionHtml(c) {
   const r = resumenMes(S, c.id, mesDe(S.hoy));
   const cursos = ['Uso seguro de productos de limpieza', 'Limpieza de áreas críticas', 'Cuidado de máquinas y equipos'];
@@ -4415,6 +4513,110 @@ function tableroHtml() {
   return h;
 }
 
+/* Secciones que se pliegan. En la computadora arrancan abiertas y en el teléfono plegadas; lo que cada persona abre o
+   pliega queda así en ese equipo (S.ui.abiertas guarda solo lo que difiere de cómo arranca). */
+function anchoGrande() { try { return window.matchMedia('(min-width: 901px)').matches; } catch (e) { return true; } }
+function abierta(id) { const a = S.ui.abiertas || {}; return Object.prototype.hasOwnProperty.call(a, id) ? a[id] : anchoGrande(); }
+function plegable(id, titulo, dato, cuerpo) {
+  return '<details class="plegable" id="' + id + '"' + (abierta(id) ? ' open' : '') + '><summary><h3>' + titulo + '</h3>' + (dato ? '<span class="pl-dato">' + dato + '</span>' : '') + '</summary>' +
+    '<div class="pl-cuerpo">' + cuerpo + '</div></details>';
+}
+function porNombreSede(a, b) { return sedeNombre(S, a).localeCompare(sedeNombre(S, b), 'es') || (a < b ? -1 : a > b ? 1 : 0); }
+
+/* Lo urgente, por sede: quién no llegó y, en la versión real, los fichajes para revisar. */
+function urgenteHtml(sinIng) {
+  const grupos = {}, g = id => grupos[id] || (grupos[id] = { faltan: [], marcas: [] });
+  for (const j of sinIng) g(j.sede).faltan.push(j);
+  if (REAL) for (const m of S.marcas || []) g(m.sede).marcas.push(m);
+  const ids = Object.keys(grupos).sort(porNombreSede);
+  const hayMarcas = ids.some(id => grupos[id].marcas.length);
+  const cuerpo = ids.map(id => '<div class="urg-sede"><h3>' + esc(sedeNombre(S, id)) + '</h3><ul>' +
+    grupos[id].faltan.map(faltaRenglon).join('') + grupos[id].marcas.map(m => marcaRenglon(m)).join('') + '</ul></div>').join('');
+  return '<section class="seccion" id="urgente"><h2>Ahora en las sedes</h2>' +
+    (cuerpo ? '<p class="bajada">Quién no llegó' + (hayMarcas ? ' y los fichajes para revisar, hechos lejos de la sede o desde un teléfono que no es el de la persona. Si anulás uno, esa marca se borra y el turno vuelve a esperarla' : '') + '.</p><div class="panel urgente">' + cuerpo + '</div>'
+      : '<p class="panel vacio">Nadie con demora' + (REAL ? ' y ningún fichaje para revisar' : '') + '. Todo en orden.</p>') + '</section>';
+}
+function faltaRenglon(j) {
+  const e = ev(S, j);
+  return '<li class="renglon">' + chip(e.estado) + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">Turno de ' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '. ' + esc(e.detalle) + '.</p></div>' +
+    '<div class="renglon-accion"><button class="btn chico" type="button" data-a="asistido" data-j="' + j.id + '" id="ur-' + j.id + '">Fichar entrada</button></div></li>';
+}
+
+/* El equipo de hoy, una lista por sede con sus luces. */
+function resumenSedeHoy(js) {
+  const n = { curso: 0, falta: 0, viene: 0, fin: 0, inas: 0, just: 0 };
+  for (const j of js) {
+    const e = ev(S, j);
+    if (e.estado === 'justificada') n.just++;
+    else if (e.enVivo) n.falta++;
+    else if (e.estado === 'programada') n.viene++;
+    else if (e.estado === 'en_curso') n.curso++;
+    else if (e.inasistencia) n.inas++;
+    else n.fin++;
+  }
+  return [n.curso ? n.curso + ' trabajando' : '', n.falta ? n.falta + ' sin ingresar' : '', n.viene ? n.viene + ' por venir' : '',
+    n.fin ? cuantos(n.fin, 'terminó', 'terminaron') : '', n.inas ? cuantos(n.inas, 'faltó', 'faltaron') : '', n.just ? cuantos(n.just, 'con ausencia', 'con ausencia') : ''].filter(Boolean).join(', ');
+}
+function personaHoyRenglon(j) {
+  const e = ev(S, j);
+  let marcas = '';
+  if (!j.justif && j.entrada != null) {
+    marcas = ' Entrada ' + hm(j.entrada) + (j.metodoIn === 'supervisor' ? ', por supervisión' : '') + (REAL ? respaldoCorto(j.ubiIn) : '');
+    if (j.salida != null) marcas += '; salida ' + hm(j.salida) + (j.metodoOut === 'supervisor' ? ', por supervisión' : '') + (REAL ? respaldoCorto(j.ubiOut) : '');
+    else if (j.cerrada) marcas += '; salida sin marcar';
+    marcas += '.';
+  }
+  const accion = !j.cerrada && !j.justif ? '<div class="renglon-accion"><button class="btn chico" type="button" data-a="asistido" data-j="' + j.id + '" id="asis-' + j.id + '">' + (j.entrada == null ? 'Fichar entrada' : 'Fichar salida') + '</button></div>' : '<span></span>';
+  return '<li class="renglon">' + chip(e.estado) + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '. ' + esc(e.detalle) + '.' + marcas + '</p></div>' + accion + '</li>';
+}
+function equipoHoyHtml(hoyJs) {
+  const porSede = {};
+  for (const j of hoyJs) (porSede[j.sede] = porSede[j.sede] || []).push(j);
+  const ids = Object.keys(porSede).sort(porNombreSede);
+  return '<section class="seccion" id="equipo-hoy"><h2>Equipo de hoy</h2>' + (ids.length
+    ? '<div class="plegables">' + ids.map(id => {
+        const js = porSede[id];
+        const luces = '<span class="chip-luz luces-sede" aria-hidden="true">' + js.slice(0, 12).map(j => luz(ev(S, j).estado)).join('') + (js.length > 12 ? '<b>+' + (js.length - 12) + '</b>' : '') + '</span>';
+        return plegable('pl-eq-' + id, esc(sedeNombre(S, id)), luces + '<span>' + resumenSedeHoy(js) + '</span>', '<ul class="panel">' + js.map(personaHoyRenglon).join('') + '</ul>');
+      }).join('') + '</div>'
+    : '<p class="panel vacio">No hay turnos asignados hoy.</p>') + '</section>';
+}
+
+/* Comunicados al equipo: se mandan a todo el personal o a una sede, y cada persona confirma que lo leyó. */
+function autorTexto(x) { return x.autor ? x.quien + ', ' + (ROL_TEXTO[x.rolAutor] || 'supervisión') : x.quien; }
+function cuandoTexto(x) { return (x.f === S.hoy ? 'Hoy' : x.f === sumarDias(S.hoy, -1) ? 'Ayer' : cap(fechaLarga(x.f))) + ' a las ' + hm(x.m); }
+function puedeRetirar(x) { return !REAL || !!(S.yo && (S.yo.rol === 'admin' || x.autor === S.yo.id)); }
+function comunicadosSupHtml() {
+  const d = S.ui.drafts, lista = comunicados(S), yoId = REAL && S.yo ? S.yo.id : '';
+  const sedes = S.sedes.filter(s => s.activa !== false).slice().sort((a, b) => porNombreSede(a.id, b.id));
+  const sel = d.coSede && sedes.some(s => s.id === d.coSede) ? d.coSede : '';
+  const op = (v, t) => '<option value="' + esc(v) + '"' + (v === sel ? ' selected' : '') + '>' + t + '</option>';
+  const cuantas = sede => cuantos(destinatarios(S, sede, yoId).length, 'persona', 'personas');
+  const form = '<form class="form-comunicado panel relleno" data-form="comunicado" novalidate>' +
+    '<label class="campo" for="co-sede">Para<select id="co-sede" data-draft="coSede">' + op('', 'Todo el personal (' + cuantas('') + ')') + sedes.map(s => op(s.id, esc(s.nombre) + ' (' + cuantas(s.id) + ')')).join('') + '</select></label>' +
+    '<label class="campo" for="co-texto">Mensaje<textarea id="co-texto" data-draft="coTexto" rows="3" maxlength="500" placeholder="El lunes a las 9 llega el camión de insumos.">' + esc(d.coTexto || '') + '</textarea></label>' +
+    '<p class="error" role="alert">' + esc(S.ui.errores.comunicado || '') + '</p>' +
+    '<button class="btn primario" type="submit" id="btn-comunicado">Mandar el comunicado</button></form>';
+  const items = lista.map(x => {
+    const falta = faltanLeer(x), total = x.destinos.length, leyeron = total - falta.length;
+    let estado = x.retirado ? 'Retirado.' : !falta.length ? (total === 1 ? 'Ya lo leyó.' : 'Lo leyeron todos.') : !leyeron ? 'Todavía no lo leyó nadie.' : (leyeron === 1 ? 'Lo leyó 1' : 'Lo leyeron ' + leyeron) + ' de ' + total + '.';
+    if (!x.retirado && falta.length) {
+      const nombres = falta.map(id => nombreCompleto(colab(S, id)) || 'alguien que ya no figura');
+      estado += ' Falta que lo ' + (falta.length === 1 ? 'lea ' : 'lean ') + enLista(nombres.length > 6 ? nombres.slice(0, 5).concat([(nombres.length - 5) + ' más']) : nombres) + '.';
+    }
+    const conf = S.ui.retirar === x.id;
+    const accion = x.retirado || !puedeRetirar(x) ? '<span></span>' : '<div class="renglon-accion">' + (conf
+      ? '<span class="sub">¿Retirarlo? Deja de verse para quien no lo leyó.</span><button class="btn chico primario" type="button" data-a="comunicado-retirar-si" data-id="' + x.id + '" id="cr-si-' + x.id + '">Sí, retirar</button><button class="btn chico" type="button" data-a="comunicado-retirar-no" id="cr-no-' + x.id + '">No</button>'
+      : '<button class="btn chico" type="button" data-a="comunicado-retirar" data-id="' + x.id + '" id="cr-' + x.id + '">Retirar</button>') + '</div>';
+    return '<li class="renglon dos' + (x.retirado ? ' retirado' : '') + '" id="co-' + x.id + '"><div><p class="nombre">Para ' + esc(paraQuien(S, x)) + '</p><p class="com-texto">' + esc(x.texto) + '</p>' +
+      '<p class="sub">' + esc(autorTexto(x)) + ', ' + cuandoTexto(x).replace(/^Hoy/, 'hoy').replace(/^Ayer/, 'ayer') + '. ' + estado + '</p></div>' + accion + '</li>';
+  }).join('');
+  const pend = lista.filter(x => !x.retirado && faltanLeer(x).length).length;
+  return plegable('pl-comunicados', 'Comunicados', pend ? cuantos(pend, 'con lecturas pendientes', 'con lecturas pendientes') : '',
+    '<p class="bajada">Un mensaje para todo el personal o para una sede. Cada persona lo ve al abrir la aplicación y confirma que lo leyó.</p>' + form +
+    (items ? '<ul class="panel" id="comunicados-enviados">' + items + '</ul>' : ''));
+}
+
 function vistaSupervisor() {
   const mes = mesDe(S.hoy);
   const orden = {};
@@ -4422,20 +4624,12 @@ function vistaSupervisor() {
   const hoyJs = tramosDelDia(S).sort((a, b) => orden[a.c] - orden[b.c] || porInicio(a, b));
   const pend = pendientes(S);
   const enCurso = hoyJs.filter(j => ev(S, j).estado === 'en_curso').length;
-  const sinIng = hoyJs.filter(j => ev(S, j).enVivo).length;
+  const sinIng = hoyJs.filter(j => ev(S, j).enVivo);
   const novAb = S.novedades.filter(n => n.estado !== 'resuelta').length;
-  const inas = S.jornadas.filter(j => mesDe(j.f) === mes && j.cerrada && j.entrada == null && !j.justif).sort((a, b) => -porInicio(a, b)).slice(0, 8);
+  const inasTodas = S.jornadas.filter(j => mesDe(j.f) === mes && j.cerrada && j.entrada == null && !j.justif).sort((a, b) => -porInicio(a, b));
+  const inas = inasTodas.slice(0, 8);
   const fer = feriadoEl(S, S.hoy);
-
-  const equipo = hoyJs.map(j => {
-    const c = colab(S, j.c), e = ev(S, j);
-    let accion = '';
-    if (!j.cerrada && !j.justif) accion = '<button class="btn chico" type="button" data-a="asistido" data-j="' + j.id + '" id="asis-' + j.id + '">' + (j.entrada == null ? 'Fichar entrada' : 'Fichar salida') + '</button>';
-    return '<tr><td><span class="nombre">' + esc(nombreCompleto(c)) + '</span></td><td>' + esc(sedeNombre(S, j.sede)) + '</td><td>' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '</td>' +
-      '<td>' + (j.justif ? 'No ficha' : j.entrada == null ? 'Pendiente' : hm(j.entrada) + (j.metodoIn === 'supervisor' ? ', por supervisión' : '') + (REAL ? respaldoCorto(j.ubiIn) : '')) + '</td>' +
-      '<td>' + (j.justif ? 'No ficha' : j.salida == null ? (j.cerrada && j.entrada != null ? 'Sin marcar' : 'Pendiente') : hm(j.salida) + (j.metodoOut === 'supervisor' ? ', por supervisión' : '') + (REAL ? respaldoCorto(j.ubiOut) : '')) + '</td>' +
-      '<td><span class="estado-celda">' + chip(e.estado) + '<span>' + esc(e.detalle) + '</span></span></td><td class="num">' + accion + '</td></tr>';
-  }).join('');
+  const adv = advertencias(S, lunesDe(S.hoy));
 
   const novs = S.novedades.map(n => {
     const c = colab(S, n.c);
@@ -4451,38 +4645,43 @@ function vistaSupervisor() {
   const avisos = S.avisos.map(x => '<li class="renglon dos"><div><p>' + esc(x.texto) + '</p><p class="sub">Administración, ' + fechaCorta(x.f) + ' ' + hm(x.m) + '</p></div>' +
     '<div class="renglon-accion"><button class="btn chico" type="button" data-a="quitar-aviso" data-id="' + x.id + '" id="av-' + x.id + '">Visto</button></div></li>').join('');
 
-  return '<div class="pagina">' +
+  const inasHtml = inas.length ? inas.map(j => '<li class="renglon">' + chip('rojo') + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">' + cap(fechaLarga(j.f)) + ', ' + esc(sedeNombre(S, j.sede)) + ' de ' + hm(j.ti) + ' a ' + hm(j.tf) + '. ' + (j.descargo ? 'Avisó: ' + esc(j.descargo) : 'Sin aviso del colaborador.') + '</p></div>' +
+    '<form class="renglon-accion" data-form="justificar" data-j="' + j.id + '"><label class="oculto" for="mot-' + j.id + '">Motivo</label><select id="mot-' + j.id + '"><option value="aviso">Ausencia con aviso</option><option value="licencia">Licencia</option><option value="franco">Franco</option></select>' +
+    '<button class="btn chico" type="submit" id="jus-' + j.id + '">Justificar</button>' + horasBoton(j, 'inas', 'Trabajó: cargar horas') + '</form>' + horasForm(j, 'inas') + '</li>').join('') : '<li class="vacio">No hay inasistencias sin justificar este mes.</li>';
+
+  return '<div class="pagina pagina-sup">' +
     '<div class="titulo-pagina"><h1>Supervisión</h1><p>' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + (fer ? '. ' + (fer.tipo === 'feriado' ? 'Feriado: ' : 'Día no laborable: ') + esc(fer.nombre) : '') + '</p></div>' +
     '<ul class="indicadores">' +
       '<li><b>' + pend.length + '</b><span>' + (pend.length === 1 ? 'turno para resolver' : 'turnos para resolver') + '</span></li>' +
       '<li><b>' + enCurso + '</b><span>trabajando ahora</span></li>' +
-      '<li><b>' + sinIng + '</b><span>con demora, sin ingresar</span></li>' +
+      '<li><b>' + sinIng.length + '</b><span>con demora, sin ingresar</span></li>' +
       '<li><b>' + novAb + '</b><span>' + (novAb === 1 ? 'novedad abierta' : 'novedades abiertas') + '</span></li>' +
     '</ul>' +
-    (avisos ? '<section class="seccion"><h2>Avisos de administración</h2><p class="bajada">Cambios de tope y asignaciones que lo superan. Quedan acá hasta que los marques como vistos.</p><ul class="panel">' + avisos + '</ul></section>' : '') +
-    pedidosEquipoHtml() + (REAL ? marcasHtml() : '') + advertenciasHtml() +
-    '<section class="seccion"><h2>Control excedente de horas</h2><p class="bajada">Cada turno con tiempo de más o sin salida espera acá. Hasta que lo resuelvas no suma horas a la liquidación. En una misma sede, el tiempo de más siempre es hora extra.</p>' +
-      '<ul class="panel">' + (pend.length ? pend.map(casoHtml).join('') : '<li class="vacio">No hay turnos para resolver. Todo el tiempo trabajado está validado.</li>') + '</ul></section>' +
-    '<section class="seccion"><h2>Equipo de hoy</h2><div class="panel tabla-wrap"><table><thead><tr><th>Colaborador</th><th>Sede</th><th>Turno</th><th>Entrada</th><th>Salida</th><th>Estado</th><th class="num">Fichaje asistido</th></tr></thead><tbody>' +
-      (equipo || '<tr><td colspan="7">No hay turnos asignados hoy.</td></tr>') + '</tbody></table></div></section>' +
-    '<section class="seccion"><h2>Inasistencias sin justificar</h2><ul class="panel">' +
-      (inas.length ? inas.map(j => '<li class="renglon">' + chip('rojo') + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">' + cap(fechaLarga(j.f)) + ', ' + esc(sedeNombre(S, j.sede)) + ' de ' + hm(j.ti) + ' a ' + hm(j.tf) + '. ' + (j.descargo ? 'Avisó: ' + esc(j.descargo) : 'Sin aviso del colaborador.') + '</p></div>' +
-        '<form class="renglon-accion" data-form="justificar" data-j="' + j.id + '"><label class="oculto" for="mot-' + j.id + '">Motivo</label><select id="mot-' + j.id + '"><option value="aviso">Ausencia con aviso</option><option value="licencia">Licencia</option><option value="franco">Franco</option></select>' +
-        '<button class="btn chico" type="submit" id="jus-' + j.id + '">Justificar</button>' + horasBoton(j, 'inas', 'Trabajó: cargar horas') + '</form>' + horasForm(j, 'inas') + '</li>').join('') : '<li class="vacio">No hay inasistencias sin justificar este mes.</li>') + '</ul></section>' +
-    '<section class="seccion"><h2>Tablero de ' + nombreMes(S.hoy) + '</h2><div class="panel">' + tableroHtml() + '</div></section>' +
-    historialHtml() +
-    '<section class="seccion"><h2>Novedades</h2><ul class="panel">' + (novs || '<li class="vacio">No hay novedades cargadas.</li>') + '</ul></section>' +
-    '<section class="seccion"><h2>Últimas resoluciones</h2><p class="bajada">Cada corrección queda registrada con fecha y hora, y se puede deshacer.</p><ul class="panel">' + (bit || '<li class="vacio">Todavía no hay resoluciones.</li>') + '</ul></section>' +
+    urgenteHtml(sinIng) +
+    pedidosEquipoHtml() +
+    equipoHoyHtml(hoyJs) +
+    '<section class="seccion" id="seguimiento"><h2>Seguimiento</h2><div class="plegables">' +
+      (avisos ? plegable('pl-avisos', 'Avisos de administración', cuantos(S.avisos.length, 'sin ver', 'sin ver'),
+        '<p class="bajada">Cambios de tope y asignaciones que lo superan. Quedan acá hasta que los marques como vistos.</p><ul class="panel">' + avisos + '</ul>') : '') +
+      plegable('pl-excedente', 'Control excedente de horas', pend.length ? cuantos(pend.length, 'para resolver', 'para resolver') : 'Nada para resolver',
+        '<p class="bajada">Cada turno con tiempo de más o sin salida espera acá. Hasta que lo resuelvas no suma horas a la liquidación. En una misma sede, el tiempo de más siempre es hora extra.</p>' +
+        '<ul class="panel">' + (pend.length ? pend.map(casoHtml).join('') : '<li class="vacio">No hay turnos para resolver. Todo el tiempo trabajado está validado.</li>') + '</ul>') +
+      (adv.length ? plegable('pl-advertencias', 'Advertencias por demoras', cuantos(adv.length, 'persona', 'personas') + ' esta semana', advertenciasHtml(adv)) : '') +
+      plegable('pl-inasistencias', 'Inasistencias sin justificar', inasTodas.length ? cuantos(inasTodas.length, 'este mes', 'este mes') : 'Ninguna este mes', '<ul class="panel">' + inasHtml + '</ul>') +
+      comunicadosSupHtml() +
+      plegable('pl-tablero', 'Tablero de ' + nombreMes(S.hoy), '', '<div class="panel">' + tableroHtml() + '</div>') +
+      historialHtml() +
+      plegable('pl-novedades', 'Novedades', novAb ? cuantos(novAb, 'abierta', 'abiertas') : '', '<ul class="panel">' + (novs || '<li class="vacio">No hay novedades cargadas.</li>') + '</ul>') +
+      plegable('pl-resoluciones', 'Últimas resoluciones', '', '<p class="bajada">Cada corrección queda registrada con fecha y hora, y se puede deshacer.</p><ul class="panel">' + (bit || '<li class="vacio">Todavía no hay resoluciones.</li>') + '</ul>') +
+    '</div></section>' +
   '</div>';
 }
 
 /* Quienes llegaron tarde en la semana tantos días como para una advertencia. La persona también la ve en su cronograma. */
-function advertenciasHtml() {
-  const lista = advertencias(S, lunesDe(S.hoy));
-  if (!lista.length) return '';
-  return '<section class="seccion"><h2>Advertencias por demoras</h2><p class="bajada">Personas que esta semana llegaron tarde ' + limiteAdvertencia(S) + ' días o más. Cada una lo ve también en su cronograma.</p><ul class="panel">' +
+function advertenciasHtml(lista) {
+  return '<p class="bajada">Personas que esta semana llegaron tarde ' + limiteAdvertencia(S) + ' días o más. Cada una lo ve también en su cronograma.</p><ul class="panel">' +
     lista.map(x => '<li class="renglon">' + chip('amarillo', x.tardes.length) + '<div><p class="nombre">' + esc(nombreCompleto(x.c)) + '</p><p class="sub">Llegó tarde ' + enLista(x.dias.map(d => diaCorto(d.f) + ' (' + dur(d.tarde) + ')')) + '.</p></div><span></span></li>').join('') +
-    '</ul></section>';
+    '</ul>';
 }
 
 /* Historial de una persona: la ficha para hablar con datos. En la versión real los meses viejos los manda el servidor aparte. */
@@ -4492,10 +4691,11 @@ function historialHtml() {
   const ps = personasHistorial();
   if (!ps.length) return '';
   const sel = ps.find(x => x.id === S.ui.histPersona) || null;
-  return '<section class="seccion" id="historial"><h2>Historial de una persona</h2><p class="bajada">Asistencia, demoras, advertencias y novedades de los últimos seis meses, para hablar con datos.</p>' +
+  return plegable('pl-historial', 'Historial de una persona', sel ? esc(nombreCompleto(sel)) : '',
+    '<div id="historial"><p class="bajada">Asistencia, demoras, advertencias y novedades de los últimos seis meses, para hablar con datos.</p>' +
     '<label class="campo campo-persona" for="hp-persona">Persona<select id="hp-persona"><option value="">Elegí a alguien</option>' +
       ps.map(x => '<option value="' + x.id + '"' + (sel && x.id === sel.id ? ' selected' : '') + '>' + esc(nombreCompleto(x)) + (x.activa === false ? ' (de baja)' : '') + '</option>').join('') + '</select></label>' +
-    (sel ? fichaHtml(sel) : '') + '</section>';
+    (sel ? fichaHtml(sel) : '') + '</div>');
 }
 function fichaHtml(c) {
   let X = S, desde = desdeHistorial();
@@ -5308,6 +5508,10 @@ document.addEventListener('click', ev0 => {
     const err = responderPedido(S, b.dataset.id, a === 'pedido-aprobar' ? 'aprobar' : 'rechazar', el ? el.value : '', 'Supervisión');
     aviso(err || (a === 'pedido-aprobar' ? 'Pedido aprobado. La ausencia ya quedó cargada.' : 'Pedido respondido: no aprobado.'));
   }
+  else if (a === 'comunicado-leido') { const err = leerComunicado(S, c ? c.id : '', b.dataset.id); aviso(err || 'Gracias. Quedó registrado que lo leíste.'); }
+  else if (a === 'comunicado-retirar') S.ui.retirar = b.dataset.id;
+  else if (a === 'comunicado-retirar-no') S.ui.retirar = null;
+  else if (a === 'comunicado-retirar-si') { const err = retirarComunicado(S, b.dataset.id, null); S.ui.retirar = null; aviso(err || 'Comunicado retirado. Ya no lo ve quien no lo leyó.'); }
   else if (a === 'horas-abrir') S.ui.horas = { j: b.dataset.j, donde: b.dataset.donde, motivo: 'telefono', error: '' };
   else if (a === 'horas-cerrar') S.ui.horas = null;
   else if (a === 'deshacer') { deshacer(S, b.dataset.b); aviso('Resolución deshecha.'); }
@@ -5445,6 +5649,11 @@ document.addEventListener('submit', ev0 => {
     S.ui.errores.pedido = err;
     if (!err) { limpiar(['pdTipo', 'pdDesde', 'pdHasta', 'pdTexto']); aviso('Pedido enviado. La respuesta te llega acá.'); }
   }
+  else if (tipo === 'comunicado') {
+    const err = mandarComunicado(S, null, { sede: val('co-sede'), texto: val('co-texto') });
+    S.ui.errores.comunicado = err;
+    if (!err) { limpiar(['coSede', 'coTexto']); aviso('Comunicado enviado a ' + cuantos(S.comunicados[0].destinos.length, 'persona', 'personas') + '.'); }
+  }
   else if (tipo === 'horas') {
     const h = leerHoras(f), err = cargarHoras(S, f.dataset.j, h);
     if (err) S.ui.horas = Object.assign({}, S.ui.horas, h, { error: err });
@@ -5481,6 +5690,15 @@ document.addEventListener('submit', ev0 => {
   }
   render();
 });
+
+/* Lo que se abre o se pliega queda así al volver a dibujar (el evento no burbujea: se escucha en la captura). */
+document.addEventListener('toggle', ev0 => {
+  const d = ev0.target;
+  if (!S || !d || !d.classList || !d.classList.contains('plegable') || !d.id) return;
+  const a = S.ui.abiertas || (S.ui.abiertas = {});
+  if (d.open === anchoGrande()) delete a[d.id]; else a[d.id] = d.open;
+  guardar();
+}, true);
 
 window.addEventListener('hashchange', render);
 /* Si la apariencia se cambió en otra pestaña de este equipo, esta la toma. */

@@ -54,7 +54,7 @@ Muestra la dirección para abrir y un código de primera configuración de prueb
 
 La base tiene su propia prueba, `supabase/pruebas/base.sql`: un solo bloque que crea datos, recorre los casos y
 deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql`, `supervision.sql`,
-`administracion.sql` y `pedidos.sql` sirven con la base en uso.
+`administracion.sql`, `pedidos.sql` y `comunicados.sql` sirven con la base en uso.
 
 ## Cómo se publica
 
@@ -126,6 +126,20 @@ ausencia; un cambio de turno se carga después en Asignaciones.
 En Mis jornadas, **Tu mes hasta hoy**: horas que cuentan para la liquidación, turnos, faltas y llegadas tarde. Si la
 persona tiene categoría y hay regla de presentismo, ve si lo conserva o lo perdió.
 
+## Supervisión en el teléfono
+
+La vista de supervisión empieza por lo urgente: **Ahora en las sedes** muestra, sede por sede, quién no llegó y los
+fichajes para revisar. Después vienen los pedidos de días y el **Equipo de hoy**, una lista por sede con sus luces y un
+resumen (cuántos trabajan, cuántos no ingresaron, cuántos vienen). Lo demás está en **Seguimiento**: en el teléfono
+arranca plegado y cada parte dice cuántas cosas tiene; en la computadora arranca abierto. Lo que se abre o se pliega
+queda así en ese equipo.
+
+## Comunicados al equipo
+
+En Supervisión, Seguimiento, **Comunicados**: un mensaje para todo el personal o para una sede. Cada persona con turnos
+ahí lo ve arriba de su día, en el teléfono, hasta que toca «Entendido», y lo puede volver a leer en Novedades. Quien lo
+mandó ve quién lo leyó y quién falta. Si hubo un error, se retira: deja de verse para quien no lo leyó.
+
 ## Supervisión: horas a mano, historial y claves
 
 - Si a alguien no le anduvo el teléfono, supervisión carga la entrada y la salida a mano, con un motivo, desde
@@ -144,7 +158,8 @@ persona tiene categoría y hay regla de presentismo, ve si lo conserva o lo perd
   hay que corregir; con un error no se carga nada. Cada persona entra con su DNI y la clave inicial.
 - Registro: quién hizo cada cambio y cuándo, de lo más nuevo a lo más viejo, con lo que resolvió supervisión.
 - Copia de los datos: en Registro, «Descargar una copia en Excel» baja una hoja por tema para guardar fuera de la
-  plataforma. Tiene DNI y ubicaciones. No reemplaza las copias diarias de Supabase.
+  plataforma, con los pedidos de días y los comunicados. Tiene DNI y ubicaciones. No reemplaza las copias diarias de
+  Supabase.
 
 ## Sueldos
 

@@ -110,9 +110,12 @@ function contiene(real, parte, nombre) {
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
   igual(await page.locator('.caso').count(), 3, 'tres casos para resolver');
-  igual(await page.locator('.seccion table tbody tr').count(), 8, 'siete turnos de hoy y el nocturno que venía de ayer');
-  contiene(await page.locator('.seccion table tbody tr', { hasText: 'Hugo Luna' }).textContent(), '22:00 a 06:00, desde ayer', 'el turno de noche figura como iniciado ayer');
-  igual(await page.locator('.seccion h2', { hasText: 'Avisos de administración' }).count(), 0, 'sin avisos de administración al empezar');
+  igual(await page.locator('#equipo-hoy .renglon').count(), 8, 'siete turnos de hoy y el nocturno que venía de ayer');
+  igual(await page.locator('#equipo-hoy summary h3').allTextContents(), ['Sede Centro', 'Sede Norte', 'Sede Parque'], 'el equipo de hoy, por sede');
+  igual(await txt('#pl-eq-parque .pl-dato'), '2 trabajando, 1 terminó', 'cada sede con su resumen');
+  contiene(await page.locator('#equipo-hoy .renglon', { hasText: 'Hugo Luna' }).textContent(), '22:00 a 06:00, desde ayer', 'el turno de noche figura como iniciado ayer');
+  igual(await txt('#urgente'), 'Ahora en las sedesNadie con demora. Todo en orden.', 'arriba de todo, lo urgente: a esta hora no falta nadie');
+  igual(await page.locator('#pl-avisos').count(), 0, 'sin avisos de administración al empezar');
   await cap('05-supervisor', { fullPage: true });
   await page.selectOption('#hp-persona', 'c1');
   await page.waitForSelector('#ficha .ficha-mes');
@@ -140,14 +143,14 @@ function contiene(real, parte, nombre) {
   contiene(await txt('#detalle-jornada'), 'Marta Giménez, lunes 2 de noviembre', 'detalle del tablero');
   await page.locator('button[data-a="asistido"]').first().click();
   contiene(await txt('#aviso'), 'asistida', 'fichaje asistido');
-  const inasD = page.locator('section.seccion', { hasText: 'Inasistencias sin justificar' }).locator('.renglon');
+  const inasD = page.locator('#pl-inasistencias .renglon');
   const antesInas = await inasD.count();
   await inasD.first().locator('button', { hasText: 'Trabajó: cargar horas' }).click();
   igual([await page.locator('form[data-form="horas"] input[id^="hr-in-"]').inputValue(), await page.locator('form[data-form="horas"] input[id^="hr-out-"]').inputValue()], ['15:00', '18:00'], 'la carga manual propone el horario del turno');
   await page.locator('form[data-form="horas"] button[type="submit"]').click();
   contiene(await txt('#aviso'), 'Marta Giménez, vie 20 en Sede Parque: horas cargadas a mano, de 15:00 a 18:00 (no le anduvo el teléfono)', 'carga las horas de una inasistencia');
   igual(await inasD.count(), antesInas - 1, 'que deja de figurar como inasistencia');
-  await page.locator('section.seccion', { hasText: 'Últimas resoluciones' }).locator('.renglon', { hasText: 'cargadas a mano' }).locator('button').click();
+  await page.locator('#pl-resoluciones .renglon', { hasText: 'cargadas a mano' }).locator('button').click();
   igual(await inasD.count(), antesInas, 'y deshacerla la devuelve');
   await page.locator('form[data-form="justificar"] button').first().click();
   contiene(await txt('#aviso'), 'inasistencia justificada', 'justifica una inasistencia');
@@ -159,6 +162,39 @@ function contiene(real, parte, nombre) {
   contiene(await txt('#aviso'), 'deshecha', 'deshace una resolución');
   await page.selectOption('#est-n2', 'resuelta');
   igual(await page.locator('#est-n2').inputValue(), 'resuelta', 'cambia el estado de una novedad');
+
+  // Comunicados al equipo
+  igual(await txt('#pl-comunicados .pl-dato'), '1 con lecturas pendientes', 'el comunicado de ejemplo todavía no lo leyeron todos');
+  contiene(await txt('#co-k1'), 'Lo leyeron 2 de 4. Falta que lo lean Hugo Luna y Paula Funes.', 'y dice quién falta');
+  igual(await page.locator('#co-sede option').allTextContents(), ['Todo el personal (8 personas)', 'Sede Centro (4 personas)', 'Sede Norte (2 personas)', 'Sede Parque (3 personas)'], 'se manda a todo el personal o a una sede, y dice a cuántas personas le llega');
+  await page.click('#btn-comunicado');
+  igual(await txt('form[data-form="comunicado"] .error'), 'Escribí el comunicado.', 'no manda un comunicado vacío');
+  await page.selectOption('#co-sede', 'parque');
+  await page.fill('#co-texto', 'Mañana se corta el agua de 8 a 10.');
+  await page.click('#btn-comunicado');
+  igual(await txt('#aviso'), 'Comunicado enviado a 3 personas.', 'manda un comunicado a Sede Parque');
+  contiene(await txt('#comunicados-enviados .renglon >> nth=0'), 'Para Sede ParqueMañana se corta el agua de 8 a 10.Supervisión, hoy a las', 'queda primero en la lista');
+  contiene(await txt('#comunicados-enviados .renglon >> nth=0'), 'Todavía no lo leyó nadie. Falta que lo lean Ramón Ortiz, Carla Sosa y Marta Giménez.', 'con quién falta leerlo');
+  igual(await page.inputValue('#co-texto'), '', 'el formulario queda vacío');
+  await page.click('#cr-k1');
+  contiene(await txt('#co-k1'), '¿Retirarlo? Deja de verse para quien no lo leyó.', 'retirar un comunicado pide confirmar');
+  await page.click('#cr-si-k1');
+  igual(await txt('#aviso'), 'Comunicado retirado. Ya no lo ve quien no lo leyó.', 'lo retira');
+  igual([await page.locator('#co-k1 button').count(), (await txt('#co-k1')).includes('Retirado.')], [0, true], 'y queda como retirado');
+  await page.goto(archivo + '#colaborador');
+  await page.waitForSelector('.telefono');
+  await page.click('#tab-hoy');
+  contiene(await txt('.comunicado'), 'Comunicado de SupervisiónMañana se corta el agua de 8 a 10.Hoy a las', 'Marta ve el comunicado arriba de su día');
+  await cap('05c-comunicado', telefono);
+  await page.click('.comunicado [data-a="comunicado-leido"]');
+  igual([await txt('#aviso'), await page.locator('.comunicado').count()], ['Gracias. Quedó registrado que lo leíste.', 0], 'lo confirma y deja de verlo arriba');
+  await page.click('#tab-novedades');
+  igual(await page.locator('#mis-comunicados li').count(), 1, 'en Novedades tiene los comunicados que recibió, sin el retirado');
+  contiene(await txt('#mis-comunicados'), 'Mañana se corta el agua de 8 a 10.', 'para volver a leerlos');
+  await page.click('#tab-hoy');
+  await page.goto(archivo + '#supervisor');
+  await page.waitForSelector('.titulo-pagina h1');
+  contiene(await txt('#comunicados-enviados .renglon >> nth=0'), 'Lo leyó 1 de 3. Falta que lo lean Ramón Ortiz y Carla Sosa.', 'supervisión ve que Marta ya lo leyó');
 
   // Administración: cronograma de siete días
   await page.goto(archivo + '#administracion');
@@ -282,7 +318,7 @@ function contiene(real, parte, nombre) {
   contiene(await txt('#aviso'), 'no puede ser menor que la gracia', 'valida las reglas');
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
-  const avisos = page.locator('.seccion', { hasText: 'Avisos de administración' });
+  const avisos = page.locator('#pl-avisos');
   igual(await avisos.locator('.renglon').count(), 2, 'el supervisor recibe los dos avisos');
   contiene(await avisos.textContent(), 'Administración cambió el tope diario de quienes trabajan por hora de 10 a 12 h.', 'el del cambio de tope');
   contiene(await avisos.textContent(), 'Asignación por encima del tope. Diego Rojas suma 11 h', 'y el de la asignación que lo superó');
@@ -546,7 +582,7 @@ function contiene(real, parte, nombre) {
   contiene(await txt('.lista-jornadas .fila >> nth=1'), '21:50 a 06:03', 'el turno queda en el día en que empezó');
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
-  contiene(await page.locator('.seccion table tbody tr', { hasText: 'desde ayer' }).first().textContent(), 'Hugo Luna', 'supervisión ve el turno que venía de ayer');
+  contiene(await page.locator('#equipo-hoy .renglon', { hasText: 'desde ayer' }).first().textContent(), 'Hugo Luna', 'supervisión ve el turno que venía de ayer');
   await page.goto(archivo + '#colaborador');
   await page.waitForSelector('.telefono');
   await page.click('#reloj-reiniciar');
@@ -586,6 +622,15 @@ function contiene(real, parte, nombre) {
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
   igual(await sinDesborde(), true, 'supervisión sin desborde horizontal en celular');
+  igual(await page.evaluate(() => [...document.querySelectorAll('details.plegable')].filter(d => d.open).length), 0, 'en el teléfono, el equipo de cada sede y lo demás arrancan plegados');
+  igual(await page.evaluate(() => document.documentElement.scrollHeight < 3 * innerHeight), true, 'y supervisión entra en menos de tres pantallas');
+  const sedeTel = page.locator('#equipo-hoy details.plegable').first();
+  await sedeTel.locator('summary').click();
+  igual(await sedeTel.locator('.renglon').count() > 0, true, 'al abrir una sede se ve su equipo');
+  await cap('21c-celular-supervision', { fullPage: true });
+  await page.click('#reloj-15');
+  igual(await sedeTel.evaluate(d => d.open), true, 'y queda abierta al volver a dibujar');
+  await sedeTel.locator('summary').click();
   // Configuración y apariencia. El equipo está en modo oscuro: la aplicación igual abre en claro.
   await page.setViewportSize({ width: 1320, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -727,7 +772,7 @@ function contiene(real, parte, nombre) {
   await page.setViewportSize({ width: 1320, height: 900 });
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
-  const advSup = page.locator('.seccion', { has: page.locator('h2', { hasText: 'Advertencias por demoras' }) });
+  const advSup = page.locator('#pl-advertencias');
   igual(await advSup.locator('.renglon').count(), 1, 'supervisión ve la advertencia');
   contiene(await advSup.textContent(), 'Marta GiménezLlegó tarde miércoles 25 (9 min) y viernes 27 (12 min).', 'con los días y las demoras');
   await page.goto(archivo + '#administracion');
