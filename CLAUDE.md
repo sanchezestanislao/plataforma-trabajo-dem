@@ -111,6 +111,10 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   coordenadas, el enlace largo, el código plus y «Usar mi ubicación actual».
 - Una sede con QR impreso o solo ubicación se pasa a QR que cambia desde su ficha, con confirmación. Vincular una
   pantalla muestra un QR que abre la vinculación con el código puesto, más la dirección y el código para escribirlos.
+- La pantalla de la sede no se desvincula desde ella misma (solo desde Sedes). Confirma a la vista cada fichaje hecho
+  con su código («Entrada registrada, 07:45», sin nombres): pregunta cada 5 segundos con `pantalla_ultimo`. Si una
+  pantalla no se conecta hace más de 30 minutos con turnos en su sede (o más de un día), Administración lo ve arriba
+  de todo (`pantallasSinSenal`). En Sedes hay una guía para dejarla fija en Android, iPad y computadora.
 - Cronograma del colaborador: su semana de lunes a domingo, con los turnos registrados hasta hoy y los que tocan según
   sus asignaciones desde mañana. Colores del semáforo: verde cumplido, gris por venir, amarillo con demora, rojo falta
   sin justificar o demora mayor al límite de rojo (un turno en curso al que llegó tarde ya pinta el día). Con `P.advertencia`

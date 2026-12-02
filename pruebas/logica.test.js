@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona'];
+const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -370,6 +370,20 @@ SG.asigs = SG.asigs.filter(a => a.modalidad !== 'fijo' || a.id === 'a4');
 igual([L.editarAsig(SG, 'a2', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 'a2').valor], ['', 950000], 'y a fijo, el de otra asignación fija');
 SG.asigs = SG.asigs.filter(a => a.modalidad !== 'fijo');
 igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 'a3').valor], ['', 6500], 'si no hay de dónde tomarlo, conserva el valor y queda para corregir');
+
+/* --- Pantallas de sede que no se conectan --- */
+{
+  const base = { hoy: '2026-11-27', ahora: 600, jornadas: [{ id: 'j1', sede: 's1', f: '2026-11-27', ti: 480, tf: 840 }],
+    sedes: [{ id: 's1', nombre: 'Centro', verificacion: 'pantalla', activa: true, pantallas: [{ id: 't1', nombre: 'Recepción', hace: 45 }] },
+            { id: 's2', nombre: 'Parque', verificacion: 'pantalla', activa: true, pantallas: [{ id: 't2', nombre: 'Hall', hace: 45 }, { id: 't3', nombre: 'Nueva', hace: null }] }] };
+  igual(L.pantallasSinSenal(base).map(x => [x.sede.id, x.pantalla.id, x.conTurno]), [['s1', 't1', true]], 'avisa la pantalla que no se conecta hace más de 30 minutos si hay un turno de esa sede ahora');
+  igual(L.pantallasSinSenal(Object.assign({}, base, { ahora: 400 })).length, 0, 'un turno que empieza en más de una hora todavía no la necesita');
+  igual(L.pantallasSinSenal(Object.assign({}, base, { ahora: 425 })).length, 1, 'uno que empieza en la próxima hora, sí');
+  base.sedes[1].pantallas[0].hace = 1500;
+  igual(L.pantallasSinSenal(base).map(x => x.pantalla.id), ['t1', 't2'], 'más de un día sin conectarse se avisa siempre');
+  base.sedes[1].activa = false;
+  igual(L.pantallasSinSenal(base).map(x => x.pantalla.id), ['t1'], 'una sede de baja no avisa');
+}
 
 /* --- Piezas de la versión real que no necesitan navegador (src/real.js) --- */
 const real = donde => {

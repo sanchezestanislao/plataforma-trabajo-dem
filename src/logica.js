@@ -322,6 +322,21 @@ function advertencias(S, lunes) {
   return o;
 }
 
+/* Pantallas de sede que no se conectan: más de 30 minutos con un turno de esa sede en curso o por empezar
+   en la próxima hora, o más de un día en cualquier caso. Solo la versión real conoce las pantallas. */
+function pantallasSinSenal(S) {
+  const o = [];
+  for (const s of S.sedes) {
+    if (s.activa === false || s.verificacion !== 'pantalla') continue;
+    const turno = S.jornadas.some(j => j.sede === s.id && j.f === S.hoy && !j.justif && S.ahora >= j.ti - 60 && S.ahora <= j.tf);
+    for (const p of s.pantallas || []) {
+      if (p.hace == null) continue;
+      if ((turno && p.hace > 30) || p.hace > 1440) o.push({ sede: s, pantalla: p, hace: p.hace, conTurno: turno });
+    }
+  }
+  return o;
+}
+
 /* ---------- Feriados ---------- */
 
 function feriadoEl(S, f) { return S.feriados.find(x => x.f === f) || null; }

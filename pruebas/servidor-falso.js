@@ -211,7 +211,7 @@ function crear(opciones) {
 
   /* ---------- Funciones (las mismas que publica la base) ---------- */
   const F = {};
-  const ANONIMAS = ['instalacion', 'instalar', 'pantalla_vincular', 'pantalla_estado'];
+  const ANONIMAS = ['instalacion', 'instalar', 'pantalla_vincular', 'pantalla_estado', 'pantalla_ultimo'];
 
   F.instalacion = () => ({ instalada: M.personas.some(p => p.rol === 'admin') });
   F.instalar = (uid, a) => {
@@ -673,6 +673,14 @@ function crear(opciones) {
     const s = sede(p.sede_id);
     p.vista = ahora();
     return { ok: true, sede: s.nombre, sedeId: String(s.id), verificacion: s.verificacion, activa: s.activa, secreto: s.secreto.toString('base64'), fijo: s.codigo_fijo, periodo: 30, ts: Math.floor(ahora()) };
+  };
+  F.pantalla_ultimo = (uid, a) => {
+    const p = M.pantallas.find(x => x.token_hash === huella(texto(a.p_token)) && !x.revocada);
+    if (!p) return { ok: false, error: 'Esta pantalla ya no está vinculada.' };
+    const desde = Math.max(Number(a.p_desde) || 0, ahora() - 120000);
+    const ms = M.marcas.filter(m => (m.via === 'qr' || m.via === 'codigo') && !m.anulada && m.momento > desde && (M.jornadas.find(j => j.id === m.jornada_id) || {}).sede_id === p.sede_id)
+      .sort((x, y) => x.momento - y.momento).slice(-5);
+    return { ok: true, marcas: ms.map(m => ({ tipo: m.tipo, ts: Math.floor(m.momento) })) };
   };
 
   /* ---------- HTTP ---------- */

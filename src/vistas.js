@@ -668,7 +668,7 @@ function vistaAdmin() {
     : t === 'personal' ? adminPersonal() : t === 'licencias' ? adminLicencias() : t === 'feriados' ? adminFeriados() : t === 'reglas' ? adminReglas() : t === 'sueldos' ? adminSueldos() : t === 'preliquidacion' ? adminLiquidacion() : adminCronograma();
   return '<div class="pagina">' +
     '<div class="titulo-pagina"><h1>Administración</h1><p>' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p></div>' +
-    (REAL ? primerosPasosHtml() : '') +
+    (REAL ? alertasPantallasHtml() + primerosPasosHtml() : '') +
     '<nav class="subtabs" aria-label="Secciones de administración">' +
       ADMIN_TABS.map(x => '<button type="button" data-a="admin" data-tab="' + x[0] + '" id="adm-' + x[0] + '"' + (x[0] === t ? ' aria-current="true"' : '') + '>' + x[1] + '</button>').join('') +
     '</nav>' + cuerpo +

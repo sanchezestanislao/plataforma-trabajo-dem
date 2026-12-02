@@ -861,11 +861,28 @@ function dibujarQrVinculo() {
   if (!caja) return;
   cargarQR().then(() => { caja.innerHTML = qrSvgDe(enlaceVinculo(caja.dataset.codigo)); }).catch(() => { caja.textContent = 'No se pudo armar el QR. Usá la dirección y el código.'; });
 }
+/* Cómo dejar fija la pantalla de la sede, para que nadie salga de la aplicación ni la apague. */
+function guiaPantallaHtml(id) {
+  return '<details class="guia" id="guia-' + id + '"><summary>Cómo dejar la pantalla fija</summary>' +
+    '<p><b>Antes que nada:</b> dejala enchufada, con el brillo alto y con el bloqueo automático de la pantalla en Nunca. Se desvincula solo desde esta pestaña: en la pantalla no hay ningún botón que la apague.</p>' +
+    '<p><b>Tablet o teléfono Android:</b> en Ajustes, buscá «Fijar aplicación» (o «Fijar pantalla») y activalo. Abrí la pantalla de la sede, tocá el botón de aplicaciones recientes, tocá el ícono de arriba de la ventana y elegí Fijar. Para salir hace falta el código o el patrón del equipo. Los nombres cambian un poco según la marca.</p>' +
+    '<p><b>iPad o iPhone:</b> en Ajustes, Accesibilidad, Acceso guiado, activalo y elegí un código. Abrí la pantalla de la sede y apretá tres veces el botón lateral (o el superior) y tocá Iniciar. Para salir, otra vez tres veces y el código.</p>' +
+    '<p><b>Computadora:</b> abrí la pantalla de la sede en el navegador y ponela en pantalla completa (tecla F11 en Windows; en Mac, Control, Comando y F).</p></details>';
+}
+function haceTexto(m) { const d = Math.floor(m / 1440); return d ? 'más de ' + d + (d === 1 ? ' día' : ' días') : dur(m); }
+/* Pantallas que no se conectan cuando hacen falta: aviso arriba de todo en Administración. */
+function alertasPantallasHtml() {
+  const xs = pantallasSinSenal(S);
+  if (!xs.length) return '';
+  return '<div class="nota falta alerta-pantallas" role="status">' + xs.slice(0, 3).map(x => '<p>La pantalla «' + esc(x.pantalla.nombre || 'sin nombre') + '» de ' + esc(x.sede.nombre) +
+    ' no se conecta hace ' + haceTexto(x.hace) + (x.conTurno ? ', y hay turnos en esa sede ahora' : '') + '. Revisá que esté prendida, enchufada y con internet.</p>').join('') +
+    '<button class="btn chico" type="button" data-a="admin" data-tab="sedes" id="ir-pantallas">Ver en Sedes</button></div>';
+}
 function adminSedes() {
   const fichas = S.sedes.map(s => {
     const p = 'se' + s.id, vinc = S.ui.vinculo && S.ui.vinculo.sede === s.id && S.ui.vinculo.hasta > Date.now() ? S.ui.vinculo : null;
     const pantallas = (s.pantallas || []).map(t => '<li class="linea-flex"><span><strong>' + esc(t.nombre || 'Pantalla sin nombre') + '</strong> ' +
-      (t.hace == null ? 'todavía no se conectó' : t.hace <= 3 ? '<span class="pill est-resuelta">En línea</span>' : '<span class="pill crit-media">Sin señal hace ' + dur(t.hace) + '</span>') + '</span>' +
+      (t.hace == null ? 'todavía no se conectó' : t.hace <= 3 ? '<span class="pill est-resuelta">En línea</span>' : '<span class="pill crit-media">Sin señal hace ' + haceTexto(t.hace) + '</span>') + '</span>' +
       '<button class="btn chico empuja" type="button" data-a="pantalla-desvincular" data-id="' + t.id + '" id="pt-q-' + t.id + '">Desvincular</button></li>').join('');
     let extra = '';
     if (s.verificacion === 'pantalla') {
@@ -876,7 +893,7 @@ function adminSedes() {
         (recien && hay ? '<p class="nota ok" role="status">Pantalla vinculada. Desde ahora el personal ficha leyendo su QR o escribiendo su código.</p>' : '') +
         (vinc ? vinculoHtml(vinc) : '') +
         '<div class="botones">' + (vinc ? '' : '<button class="btn chico' + (hay ? '' : ' primario') + '" type="button" data-a="sede-vincular" data-id="' + s.id + '" id="se-v-' + s.id + '">' + (hay ? 'Vincular otra pantalla' : 'Vincular una pantalla') + '</button>') +
-        '<button class="btn chico" type="button" data-a="sede-codigo" data-id="' + s.id + '" id="se-k-' + s.id + '">Cambiar los códigos</button></div>';
+        '<button class="btn chico" type="button" data-a="sede-codigo" data-id="' + s.id + '" id="se-k-' + s.id + '">Cambiar los códigos</button></div>' + guiaPantallaHtml(s.id);
     } else if (s.verificacion === 'impreso') {
       extra = '<h3 class="subtitulo">QR impreso</h3><p class="ayuda">Es siempre el mismo: sirve donde no se puede dejar una pantalla, pero una foto del cartel también funciona. Por eso el sistema mira además la ubicación y el teléfono.</p>' +
         (S.ui.qrSede === s.id ? '<div class="imprimible" id="qr-sede" data-sede="' + s.id + '" data-codigo="' + esc(s.fijo) + '"><p class="imp-titulo">' + esc(s.nombre) + '</p><div class="qr-real" id="qr-sede-svg"></div><p class="imp-ayuda">Leé este código con la cámara al llegar y al irte.</p></div>' : '') +
@@ -956,11 +973,7 @@ const SOLO_DEMO = ['hora', 'mas', 'dia', 'reiniciar'];
 function clicReal(b) {
   const a = b.dataset.a, id = b.dataset.id;
   if (SOLO_DEMO.indexOf(a) >= 0) return true;
-  if (fase === 'pantalla') {
-    if (a === 'pantalla-olvidar' || a === 'pantalla-olvidar-no') { pan.confirmar = a === 'pantalla-olvidar'; dibujarPantalla(); }
-    if (a === 'pantalla-olvidar-si') { olvidarPantalla(); location.reload(); }
-    return true;
-  }
+  if (fase === 'pantalla') return true;
   if (a === 'reintentar') { arrancarReal(); return true; }
   if (a === 'salir') { conServidor(salir); return true; }
   if (a === 'cancelar-clave') { fase = 'app'; R.claveVoluntaria = false; R.error = ''; render(); return true; }
@@ -1357,11 +1370,24 @@ function dibujarPantalla() {
     centro = '<div class="pan-qr" id="pan-qr">' + (pan.svg || '') + '</div>' +
       (pan.modo === 'impreso' ? '' : '<p class="pan-codigo" id="pan-codigo" aria-label="Código para fichar">' + codigo.slice(0, 3) + ' ' + codigo.slice(3) + '</p><div class="pan-barra" aria-hidden="true"><span id="pan-resto"></span></div>');
   }
-  v.innerHTML = '<div class="pan"><p class="pan-sede">' + esc(pan.sede || '') + '</p><p class="pan-que">Leé el código con la aplicación al llegar y al irte</p>' + centro + nota +
-    '<p class="pan-pie"><span id="pan-hora"></span>' + (pan.confirmar
-      ? '<span>¿Desvincular esta pantalla?</span><button class="enlace" type="button" data-a="pantalla-olvidar-si" id="btn-pantalla-olvidar-si">Sí, desvincular</button><button class="enlace" type="button" data-a="pantalla-olvidar-no" id="btn-pantalla-olvidar-no">No</button>'
-      : '<button class="enlace" type="button" data-a="pantalla-olvidar" id="btn-pantalla-olvidar">Desvincular esta pantalla</button>') + '</p></div>';
+  /* Desde la pantalla no se puede desvincular: cualquiera que pase la tocaría. Se desvincula desde Administración, Sedes. */
+  const ok = pan.ultimo && pan.ultimo.hasta > Date.now()
+    ? '<p class="pan-ok" id="pan-ok" role="status">' + (pan.ultimo.tipo === 'salida' ? 'Salida registrada' : 'Entrada registrada') + ', ' + pan.ultimo.hora + '</p>' : '';
+  v.innerHTML = '<div class="pan"><p class="pan-sede">' + esc(pan.sede || '') + '</p><p class="pan-que">Leé el código con la aplicación al llegar y al irte</p>' + centro + ok + nota +
+    '<p class="pan-pie"><span id="pan-hora"></span></p></div>';
   avanzarPantalla();
+}
+/* Cada pocos segundos la pantalla pregunta si alguien fichó con su código, para confirmarlo a la vista (sin nombres). */
+async function consultarFichajes() {
+  if (!pan.token || !pan.secreto || pan.modo !== 'pantalla' || document.hidden) return;
+  const desde = pan.vistoHasta || Date.now() + pan.desfase - 15000;
+  const r = await llamar('pantalla_ultimo', { p_token: pan.token, p_desde: Math.round(desde) }, true);
+  if (!r.ok || !Array.isArray(r.marcas) || !r.marcas.length) return;
+  const m = r.marcas[r.marcas.length - 1];
+  pan.vistoHasta = m.ts + 1;
+  pan.ultimo = { tipo: m.tipo, hora: new Date(m.ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Mendoza' }), hasta: Date.now() + 6000 };
+  dibujarPantalla();
+  setTimeout(() => { if (pan.ultimo && pan.ultimo.hasta <= Date.now()) dibujarPantalla(); }, 6100);
 }
 function avanzarPantalla() {
   const ahora = Date.now() + pan.desfase, resto = document.getElementById('pan-resto'), hora = document.getElementById('pan-hora');
@@ -1414,6 +1440,7 @@ async function arrancarPantalla() {
   if (tenia) dibujarPantalla();
   setInterval(latidoPantalla, 500);
   setInterval(async () => { const antes = pan.token; await sincronizarPantalla(); if (antes && !pan.token) dibujarPantalla(); }, 60000);
+  setInterval(consultarFichajes, 5000);
   const despierta = () => { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request('screen').catch(() => { /* el equipo no lo permite: conviene desactivar el apagado de pantalla */ }); };
   despierta();
   document.addEventListener('visibilitychange', despierta);
