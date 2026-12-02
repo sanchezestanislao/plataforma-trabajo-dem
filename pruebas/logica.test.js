@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido', 'comunicados', 'destinatarios', 'mandarComunicado', 'leerComunicado', 'retirarComunicado', 'comunicadosPara', 'comunicadosSinLeer', 'faltanLeer', 'paraQuien'];
+const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido', 'comunicados', 'destinatarios', 'mandarComunicado', 'leerComunicado', 'retirarComunicado', 'comunicadosPara', 'comunicadosSinLeer', 'faltanLeer', 'paraQuien', 'pedidasAhora', 'tableroSedes', 'alertasTablero', 'cumplimientoSede', 'novedadesEstudio', 'cuantos'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -546,6 +546,44 @@ igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 
          L.textoCambio(SC, { fuente: 'c', que: 'comunicado', datos: { sede: null, personas: 8, texto: 'x'.repeat(80) } }).slice(0, 52) + L.textoCambio(SC, { fuente: 'c', que: 'comunicado', datos: { sede: null, personas: 8, texto: 'x'.repeat(80) } }).slice(-3),
          L.textoCambio(SC, { fuente: 'c', que: 'comunicado_retirar', datos: { sede: null, autor: 'c2', texto: 'Hola' } })],
     ['Mandó un comunicado a Sede Norte (una persona): «Mañana se corta el agua de 8 a 10.»', 'Mandó un comunicado a todo el personal (8 personas):x…»', 'Retiró el comunicado de Diego Rojas a todo el personal: «Hola»'], 'y queda en el registro');
+}
+
+/* --- Tablero del dueño, informe de cumplimiento y novedades para el estudio --- */
+{
+  const SEM = [1, 2, 3, 4, 5, 6, 7];
+  const jor = (id, c, f, x) => Object.assign({ id: id, a: 'a-' + c, c: c, f: f, sede: 's1', ti: 480, tf: 720, entrada: null, salida: null, cerrada: true, justif: null, decl: null, rev: null, salidaVal: null }, x || {});
+  const ST = { hoy: '2026-11-03', ahora: 600, P: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, recFeriado: 100, recNoLab: 0, advertencia: 2 }, ref: { hora: 0, fijo: 0 },
+    sedes: [{ id: 's1', nombre: 'Sede Uno' }], colabs: [{ id: 'c1', nombre: 'Ana', apellido: 'Paz' }, { id: 'c2', nombre: 'Beto', apellido: 'Ríos' }],
+    asigs: [{ id: 'a-c1', c: 'c1', sede: 's1', dias: SEM, ti: 480, tf: 720, modalidad: 'hora', valor: 1000, activa: true }, { id: 'a-c2', c: 'c2', sede: 's1', dias: [7], ti: 480, tf: 720, modalidad: 'hora', valor: 1000, activa: true }],
+    franjas: [{ id: 'f1', sede: 's1', dias: SEM, ti: 480, tf: 720, dot: 1 }], licencias: [], feriados: [], bitacora: [], avisos: [], pedidos: [],
+    novedades: [{ id: 'n1', c: 'c1', sede: 's1', tipo: 'insumos', crit: 'media', texto: 'Faltan bolsas.', f: '2026-11-02', m: 600, estado: 'abierta' }],
+    jornadas: [jor('j1', 'c1', '2026-11-01', { entrada: 480, salida: 720 }), jor('j1b', 'c2', '2026-11-01', { entrada: 480, salida: 720 }),
+               jor('j2', 'c1', '2026-11-02'), jor('j2b', 'c2', '2026-11-02', { entrada: 478, salida: 722 }),
+               jor('j3', 'c1', '2026-11-03', { entrada: 485, cerrada: false })] };
+  const C = L.cumplimientoSede(ST, 's1', '2026-11');
+  igual([C.contratadas, C.cubiertas, C.dias[0].cubiertas, C.dias[1].cubiertas, C.dias[2].pedidas, C.dias[2].cubiertas, C.dias[3].cuenta],
+    [600, 595, 240, 240, 120, 115, false], 'cobertura: lo que pide el contrato contra quién trabajó, hasta lo que pide, y el mes en curso hasta ahora');
+  igual(C.ausencias.map(a => [a.f, a.pedidas, a.sinCubrir, a.como]), [['2026-11-02', 240, 0, 'Lo cubrió el resto del equipo.']], 'una falta que cubrió otra persona');
+  ST.jornadas = ST.jornadas.filter(j => j.id !== 'j2b');
+  igual(L.cumplimientoSede(ST, 's1', '2026-11').ausencias[0].como, 'Quedó sin cubrir: 4 h.', 'y una que quedó sin cubrir');
+  igual([C.novedades.length, L.cumplimientoSede(ST, 's1', '2026-12').contratadas], [1, 0], 'con las novedades de la sede, y nada del mes que viene');
+  igual([L.pedidasAhora(ST, 's1'), L.pedidasAhora(Object.assign({}, ST, { ahora: 780 }), 's1')], [1, 0], 'cuántas personas pide el contrato a esta hora');
+  const T = L.tableroSedes(ST, '2026-11')[0];
+  igual([T.trabajando, T.pedidas, T.faltas, T.turnos, T.contratadas, T.cubiertas], [1, 1, 1, 3, 600, 355], 'el tablero de cada sede: quién trabaja ahora, las faltas y la cobertura del mes');
+
+  const SD = L.sembrar();
+  igual(L.alertasTablero(SD).map(a => [a.nivel, a.ir, a.texto]), [
+    ['obs', 'cronograma', 'Hoy el contrato pide más gente de la asignada en Sede Centro: 14:00 a 18:00 y 22:00 a 06:00.'],
+    ['obs', 'supervisor', '3 turnos con tiempo de más o sin salida esperan que supervisión lo resuelva. Hasta entonces no suman horas.'],
+    ['info', 'supervisor', 'Un pedido de días espera respuesta.'],
+    ['falta', 'supervisor', 'Una novedad urgente sigue sin resolver.']], 'las alertas del tablero, cada una con adónde ir');
+  const sinIng = L.sembrar();
+  sinIng.ahora = 14 * 60 + 40;
+  igual(L.alertasTablero(sinIng)[0], { nivel: 'falta', ir: 'supervisor', texto: 'Carla Sosa no llegó a su turno en Sede Parque.' }, 'arriba de todo, quién no llegó');
+  const N = L.novedadesEstudio(SD, '2026-11'), marta = N.find(x => x.c.id === 'c1'), paula = N.find(x => x.c.id === 'c8');
+  igual([N.length, marta.faltas, marta.licencia, marta.presentismo, marta.motivoPres, marta.anios, paula.presentismo],
+    [8, ['2026-11-20'], 1, 'pierde', '1 falta sin justificar', 7, null], 'novedades para el estudio: una fila por persona, con faltas, ausencias en días y el presentismo');
+  igual(N.find(x => x.c.id === 'c3').licencias.map(l => [l.tipo, l.dias]), [['vacaciones', 1]], 'las vacaciones que siguen el mes que viene cuentan solo los días de este mes');
 }
 
 /* --- Pantallas de sede que no se conectan --- */

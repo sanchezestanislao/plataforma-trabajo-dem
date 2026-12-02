@@ -196,10 +196,24 @@ function contiene(real, parte, nombre) {
   await page.waitForSelector('.titulo-pagina h1');
   contiene(await txt('#comunicados-enviados .renglon >> nth=0'), 'Lo leyó 1 de 3. Falta que lo lean Ramón Ortiz y Carla Sosa.', 'supervisión ve que Marta ya lo leyó');
 
-  // Administración: cronograma de siete días
+  // Administración: el tablero del dueño
   await page.goto(archivo + '#administracion');
+  await page.waitForSelector('#tablero');
+  igual(await page.getAttribute('#adm-tablero', 'aria-current'), 'true', 'Administración abre en el tablero');
+  contiene(await txt('.alertas-tablero'), 'Hoy el contrato pide más gente de la asignada en Sede Centro: 14:00 a 18:00 y 22:00 a 06:00.', 'arriba, lo que hay que mirar, cada cosa con adónde ir');
+  igual(await page.locator('#tablero .cifra-t').allTextContents(), ['Trabajando ahora', 'Cobertura del mes', 'Faltas sin justificar', 'Horas extra', 'Cumplido del mes'], 'cómo viene el mes en cinco cifras');
+  igual(await page.locator('#tablero-sedes tbody tr').count(), 3, 'y cada sede en una fila');
+  contiene(await txt('#tablero-sedes tbody tr >> nth=0'), 'Sede Centro', 'empezando por Sede Centro');
+  await cap('05d-tablero', { fullPage: true });
+  const [informe] = await Promise.all([page.waitForEvent('download'), page.click('#btn-informe')]);
+  const pi = leerPlanilla(fs.readFileSync(await informe.path()));
+  igual([informe.suggestedFilename(), Object.keys(pi.hojas), pi.hojas.Resumen.celdas.B2, pi.hojas.Resumen.celdas.B3], ['cumplimiento-sede-centro-2026-11.xlsx', ['Resumen', 'Día por día', 'Ausencias', 'Novedades'], 'Sede Centro', 'Del 1 al 27 de noviembre de 2026'],
+    'el informe de cumplimiento de una sede se descarga en Excel');
+  igual(Object.values(pi.hojas.Ausencias.celdas).some(v => /Giménez|Funes|Paredes/.test(String(v))), false, 'sin los nombres de quienes faltaron');
+  contiene(Object.values(pi.hojas.Ausencias.celdas).join(' '), 'Se cubrió en parte', 'y con cómo se cubrió cada ausencia');
+  await page.click('#adm-cronograma');
   await page.waitForSelector('.grilla');
-  igual(await page.locator('.subtabs button').count(), 7, 'siete secciones de administración');
+  igual(await page.locator('.subtabs button').count(), 8, 'ocho secciones de administración');
   igual(await page.locator('.grilla .g-dia').count(), 7, 'la grilla muestra los siete días');
   contiene(await txt('.semana-nav strong'), 'Semana del 23 al 29 de noviembre', 'semana en curso, de lunes a domingo');
   contiene(await txt('.g-dia >> nth=0 >> .g-cab'), 'Feriado', 'el lunes 23 lleva la marca de feriado');
@@ -398,6 +412,12 @@ function contiene(real, parte, nombre) {
     ['Marta Giménez', 'Sede Centro', 'Fijo', 950000, 20, 120, 950000, 108, 101.67, 811772, 'Por debajo, con horas extra, con turnos en revisión'], 'en el resumen, la línea de Marta con los mismos números de la pantalla');
   igual([hp.formulas.K2, hp.formulas.R2, hp.formulas.Y2, 'X2' in hp.celdas, hp.celdas.Y2], ['I2-J2', 'IF(G2=0,0,Q2/G2)', 'Q2+X2', false, 811772], 'con la columna de ajuste vacía, y lo que hay que liquidar como la suma del importe y el ajuste');
   igual([hp.celdas.A11, hp.formulas.G11, hp.celdas.G11, hp.celdas.Q11, hp.formulas.Y11], ['Total del equipo', 'SUM(G2:G10)', 6783500, 6083132, 'SUM(Y2:Y10)'], 'y el total del equipo como suma');
+  const [estudio] = await Promise.all([page.waitForEvent('download'), page.click('#btn-estudio')]);
+  const pe = leerPlanilla(fs.readFileSync(await estudio.path())), hn = pe.hojas['Novedades del mes'];
+  igual([estudio.suggestedFilename(), Object.keys(pe.hojas)], ['novedades-estudio-2026-11.xlsx', ['Novedades del mes', 'Ausencias', 'Faltas y llegadas tarde', 'Cómo se calcula']], 'las novedades para el estudio contable se descargan en Excel');
+  const filaMarta = Object.keys(hn.celdas).find(k => hn.celdas[k] === 'Giménez').replace(/^B/, '');
+  igual([hn.celdas['C' + filaMarta], hn.celdas['L' + filaMarta], hn.celdas['O' + filaMarta], hn.celdas['R' + filaMarta], hn.celdas['S' + filaMarta]], ['Marta', 1, 1, 'No corresponde', '1 falta sin justificar'],
+    'una fila por persona: Marta, con su falta, su día de licencia y sin presentismo');
   igual([ht.filas, ht.celdas.A2, ht.celdas.C2, ht.celdas.K2, ht.celdas.L2, ht.celdas.O2, Object.keys(ht.celdas).filter(k => /^O/.test(k) && ht.celdas[k] === 'Por venir').length],
     [166, 46327, 'Hugo Luna', 8, 8, 'Verde', 9], 'en el detalle, un renglón por turno del mes: los 156 ya registrados y los 9 que faltan');
   contiene(planilla.hojas.Referencias.celdas.B2, 'Mes en curso. Cuenta los turnos cerrados hasta el 27 de noviembre de 2026', 'y las referencias dicen hasta cuándo cuenta');
@@ -607,6 +627,10 @@ function contiene(real, parte, nombre) {
   igual(await sinDesborde(), true, 'colaborador sin desborde horizontal en celular');
   await page.goto(archivo + '#administracion');
   await page.waitForSelector('.subtabs');
+  await page.click('#adm-tablero');
+  await page.waitForSelector('#tablero');
+  igual([await sinDesborde(), await page.evaluate(() => getComputedStyle(document.querySelector('.tabla-tablero thead')).display)], [true, 'none'], 'el tablero entra en el teléfono, con cada sede como una tarjeta');
+  await cap('20b-celular-tablero', { fullPage: true });
   await page.click('#adm-cronograma');
   await page.waitForSelector('.grilla');
   igual(await sinDesborde(), true, 'cronograma sin desborde horizontal en celular');

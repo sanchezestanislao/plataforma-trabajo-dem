@@ -697,7 +697,6 @@ function aniosEntre(desde, hasta) {
   if (b.getUTCMonth() < a.getUTCMonth() || (b.getUTCMonth() === a.getUTCMonth() && b.getUTCDate() < a.getUTCDate())) n--;
   return Math.max(0, n);
 }
-/* El presentismo de una persona en el mes: los días con falta sin justificar y con llegada tarde, y si con eso se pierde. */
 /* Los días del mes con falta sin justificar y con llegada tarde de una persona. */
 function diasFaltaYTarde(S, cId, mes) {
   const faltas = [], tardes = [];
@@ -709,6 +708,7 @@ function diasFaltaYTarde(S, cId, mes) {
   }
   return { faltas: faltas.sort(), tardes: tardes.sort() };
 }
+/* El presentismo de una persona en el mes: los días con falta sin justificar y con llegada tarde, y si con eso se pierde. */
 function presentismoDe(S, cId, mes) {
   const s = sueldosDe(S), d = diasFaltaYTarde(S, cId, mes), faltas = d.faltas, tardes = d.tardes;
   const porFaltas = s.presFaltas != null && faltas.length >= s.presFaltas, porTardes = s.presTardes != null && tardes.length >= s.presTardes;
@@ -730,6 +730,138 @@ function mesPersona(S, cId, mes) {
   return { horas: r.acreditados, turnos: r.jornadas, extra: r.extra, revision: r.revision, justificadas: r.justificada, faltas: d.faltas, tardes: d.tardes,
     regla: regla, porFaltas: porFaltas, porTardes: porTardes, pierde: porFaltas || porTardes };
 }
+
+/* ---------- Tablero del dueño, informe de cumplimiento y novedades para el estudio ---------- */
+
+/* Personas que el contrato de una sede pide ahora, con las franjas de anoche que cruzan la medianoche. */
+function pedidasAhora(S, sedeId) {
+  const d = dIso(S.hoy), dA = dIso(sumarDias(S.hoy, -1));
+  let n = 0;
+  for (const x of S.franjas) {
+    if (x.sede !== sedeId) continue;
+    if (x.dias.indexOf(d) >= 0 && x.ti <= S.ahora && S.ahora < x.tf) n += x.dot;
+    if (x.tf > 1440 && x.dias.indexOf(dA) >= 0 && S.ahora < x.tf - 1440) n += x.dot;
+  }
+  return n;
+}
+/* Cada sede hoy y en el mes: quién trabaja ahora contra lo que pide el contrato, las faltas, la hora extra y lo cumplido
+   contra lo previsto de sus asignaciones (como en la preliquidación). */
+function tableroSedes(S, mes) {
+  const P = preliquidacion(S, mes), plata = {}, hoyJs = tramosDelDia(S);
+  for (const p of P.personas) for (const v of p.lineas) {
+    const t = plata[v.a.sede] || (plata[v.a.sede] = { impMes: 0, impHoy: 0, impCumplido: 0, cerrados: 0 });
+    t.impMes += v.impMes; t.impHoy += v.impHoy; t.impCumplido += v.impCumplido; t.cerrados += v.cerrados;
+  }
+  return S.sedes.filter(s => s.activa !== false || plata[s.id] || hoyJs.some(j => j.sede === s.id)).map(s => {
+    const js = hoyJs.filter(j => j.sede === s.id), r = resumen(S, j => j.sede === s.id, mes), m = plata[s.id] || { impMes: 0, impHoy: 0, impCumplido: 0, cerrados: 0 };
+    const cob = cumplimientoSede(S, s.id, mes);
+    return { sede: s, hoy: js, trabajando: js.filter(j => ev(S, j).estado === 'en_curso').length, sinIngresar: js.filter(j => ev(S, j).enVivo).length, pedidas: pedidasAhora(S, s.id),
+      turnos: r.jornadas, faltas: r.inasistencias, justificadas: r.justificada, extra: r.extra, revision: r.revision,
+      contratadas: cob.contratadas, cubiertas: cob.cubiertas,
+      impMes: m.impMes, impHoy: m.impHoy, impCumplido: m.impCumplido, cerrados: m.cerrados,
+      avance: m.impMes ? m.impCumplido / m.impMes : 0, esperado: m.impMes ? m.impHoy / m.impMes : 0 };
+  }).sort((a, b) => a.sede.nombre.localeCompare(b.sede.nombre, 'es'));
+}
+/* Lo que el dueño tiene que ver primero: lo que pasa ahora y lo que espera a alguien. Cada alerta dice adónde ir. */
+function alertasTablero(S) {
+  const o = [], hoyJs = tramosDelDia(S);
+  const enSedes = js => enLista(Array.from(new Set(js.map(j => sedeNombre(S, j.sede)))).sort((a, b) => a.localeCompare(b, 'es')));
+  const sinIng = hoyJs.filter(j => ev(S, j).enVivo);
+  if (sinIng.length) o.push({ nivel: 'falta', ir: 'supervisor', texto: (sinIng.length === 1 ? nombreCompleto(colab(S, sinIng[0].c)) + ' no llegó a su turno' : sinIng.length + ' personas no llegaron a su turno') + ' en ' + enSedes(sinIng) + '.' });
+  const hs = huecos(S, 2).filter(h => h.fechas[0] === S.hoy);
+  if (hs.length) {
+    const sedes = Array.from(new Set(hs.map(h => sedeNombre(S, h.sede))));
+    o.push({ nivel: 'obs', ir: 'cronograma', texto: 'Hoy el contrato pide más gente de la asignada en ' + enLista(sedes) + ': ' + enLista(hs.slice(0, 3).map(h => hm(h.ti) + ' a ' + hm(h.tf))) + (hs.length > 3 ? ' y ' + (hs.length - 3) + ' franjas más' : '') + '.' });
+  }
+  const marcas = (S.marcas || []).length;
+  if (marcas) o.push({ nivel: 'obs', ir: 'supervisor', texto: (marcas === 1 ? 'Un fichaje espera' : marcas + ' fichajes esperan') + ' que supervisión lo revise: lejos de la sede o desde otro teléfono.' });
+  const pend = pendientes(S).length;
+  if (pend) o.push({ nivel: 'obs', ir: 'supervisor', texto: (pend === 1 ? 'Un turno con tiempo de más o sin salida espera' : pend + ' turnos con tiempo de más o sin salida esperan') + ' que supervisión lo resuelva. Hasta entonces no suman horas.' });
+  const ped = pedidos(S).filter(p => p.estado === 'pendiente').length;
+  if (ped) o.push({ nivel: 'info', ir: 'supervisor', texto: (ped === 1 ? 'Un pedido de días espera' : ped + ' pedidos de días esperan') + ' respuesta.' });
+  const urg = S.novedades.filter(n => n.crit === 'alta' && n.estado !== 'resuelta').length;
+  if (urg) o.push({ nivel: 'falta', ir: 'supervisor', texto: (urg === 1 ? 'Una novedad urgente sigue' : urg + ' novedades urgentes siguen') + ' sin resolver.' });
+  const adv = advertencias(S, lunesDe(S.hoy)).length;
+  if (adv) o.push({ nivel: 'info', ir: 'supervisor', texto: (adv === 1 ? 'Una persona tiene' : adv + ' personas tienen') + ' advertencia por demoras esta semana.' });
+  return o;
+}
+
+/* Cumplimiento de una sede en un mes, para el informe a cada cliente: las horas que pide el contrato contra las cubiertas,
+   día por día, cada ausencia y cómo se cubrió, y las novedades de la sede. Cubiertas: en cada momento, la gente que
+   trabajó ahí (lo que cuenta para la liquidación, más la hora extra verificada), hasta lo que pide el contrato. Del mes en
+   curso cuenta hasta ahora; del que viene, nada. Las ausencias van sin nombre ni motivo: el informe es para el cliente. */
+function cumplimientoSede(S, sedeId, mes) {
+  const base = mes + '-01', dias = diasDelMes(mes), actual = mesDe(S.hoy);
+  const abs = (f, min) => diasEntre(base, f) * 1440 + min;
+  const fin = mes < actual ? dias.length * 1440 : mes === actual ? abs(S.hoy, S.ahora) : 0;
+  const pide = [], hubo = [];
+  const recortar = (l, a, b, x) => { const i = Math.max(0, a), k = Math.min(fin, b); if (k > i) l.push(Object.assign({ a: i, b: k }, x || {})); };
+  for (let f = sumarDias(base, -1); f <= dias[dias.length - 1]; f = sumarDias(f, 1)) {
+    for (const x of S.franjas) if (x.sede === sedeId && x.dias.indexOf(dIso(f)) >= 0) recortar(pide, abs(f, x.ti), abs(f, x.tf), { dot: x.dot });
+  }
+  const ausencias = [];
+  for (const j of S.jornadas) {
+    if (j.sede !== sedeId || j.f < sumarDias(base, -1) || j.f > dias[dias.length - 1]) continue;
+    const e = ev(S, j);
+    if (j.justif || e.inasistencia) { if (mesDe(j.f) === mes) ausencias.push(j); continue; }
+    if (j.entrada == null) continue;
+    if (j.cerrada) {
+      const ac = acreditado(j, e, S.P);
+      recortar(hubo, abs(j.f, ac.desde), abs(j.f, ac.desde + ac.min));
+      if (e.extra > 0) recortar(hubo, abs(j.f, j.tf), abs(j.f, j.tf + e.extra));
+    } else recortar(hubo, abs(j.f, e.desde), abs(j.f, Math.min(relDe(S, j), j.tf)));
+  }
+  /* Recorre los tramos entre cortes: lo pedido y lo cubierto en cada uno. */
+  const medir = (desde, hasta, alDia) => {
+    const cortes = new Set([desde, hasta]);
+    for (const x of pide.concat(hubo)) { if (x.a > desde && x.a < hasta) cortes.add(x.a); if (x.b > desde && x.b < hasta) cortes.add(x.b); }
+    if (alDia) for (let k = Math.ceil(desde / 1440) * 1440; k < hasta; k += 1440) if (k > desde) cortes.add(k);
+    const pts = Array.from(cortes).sort((a, b) => a - b), o = { pedidas: 0, cubiertas: 0, dias: {} };
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1], len = b - a;
+      const req = pide.reduce((n, x) => n + (x.a <= a && b <= x.b ? x.dot : 0), 0);
+      if (!req) continue;
+      const pres = hubo.reduce((n, x) => n + (x.a <= a && b <= x.b ? 1 : 0), 0);
+      o.pedidas += req * len; o.cubiertas += Math.min(req, pres) * len;
+      if (alDia) { const d = o.dias[Math.floor(a / 1440)] || (o.dias[Math.floor(a / 1440)] = { pedidas: 0, cubiertas: 0 }); d.pedidas += req * len; d.cubiertas += Math.min(req, pres) * len; }
+    }
+    return o;
+  };
+  const total = medir(0, fin, true);
+  const porDia = dias.map((f, i) => ({ f: f, feriado: feriadoEl(S, f), pedidas: total.dias[i] ? total.dias[i].pedidas : 0, cubiertas: total.dias[i] ? total.dias[i].cubiertas : 0,
+    ausencias: ausencias.filter(j => j.f === f).length, cuenta: i * 1440 < fin }));
+  const aus = ausencias.sort(porInicio).map(j => {
+    const a = Math.max(0, abs(j.f, j.ti)), b = Math.min(fin, abs(j.f, j.tf)), m = b > a ? medir(a, b, false) : { pedidas: 0, cubiertas: 0 };
+    const falta = m.pedidas - m.cubiertas;
+    const como = !m.pedidas ? 'El contrato no pide gente en ese horario.' : !falta ? 'Lo cubrió el resto del equipo.'
+      : !m.cubiertas ? 'Quedó sin cubrir: ' + dur(falta) + '.' : 'Se cubrió en parte: quedaron ' + dur(falta) + ' sin cubrir.';
+    return { f: j.f, ti: j.ti, tf: j.tf, pedidas: m.pedidas, sinCubrir: falta, como: como };
+  });
+  return { sede: sedeId, mes: mes, hasta: fin, enCurso: mes === actual, contratadas: total.pedidas, cubiertas: total.cubiertas, dias: porDia, ausencias: aus,
+    novedades: S.novedades.filter(n => n.sede === sedeId && mesDe(n.f) === mes).sort((a, b) => (a.f < b.f ? -1 : a.f > b.f ? 1 : a.m - b.m)) };
+}
+
+/* Lo que el estudio contable necesita de cada persona en un mes: horas (como en la preliquidación, con las de feriado
+   aparte), hora extra verificada, faltas y llegadas tarde en días, cada ausencia en días del mes y el presentismo. */
+function novedadesEstudio(S, mes) {
+  const dias = diasDelMes(mes), ini = dias[0], fin = dias[dias.length - 1];
+  const out = [];
+  for (const c of S.colabs) {
+    const r = resumenMes(S, c.id, mes), d = diasFaltaYTarde(S, c.id, mes);
+    const lics = S.licencias.filter(l => l.c === c.id && l.desde <= fin && ini <= l.hasta).sort((a, b) => (a.desde < b.desde ? -1 : 1))
+      .map(l => ({ tipo: l.tipo, desde: l.desde, hasta: l.hasta, dias: diasCorridos(l.desde < ini ? ini : l.desde, l.hasta > fin ? fin : l.hasta) }));
+    const avisos = S.jornadas.filter(j => j.c === c.id && mesDe(j.f) === mes && j.justif === 'aviso').map(j => j.f).filter((f, i, l) => l.indexOf(f) === i);
+    if (!r.jornadas && !r.justificada && !lics.length) continue;
+    const enDias = t => lics.filter(l => l.tipo === t).reduce((n, l) => n + l.dias, 0);
+    const pres = categoria(S, c.cat) ? presentismoDe(S, c.id, mes) : null;
+    const k = categoria(S, c.cat);
+    out.push({ c: c, cat: k, anios: c.ingreso ? aniosEntre(c.ingreso, fin) : null, turnos: r.jornadas, horas: r.acreditados, feriado: r.fer.feriado, noLaborable: r.fer.no_laborable,
+      extra: r.extra, revision: r.revision, faltas: d.faltas, tardes: d.tardes, vacaciones: enDias('vacaciones'), licencia: enDias('licencia'), franco: enDias('franco'),
+      avisos: avisos, licencias: lics, presentismo: !pres || !pres.regla ? null : pres.pierde ? 'pierde' : 'corresponde', motivoPres: pres && pres.regla && pres.pierde ? (pres.porFaltas ? cuantos(pres.faltas.length, 'falta sin justificar', 'faltas sin justificar') : cuantos(pres.tardes.length, 'llegada tarde', 'llegadas tarde')) : '' });
+  }
+  return out.sort((a, b) => (a.c.apellido || '').localeCompare(b.c.apellido || '', 'es') || a.c.nombre.localeCompare(b.c.nombre, 'es'));
+}
+function cuantos(n, uno, varios) { return n + ' ' + (n === 1 ? uno : varios); }
 
 /* ---------- Pedidos de días: vacaciones, franco, licencia o cambio de turno ---------- */
 
@@ -1753,7 +1885,7 @@ function sembrar() {
     ],
     feriados: CALENDARIO.map(x => ({ f: x.f, nombre: x.nombre, tipo: x.tipo, nota: x.nota || '' })),
     jornadas: [], novedades: [], bitacora: [], avisos: [],
-    ui: { colab: 'c1', tab: 'hoy', cierre: null, recien: null, drafts: {}, casos: {}, detalle: null, descargo: null, festejo: null, errores: {}, admin: 'cronograma', sedeGrilla: 'centro', semana: lunesDe(INICIO), mesLiq: null }
+    ui: { colab: 'c1', tab: 'hoy', cierre: null, recien: null, drafts: {}, casos: {}, detalle: null, descargo: null, festejo: null, errores: {}, admin: 'tablero', sedeGrilla: 'centro', semana: lunesDe(INICIO), mesLiq: null }
   };
   for (const a of S.asigs) { a.activa = true; a.desde = null; a.hasta = null; }
   let f = '2026-11-01';
@@ -2186,7 +2318,7 @@ function alIngreso(mensaje) {
 
 function uiInicial() {
   return { colab: null, tab: 'hoy', cierre: null, recien: null, drafts: {}, casos: {}, detalle: null, descargo: null, festejo: null, errores: {},
-    admin: 'cronograma', sedeGrilla: null, semana: null, mesLiq: null, fichaje: null, anular: null, vinculo: null, vinculada: null, pasar: null, semanaC: null, qrSede: null, cambiarInicial: false, editar: null };
+    admin: 'tablero', sedeGrilla: null, semana: null, mesLiq: null, fichaje: null, anular: null, vinculo: null, vinculada: null, pasar: null, semanaC: null, qrSede: null, cambiarInicial: false, editar: null };
 }
 const JORNADA_BASE = { entrada: null, salida: null, metodoIn: null, metodoOut: null, cerrada: false, conf: false, decl: null, rev: null, salidaVal: null, justif: null, descargo: null, lic: null, guion: null, manual: true, tocada: true };
 /* Arma el estado que usan las reglas y las vistas a partir de lo que manda el servidor. */
@@ -3858,8 +3990,8 @@ const LETRA_DIA = { 1: 'L', 2: 'M', 3: 'M', 4: 'J', 5: 'V', 6: 'S', 7: 'D' };
 const LIC_CORTA = { vacaciones: 'Vacac.', licencia: 'Licencia', franco: 'Franco' };
 const nb = t => String(t).replace(/ /g, '&nbsp;');
 const ADMIN_TABS = REAL
-  ? [['cronograma', 'Cronograma'], ['personas', 'Personas'], ['personal', 'Asignaciones'], ['sedes', 'Sedes'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación'], ['registro', 'Registro']]
-  : [['cronograma', 'Cronograma'], ['personal', 'Personal y asignaciones'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación']];
+  ? [['tablero', 'Tablero'], ['cronograma', 'Cronograma'], ['personas', 'Personas'], ['personal', 'Asignaciones'], ['sedes', 'Sedes'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación'], ['registro', 'Registro']]
+  : [['tablero', 'Tablero'], ['cronograma', 'Cronograma'], ['personal', 'Personal y asignaciones'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación']];
 
 /* ---------- Estado en el navegador ---------- */
 
@@ -4734,12 +4866,12 @@ function fichaHtml(c) {
 /* ---------- Administración ---------- */
 
 function vistaAdmin() {
-  const t = ADMIN_TABS.some(x => x[0] === S.ui.admin) ? S.ui.admin : 'cronograma';
-  const sinSedes = REAL && !S.sedes.length && (t === 'cronograma' || t === 'personal');
+  const t = ADMIN_TABS.some(x => x[0] === S.ui.admin) ? S.ui.admin : 'tablero';
+  const sinSedes = REAL && !S.sedes.length && (t === 'cronograma' || t === 'personal' || t === 'tablero');
   const cuerpo = sinSedes ? '<p class="panel vacio">Primero cargá una sede en la pestaña Sedes.</p>'
     : t === 'personas' ? adminPersonas() : t === 'sedes' ? adminSedes()
     : t === 'personal' ? adminPersonal() : t === 'licencias' ? adminLicencias() : t === 'feriados' ? adminFeriados() : t === 'reglas' ? adminReglas() : t === 'sueldos' ? adminSueldos() : t === 'preliquidacion' ? adminLiquidacion()
-    : t === 'registro' ? adminRegistro() : adminCronograma();
+    : t === 'registro' ? adminRegistro() : t === 'cronograma' ? adminCronograma() : adminTablero();
   return '<div class="pagina">' +
     '<div class="titulo-pagina"><h1>Administración</h1><p>' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p></div>' +
     (REAL ? alertasPantallasHtml() + primerosPasosHtml() : '') +
@@ -5061,7 +5193,6 @@ function porc(x) {
   const n = Math.round(x * 100);
   return (x > 0 && n < 1 ? 1 : x < 1 && n > 99 ? 99 : n) + ' %';
 }
-function cuantos(n, uno, varios) { return n + ' ' + (n === 1 ? uno : varios); }
 /* Una duración con las horas separadas de a miles, para los totales: 1.092 h. */
 function durTotal(min) { return dur(min).replace(/^\d{4,}/, n => n.replace(/\B(?=(\d{3})+$)/g, '.')); }
 function mesLiq() { return mesesLiquidables(S).indexOf(S.ui.mesLiq) >= 0 ? S.ui.mesLiq : mesDe(S.hoy); }
@@ -5218,10 +5349,127 @@ function adminLiquidacion() {
     ? ejemplo + 'Por hora: los turnos del mes por el valor hora, más el recargo de feriado. Fijo: el monto mensual, o la parte que le toca si la asignación no cubre todo el mes. Las ausencias cargadas no se esperan: por hora salen de lo previsto, y lo fijo no cambia.'
     : ejemplo + 'Por hora: lo previsto son los turnos del mes por el valor hora, más el recargo de feriado. Fijo: lo previsto es el monto mensual, o la parte que le toca si la asignación no cubre todo el mes; su avance sirve de control, y la liquidación va según convenio. Lo cumplido son las horas validadas de los turnos cerrados, sin descontar los minutos dentro de la tolerancia: un turno en verde cuenta completo. Los turnos justificados no cuentan como faltante. La hora extra y el descuento por inasistencia todavía no suman ni restan importe: figuran en Desvíos. La planilla trae estos datos, el detalle turno por turno y una columna para cargar ajustes.';
   return '<section class="seccion">' + cabeza +
-    '<div class="liq-barra">' + selector + '<button class="btn primario" type="button" data-a="liq-planilla" id="btn-planilla">Descargar planilla de Excel</button></div>' +
+    '<div class="liq-barra">' + selector + '<div class="botones"><button class="btn primario" type="button" data-a="liq-planilla" id="btn-planilla">Descargar planilla de Excel</button>' +
+      (P.futuro ? '' : '<button class="btn" type="button" data-a="estudio-planilla" id="btn-estudio">Novedades para el estudio</button>') + '</div></div>' +
     resumenLiq(P) +
     '<div class="panel"><div class="tabla-wrap">' + tabla + '</div><p class="pie-tabla">' + pie + '</p></div></section>' +
     '<section class="seccion" id="liq-convenio"><h2>Antigüedad y presentismo de ' + nombre + '</h2><p class="bajada">Lo que el convenio suma a cada persona con categoría, además de sus asignaciones. Las reglas se cargan en la pestaña Sueldos.</p>' + convenioLiq(P) + '</section>';
+}
+
+/* ---------- Administración: tablero del dueño ---------- */
+
+/* En una pantalla: lo urgente, cómo están las sedes ahora y cómo viene el mes en cobertura, faltas, hora extra y costo. */
+function adminTablero() {
+  const mes = mesDe(S.hoy), sedes = tableroSedes(S, mes), alertas = alertasTablero(S);
+  const t = sedes.reduce((o, x) => {
+    for (const k of ['trabajando', 'pedidas', 'sinIngresar', 'turnos', 'faltas', 'justificadas', 'extra', 'revision', 'contratadas', 'cubiertas', 'impMes', 'impHoy', 'impCumplido', 'cerrados']) o[k] += x[k];
+    return o;
+  }, { trabajando: 0, pedidas: 0, sinIngresar: 0, turnos: 0, faltas: 0, justificadas: 0, extra: 0, revision: 0, contratadas: 0, cubiertas: 0, impMes: 0, impHoy: 0, impCumplido: 0, cerrados: 0 });
+  t.avance = t.impMes ? t.impCumplido / t.impMes : 0;
+  t.esperado = t.impMes ? t.impHoy / t.impMes : 0;
+  const pct = (a, b) => (b ? porc(a / b) : '—');
+  const cifra = (titulo, valor, sub, extra) => '<div><p class="cifra-t">' + titulo + '</p><p class="cifra">' + valor + '</p><p class="sub">' + sub + '</p>' + (extra || '') + '</div>';
+  const irA = a => a.ir === 'supervisor' ? '<a class="btn chico" href="#supervisor">Ver en Supervisión</a>'
+    : '<button class="btn chico" type="button" data-a="admin" data-tab="' + a.ir + '">Ver en ' + (a.ir === 'cronograma' ? 'Cronograma' : a.ir) + '</button>';
+  const avisos = alertas.length
+    ? '<ul class="alertas-tablero">' + alertas.map(a => '<li class="nota ' + a.nivel + '"><p>' + esc(a.texto) + '</p>' + irA(a) + '</li>').join('') + '</ul>'
+    : '<p class="nota ok">Nada urgente: no falta nadie, no hay fichajes ni turnos esperando y los pedidos están respondidos.</p>';
+  const filas = sedes.map(x => {
+    const luces = x.hoy.length ? '<span class="chip-luz luces-sede" aria-hidden="true">' + x.hoy.slice(0, 12).map(j => luz(ev(S, j).estado)).join('') + (x.hoy.length > 12 ? '<b>+' + (x.hoy.length - 12) + '</b>' : '') + '</span>' : '';
+    const pide = (x.pedidas ? 'El contrato pide ' + x.pedidas + ' a esta hora' : 'Sin horario contratado a esta hora') + (x.sinIngresar ? '; ' + cuantos(x.sinIngresar, 'no llegó', 'no llegaron') : '') + '.';
+    return '<tr><th scope="row"><span class="nombre">' + esc(x.sede.nombre) + '</span></th>' +
+      '<td data-t="Ahora"><span class="tab-ahora">' + luces + '<strong>' + x.trabajando + ' trabajando</strong></span><span class="sub">' + pide + '</span></td>' +
+      '<td class="num" data-t="Cobertura del mes"><strong>' + pct(x.cubiertas, x.contratadas) + '</strong><span class="sub">' + (x.contratadas ? durTotal(x.cubiertas) + ' de ' + durTotal(x.contratadas) : 'Sin horario contratado') + '</span></td>' +
+      '<td class="num" data-t="Faltas"><strong>' + x.faltas + '</strong><span class="sub">' + (x.turnos ? 'de ' + cuantos(x.turnos, 'turno', 'turnos') : 'Sin turnos cerrados') + (x.justificadas ? ', ' + cuantos(x.justificadas, 'ausencia', 'ausencias') : '') + '</span></td>' +
+      '<td class="num" data-t="Horas extra"><strong>' + (x.extra ? dur(x.extra) : '0') + '</strong>' + (x.revision ? '<span class="sub">' + cuantos(x.revision, 'turno', 'turnos') + ' en revisión</span>' : '') + '</td>' +
+      '<td class="c-avance" data-t="Cumplido del mes">' + (x.impMes ? barraAvance(x, true) + '<span class="av-pie"><strong>' + nb(ARS.format(x.impCumplido)) + '</strong><span class="sub">' + nb('de ' + ARS.format(x.impMes)) + '</span></span>' : '<span class="sub">Sin asignaciones con valor</span>') + '</td></tr>';
+  }).join('');
+  const nombre = nombreMes(mes + '-01');
+  return '<section class="seccion" id="tablero"><h2>Cómo viene ' + nombre + '</h2>' + avisos +
+      '<div class="panel liq-resumen"><div class="cifras">' +
+        cifra('Trabajando ahora', String(t.trabajando), (t.pedidas ? 'El contrato pide ' + t.pedidas + ' a esta hora' : 'Ninguna sede tiene horario contratado a esta hora') + (t.sinIngresar ? '. ' + cuantos(t.sinIngresar, 'persona no llegó', 'personas no llegaron') : '') + '.') +
+        cifra('Cobertura del mes', pct(t.cubiertas, t.contratadas), t.contratadas ? durTotal(t.cubiertas) + ' cubiertas de ' + durTotal(t.contratadas) + ' de servicio que pide el contrato hasta hoy.' : 'Falta cargar el horario contratado de cada sede, en Cronograma.') +
+        cifra('Faltas sin justificar', String(t.faltas), t.turnos ? pct(t.faltas, t.turnos) + ' de ' + cuantos(t.turnos, 'turno cerrado', 'turnos cerrados') + (t.justificadas ? '. Aparte, ' + cuantos(t.justificadas, 'ausencia justificada', 'ausencias justificadas') : '') + '.' : 'Todavía no cerró ningún turno del mes.') +
+        cifra('Horas extra', t.extra ? dur(t.extra) : '0', 'verificadas por supervisión' + (t.revision ? '; ' + cuantos(t.revision, 'turno espera', 'turnos esperan') + ' revisión' : '') + '.') +
+        cifra('Cumplido del mes', ARS.format(t.impCumplido), 'de ' + ARS.format(t.impMes) + ' previsto' + (t.impMes ? ', ' + porc(t.avance) : '') + '.') +
+      '</div>' + (t.impMes ? barraAvance(t, true, true) + '<p class="liq-pie">La marca muestra dónde debería ir con los turnos ya cerrados: ' + porc(t.esperado) + '. El detalle, en Preliquidación.</p>' : '') + '</div>' +
+    '</section>' +
+    '<section class="seccion" id="tablero-sedes"><h2>Cada sede</h2><p class="bajada">Ahora: quiénes trabajan y cuántos pide el contrato a esta hora. Cobertura: de las horas de servicio que pide el contrato en el mes (cada hora de cada persona), cuántas quedaron cubiertas. Cumplido: lo de sus asignaciones contra lo previsto, como en la preliquidación.</p>' +
+      (filas ? '<div class="panel"><div class="tabla-wrap"><table class="tabla-liq tabla-tablero"><thead><tr><th>Sede</th><th>Ahora</th><th class="num">Cobertura del mes</th><th class="num">Faltas</th><th class="num">Horas extra</th><th>Cumplido del mes</th></tr></thead><tbody>' + filas + '</tbody></table></div></div>'
+        : '<p class="panel vacio">Todavía no hay sedes cargadas.</p>') + '</section>' +
+    informeHtml();
+}
+/* Para cada cliente: el informe de cumplimiento de su sede en un mes, en Excel. */
+function mesesInforme() { return mesesLiquidables(S).filter(m => m <= mesDe(S.hoy)); }
+function informeHtml() {
+  const d = S.ui.drafts, sedes = S.sedes.slice().sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  if (!sedes.length) return '';
+  const ms = mesesInforme(), sede = sedes.some(s => s.id === d.infSede) ? d.infSede : sedes[0].id, mes = ms.indexOf(d.infMes) >= 0 ? d.infMes : ms[0];
+  return '<section class="seccion" id="informe"><h2>Informe para cada cliente</h2><p class="bajada">Por sede y por mes: las horas de servicio que pide el contrato contra las cubiertas, día por día, cada ausencia y cómo se cubrió, y las novedades de la sede. Las ausencias van sin nombres ni motivos, para mandarlo tal cual.</p>' +
+    '<div class="panel relleno form-informe"><label class="campo" for="inf-sede">Sede<select id="inf-sede" data-draft="infSede">' + sedes.map(s => '<option value="' + esc(s.id) + '"' + (s.id === sede ? ' selected' : '') + '>' + esc(s.nombre) + (s.activa === false ? ' (de baja)' : '') + '</option>').join('') + '</select></label>' +
+      '<label class="campo" for="inf-mes">Mes<select id="inf-mes" data-draft="infMes">' + ms.map(m => '<option value="' + m + '"' + (m === mes ? ' selected' : '') + '>' + cap(nombreMes(m + '-01')) + (m === mesDe(S.hoy) ? ', hasta hoy' : '') + '</option>').join('') + '</select></label>' +
+      '<button class="btn primario" type="button" data-a="informe-bajar" id="btn-informe">Descargar el informe en Excel</button></div></section>';
+}
+/* Las hojas del informe: Resumen, Día por día, Ausencias y Novedades. */
+function planillaInforme(sedeId, mes) {
+  const X = cumplimientoSede(S, sedeId, mes), s = S.sedes.find(x => x.id === sedeId), h = min => ({ v: Math.round(min / 60 * 100) / 100, e: 'dec' });
+  const negr = v => ({ v: v, e: 'negrita' }), titulos = l => l.map(v => ({ v: v, e: 'titulo' }));
+  const fin = X.enCurso ? S.hoy : X.dias[X.dias.length - 1].f, periodo = (X.enCurso ? 'Del 1 al ' + fechaMedia(fin) : cap(nombreMes(mes + '-01'))) + ' de ' + mes.slice(0, 4);
+  const cuentan = X.dias.filter(x => x.cuenta);
+  const resumen = [
+    [negr('Informe de cumplimiento')], [negr('Sede'), s ? s.nombre : ''], [negr('Período'), periodo], [negr('Preparado por'), 'Desarrollos Empresariales, el ' + fechaLarga(S.hoy)], [],
+    titulos(['Horas de servicio que pide el contrato', 'Horas de servicio cubiertas', 'Cumplimiento', 'Días con servicio', 'Ausencias', 'Ausencias cubiertas por el resto del equipo', 'Novedades de la sede']),
+    [h(X.contratadas), h(X.cubiertas), { v: X.contratadas ? X.cubiertas / X.contratadas : 0, e: 'pct' }, cuentan.filter(x => x.pedidas).length, X.ausencias.length, X.ausencias.filter(a => a.pedidas && !a.sinCubrir).length, X.novedades.length], [],
+    [{ v: 'Horas de servicio: cada hora de cada persona que pide el contrato; si pide dos personas de 8 a 14, son 12 por día. Cubiertas: en cada momento, la gente que trabajó en la sede, hasta lo que pide el contrato; si pide dos y trabajan tres, cuentan dos.', e: 'nota' }]
+  ];
+  const dia = [titulos(['Fecha', 'Horas de servicio que pide el contrato', 'Horas de servicio cubiertas', 'Cumplimiento', 'Ausencias', 'Feriado'])]
+    .concat(cuentan.map(x => [{ v: x.f, e: 'fecha' }, h(x.pedidas), h(x.cubiertas), { v: x.pedidas ? x.cubiertas / x.pedidas : null, e: 'pct' }, x.ausencias, x.feriado ? x.feriado.nombre : '']));
+  const aus = [titulos(['Fecha', 'Turno', 'Horas de servicio que pedía el contrato', 'Horas sin cubrir', 'Cómo se cubrió'])]
+    .concat(X.ausencias.map(a => [{ v: a.f, e: 'fecha' }, hm(a.ti) + ' a ' + hm(a.tf), h(a.pedidas), h(a.sinCubrir), a.como]));
+  const nov = [titulos(['Fecha', 'Hora', 'Tipo', 'Urgencia', 'Qué pasó', 'Estado'])]
+    .concat(X.novedades.map(n => [{ v: n.f, e: 'fecha' }, { v: n.m, e: 'hora' }, TIPOS_NOV[n.tipo] || n.tipo, CRITICIDAD[n.crit] || n.crit, n.texto, ESTADOS_NOV[n.estado] || n.estado]));
+  return [
+    { nombre: 'Resumen', anchos: [26, 18, 14, 14, 12, 22, 14], filas: resumen },
+    { nombre: 'Día por día', anchos: [12, 16, 14, 13, 11, 26], fijas: 1, filas: dia },
+    { nombre: 'Ausencias', anchos: [12, 16, 16, 12, 46], fijas: 1, filas: aus },
+    { nombre: 'Novedades', anchos: [12, 8, 26, 10, 60, 12], fijas: 1, filas: nov }
+  ];
+}
+function descargarInforme() {
+  const sede = $('#inf-sede'), mes = $('#inf-mes');
+  if (!sede || !mes) return;
+  const s = S.sedes.find(x => x.id === sede.value), slug = sinAcentos(s ? s.nombre : 'sede').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  aviso('Informe descargado: ' + bajarPlanilla(planillaInforme(sede.value, mes.value), 'cumplimiento-' + slug + '-' + mes.value + '.xlsx') + '.');
+}
+
+/* Para el estudio contable: una fila por persona con lo del mes, y el detalle de ausencias, faltas y llegadas tarde. */
+function planillaEstudio(mes) {
+  const N = novedadesEstudio(S, mes), h = min => ({ v: Math.round(min / 60 * 100) / 100, e: 'dec' }), titulos = l => l.map(v => ({ v: v, e: 'titulo' }));
+  const dni = c => c.dni || '';
+  const filas = [titulos(['DNI', 'Apellido', 'Nombre', 'Categoría', 'Fecha de ingreso', 'Antigüedad, años', 'Turnos cerrados', 'Horas trabajadas', 'De esas, en feriado', 'En día no laborable', 'Horas extra verificadas',
+    'Faltas sin justificar, días', 'Llegadas tarde, días', 'Vacaciones, días', 'Licencias, días', 'Francos, días', 'Ausencias con aviso, días', 'Presentismo', 'Por qué lo pierde', 'Turnos en revisión'])]
+    .concat(N.map(x => [dni(x.c), x.c.apellido || '', x.c.nombre, x.cat ? [x.cat.codigo, x.cat.nombre].filter(Boolean).join(' ') : '', x.c.ingreso ? { v: x.c.ingreso, e: 'fecha' } : '', x.anios == null ? '' : x.anios,
+      x.turnos, h(x.horas), h(x.feriado), h(x.noLaborable), h(x.extra), x.faltas.length, x.tardes.length, x.vacaciones, x.licencia, x.franco, x.avisos.length,
+      x.presentismo === 'corresponde' ? 'Corresponde' : x.presentismo === 'pierde' ? 'No corresponde' : 'Sin categoría o sin regla', x.motivoPres, x.revision]));
+  const aus = [titulos(['DNI', 'Persona', 'Ausencia', 'Desde', 'Hasta', 'Días en el mes'])];
+  const det = [titulos(['DNI', 'Persona', 'Fecha', 'Qué'])];
+  for (const x of N) {
+    for (const l of x.licencias) aus.push([dni(x.c), nombreCompleto(x.c), TIPOS_LIC[l.tipo] || l.tipo, { v: l.desde, e: 'fecha' }, { v: l.hasta, e: 'fecha' }, l.dias]);
+    for (const f of x.avisos) aus.push([dni(x.c), nombreCompleto(x.c), MOTIVOS.aviso, { v: f, e: 'fecha' }, { v: f, e: 'fecha' }, 1]);
+    for (const f of x.faltas) det.push([dni(x.c), nombreCompleto(x.c), { v: f, e: 'fecha' }, 'Falta sin justificar']);
+    for (const f of x.tardes) det.push([dni(x.c), nombreCompleto(x.c), { v: f, e: 'fecha' }, 'Llegada tarde']);
+  }
+  const nota = [[{ v: 'Novedades de ' + nombreMes(mes + '-01') + ' de ' + mes.slice(0, 4) + (mes === mesDe(S.hoy) ? ', hasta el ' + fechaLarga(S.hoy) : '') + '. Horas trabajadas: las validadas de los turnos cerrados, como en la preliquidación (los minutos dentro de la tolerancia no se descuentan). La hora extra figura aparte. Faltas y llegadas tarde se cuentan por día.', e: 'nota' }]];
+  return [
+    { nombre: 'Novedades del mes', anchos: [12, 16, 16, 24, 12, 10, 9, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11, 18, 26, 10], fijas: 1, filtro: true, filas: filas },
+    { nombre: 'Ausencias', anchos: [12, 24, 20, 12, 12, 10], fijas: 1, filas: aus },
+    { nombre: 'Faltas y llegadas tarde', anchos: [12, 24, 12, 22], fijas: 1, filas: det },
+    { nombre: 'Cómo se calcula', anchos: [110], filas: nota }
+  ];
+}
+function descargarEstudio() {
+  const mes = mesLiq();
+  aviso('Novedades descargadas: ' + bajarPlanilla(planillaEstudio(mes), 'novedades-estudio-' + mes + '.xlsx') + '.');
 }
 
 /* La planilla de Excel de la preliquidación: el resumen por asignación con una columna para ajustar, el detalle turno por turno y las referencias. */
@@ -5538,6 +5786,8 @@ document.addEventListener('click', ev0 => {
   else if (a === 'liq-planilla') {
     try { aviso('Planilla descargada: ' + descargarPlanilla() + '.'); } catch (e) { aviso('No pudimos armar la planilla. Probá de nuevo.'); }
   }
+  else if (a === 'informe-bajar') { try { descargarInforme(); } catch (e) { aviso('No pudimos armar el informe. Probá de nuevo.'); } }
+  else if (a === 'estudio-planilla') { try { descargarEstudio(); } catch (e) { aviso('No pudimos armar la planilla. Probá de nuevo.'); } }
   render();
   if (subir) { const g = $('#grilla-seccion'); if (g) { try { g.scrollIntoView({ block: 'start' }); } catch (e) { /* sin desplazamiento */ } } }
   if (arriba) { try { window.scrollTo(0, 0); } catch (e) { /* sin desplazamiento */ } }

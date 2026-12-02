@@ -161,6 +161,18 @@ mandó ve quién lo leyó y quién falta. Si hubo un error, se retira: deja de v
   plataforma, con los pedidos de días y los comunicados. Tiene DNI y ubicaciones. No reemplaza las copias diarias de
   Supabase.
 
+## Tablero, informe para cada cliente y novedades para el estudio
+
+- **Tablero** (la primera pestaña de Administración): arriba, lo que hay que mirar ya, cada cosa con un botón para ir
+  adonde se resuelve. Después, cómo viene el mes: quiénes trabajan ahora contra lo que pide el contrato, la cobertura,
+  las faltas, las horas extra y lo cumplido contra lo previsto, en total y sede por sede.
+- **Informe para cada cliente**: en el Tablero se elige la sede y el mes y se descarga un Excel con las horas de
+  servicio que pide el contrato contra las cubiertas, día por día, cada ausencia y cómo se cubrió, y las novedades de la
+  sede. Las ausencias van sin nombres ni motivos, para mandarlo tal cual.
+- **Novedades para el estudio**: en Preliquidación, junto a la planilla, un Excel con una fila por persona (DNI, horas,
+  horas extra, faltas, llegadas tarde, ausencias y presentismo) y el detalle. El formato se ajusta a lo que pida el
+  estudio contable.
+
 ## Sueldos
 
 En Administración, pestaña Sueldos: el convenio, sus categorías con el básico y el no remunerativo, la regla de

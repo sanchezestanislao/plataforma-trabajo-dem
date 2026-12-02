@@ -83,6 +83,10 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   para revisar), después los pedidos de días, el equipo de hoy por sede y «Seguimiento». Las secciones que se pliegan
   salen de `plegable()`: en pantallas de más de 900 px arrancan abiertas y en el teléfono plegadas, y lo que cada persona
   cambia queda en `S.ui.abiertas` (solo lo que difiere de cómo arranca), que se guarda al escuchar `toggle` en la captura.
+- Tablero e informes (sin cambios en la base: todo sale del estado que ya recibe administración): la pestaña Tablero,
+  la primera de Administración (`adminTablero`), usa `alertasTablero`, `tableroSedes` y `cumplimientoSede`, en
+  `src/logica.js`. `planillaInforme` arma el informe para el cliente y `planillaEstudio` (botón de Preliquidación) las
+  novedades para el estudio, con `novedadesEstudio`.
 - Sueldos en la base: `dem.config.sueldos` (convenio, antigüedad y presentismo), `dem.categorias` (una categoría quitada
   queda con `activa` en falso, no se borra) y `categoria_id` e `ingreso` en `dem.personas`. Solo administración los
   recibe en el estado. La regla de la advertencia vive en `dem.config.p`, pero la guarda `admin_sueldos`.
@@ -198,6 +202,20 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   ve arriba de su día hasta que toca «Entendido» (no interrumpe un fichaje ni el cierre del turno) y lo puede volver a leer
   en Novedades. Quien lo mandó ve quién lo leyó y quién falta. Lo retira quien lo mandó o administración: deja de verse
   para quien no lo leyó. Queda en el registro de cambios y en la copia de los datos.
+- Tablero del dueño (Administración, primera pestaña): arriba las alertas, cada una con adónde ir (quién no llegó, el
+  contrato pide más gente de la asignada hoy, fichajes para revisar, turnos para resolver, pedidos sin respuesta,
+  novedades urgentes, advertencias). Después cinco cifras del mes (trabajando ahora contra lo que pide el contrato,
+  cobertura, faltas sin justificar, horas extra y cumplido contra previsto) y una fila por sede. En el teléfono, cada
+  sede es una tarjeta.
+- Cobertura e informe para el cliente: las horas de servicio son cada hora de cada persona que pide el horario
+  contratado. Cubiertas: en cada momento, la gente que trabajó en la sede (lo que cuenta para la liquidación más la hora
+  extra verificada; un turno en curso, hasta ahora), hasta lo que pide el contrato. El informe (Tablero, «Informe para
+  cada cliente») es por sede y por mes, propone el mes cerrado y trae Resumen, Día por día, Ausencias (sin nombres ni
+  motivos, con cómo se cubrió cada una) y Novedades de la sede.
+- Novedades para el estudio (Preliquidación, junto a la planilla): una fila por persona con DNI, categoría, ingreso,
+  antigüedad, horas (las de feriado y día no laborable aparte), horas extra, faltas y llegadas tarde en días, vacaciones,
+  licencias y francos en días del mes, ausencias con aviso y el presentismo; más el detalle de ausencias, faltas y
+  llegadas tarde. El formato se ajusta cuando el estudio diga cómo lo quiere.
 - Configuración está en la barra de arriba, para todos los roles: apariencia, la cuenta (ahí está Cambiar clave), la
   instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sueldos, Sedes, Personas y Registro.
 - Apariencia: la aplicación se ve en claro aunque el equipo esté en modo oscuro. Cada persona puede elegir Claro,
@@ -230,6 +248,8 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   anterior. Para ver meses más viejos hace falta pedirlos aparte. La planilla va sin comprimir.
 - Supervisión recibe todos los turnos del mes en cada actualización: cuando haya mucho personal conviene mandar solo
   los cambios.
+- El formato del archivo de novedades para el estudio, cuando el estudio contable lo pida. El informe para el cliente
+  llega hasta el último mes cerrado, como la preliquidación.
 - Por definir con el dueño: liquidación de lo fijo según convenio, valor de la hora extra, descuento por
   inasistencia y pago del traslado entre sedes. También, confirmar las reglas de la preliquidación que están en uso.
 - Con el convenio de SOTELSYM: cargar la escala, revisar la base de la antigüedad y del presentismo, cómo se suma lo no

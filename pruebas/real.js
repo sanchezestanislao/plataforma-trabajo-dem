@@ -1217,6 +1217,24 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await marta2.evaluate(() => refrescar(true));
     igual(await marta2.evaluate(() => S.comunicados.length), 0, 'retirado, deja de llegarle a quien lo recibió');
 
+    /* ---------- Tablero del dueño, informe para el cliente y novedades para el estudio ---------- */
+    await titular.goto(srv.url + '#administracion', { waitUntil: 'load' });
+    await titular.click('#adm-tablero');
+    await titular.waitForSelector('#tablero');
+    igual(await titular.locator('#tablero .cifra-t').allTextContents(), ['Trabajando ahora', 'Cobertura del mes', 'Faltas sin justificar', 'Horas extra', 'Cumplido del mes'], 'el dueño ve cómo viene el mes en el tablero');
+    igual(await titular.locator('#tablero-sedes tbody th').allTextContents(), srv.M.sedes.filter(x => x.activa).map(x => x.nombre).sort((a, b) => a.localeCompare(b, 'es')), 'con una fila por sede');
+    await cap(titular, '37-tablero', { fullPage: true });
+    await titular.selectOption('#inf-sede', String(sedeDe('Sede Centro').id));
+    const [inf] = await Promise.all([titular.waitForEvent('download'), titular.click('#btn-informe')]);
+    const pinf = leerPlanilla(fs.readFileSync(await inf.path()));
+    const mesAnt = await titular.evaluate(() => mesAnterior(mesDe(S.hoy)));
+    igual([await titular.inputValue('#inf-mes'), inf.suggestedFilename(), pinf.hojas.Resumen.celdas.B2, Object.keys(pinf.hojas)], [mesAnt, 'cumplimiento-sede-centro-' + mesAnt + '.xlsx', 'Sede Centro', ['Resumen', 'Día por día', 'Ausencias', 'Novedades']],
+      'el informe de cumplimiento de Sede Centro, para el cliente: propone el mes cerrado');
+    await titular.click('#adm-preliquidacion');
+    const [est] = await Promise.all([titular.waitForEvent('download'), titular.click('#btn-estudio')]);
+    const pest = leerPlanilla(fs.readFileSync(await est.path())), hest = pest.hojas['Novedades del mes'];
+    igual([est.suggestedFilename(), Object.values(hest.celdas).indexOf('30111222') >= 0], ['novedades-estudio-' + srv.hoy().slice(0, 7) + '.xlsx', true], 'las novedades para el estudio llevan el DNI de cada persona');
+
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   } finally {
     await browser.close();
