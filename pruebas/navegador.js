@@ -3,16 +3,17 @@
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
+const { leerPlanilla } = require('./planilla-leer.js');
 
-/* Sin variable, prueba el archivo único del artefacto. Con SITIO_URL, la misma recorrida sobre el sitio servido por HTTP. */
-const archivo = process.env.SITIO_URL || 'file://' + path.join(__dirname, '..', 'index.html');
-const salida = path.join(__dirname, '..', process.env.SITIO_URL ? 'capturas-sitio' : 'capturas');
+/* Prueba la demo: el archivo único con datos de ejemplo. La versión real, la que se publica, se recorre con pruebas/real.js. */
+const archivo = 'file://' + path.join(__dirname, '..', 'index.html');
+const salida = path.join(__dirname, '..', 'capturas');
 fs.mkdirSync(salida, { recursive: true });
 for (const f of fs.readdirSync(salida)) fs.unlinkSync(path.join(salida, f));
 
 let ok = 0, mal = 0;
 function igual(real, esperado, nombre) {
-  if (real === esperado) ok++;
+  if (JSON.stringify(real) === JSON.stringify(esperado)) ok++;
   else { mal++; console.log('FALLA  ' + nombre + '\n   esperado ' + JSON.stringify(esperado) + '\n   real     ' + JSON.stringify(real)); }
 }
 function contiene(real, parte, nombre) {
@@ -72,6 +73,8 @@ function contiene(real, parte, nombre) {
   await cap('03-cierre-del-dia', telefono);
 
   await page.click('#tab-jornadas');
+  igual(await page.$$eval('#mi-mes dd', l => l.map(e => e.textContent)), ['125 h 40 min', '26', '1', '2', '2', '1 h 10 min'], 'su mes hasta hoy: horas que cuentan, turnos, faltas y llegadas tarde por día, ausencias y hora extra');
+  contiene(await txt('#mi-mes .nota'), 'Este mes perdiste el presentismo, por 1 falta sin justificar.', 'y si perdió el presentismo');
   igual(await page.locator('.lista-jornadas .fila').count(), 28, 'turnos de noviembre, con el feriado del 23 trabajado');
   contiene(await txt('.lista-jornadas .fila >> nth=0'), 'Sede Parque', 'cada turno nombra su sede');
   igual(await page.locator('.lista-jornadas .pill.fer').count(), 1, 'el turno del lunes 23 lleva la marca de feriado');
@@ -92,15 +95,36 @@ function contiene(real, parte, nombre) {
   contiene(await txt('.lista-nov'), 'Falta papel en los baños', 'novedad enviada');
   await page.click('#tab-capacitacion');
   contiene(await txt('.logros'), 'turnos cerrados por vos', 'pestaña de capacitación');
+  await page.click('#tab-cronograma');
+  await page.selectOption('#pd-tipo', 'vacaciones');
+  await page.fill('#pd-desde', '2027-01-11');
+  await page.fill('#pd-hasta', '2027-01-15');
+  await page.click('#btn-pedido');
+  contiene(await txt('#aviso'), 'Pedido enviado', 'pide vacaciones desde su cronograma');
+  contiene(await txt('#mis-pedidos'), 'Vacaciones, del 11 de enero al 15 de eneroEsperando respuesta', 'y las ve esperando respuesta');
+  await page.click('#mis-pedidos [data-a="pedido-cancelar"]');
+  contiene(await txt('#mis-pedidos'), 'Cancelado', 'puede cancelarlo mientras espera');
+  await cap('04b-pedir-dias', telefono);
 
   // Supervisor
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
   igual(await page.locator('.caso').count(), 3, 'tres casos para resolver');
-  igual(await page.locator('.seccion table tbody tr').count(), 8, 'siete turnos de hoy y el nocturno que venía de ayer');
-  contiene(await page.locator('.seccion table tbody tr', { hasText: 'Hugo Luna' }).textContent(), '22:00 a 06:00, desde ayer', 'el turno de noche figura como iniciado ayer');
-  igual(await page.locator('.seccion h2', { hasText: 'Avisos de administración' }).count(), 0, 'sin avisos de administración al empezar');
+  igual(await page.locator('#equipo-hoy .renglon').count(), 8, 'siete turnos de hoy y el nocturno que venía de ayer');
+  igual(await page.locator('#equipo-hoy summary h3').allTextContents(), ['Sede Centro', 'Sede Norte', 'Sede Parque'], 'el equipo de hoy, por sede');
+  igual(await txt('#pl-eq-parque .pl-dato'), '2 trabajando, 1 terminó', 'cada sede con su resumen');
+  contiene(await page.locator('#equipo-hoy .renglon', { hasText: 'Hugo Luna' }).textContent(), '22:00 a 06:00, desde ayer', 'el turno de noche figura como iniciado ayer');
+  igual(await txt('#urgente'), 'Ahora en las sedesNadie con demora. Todo en orden.', 'arriba de todo, lo urgente: a esta hora no falta nadie');
+  igual(await page.locator('#pl-avisos').count(), 0, 'sin avisos de administración al empezar');
   await cap('05-supervisor', { fullPage: true });
+  await page.selectOption('#hp-persona', 'c1');
+  await page.waitForSelector('#ficha .ficha-mes');
+  igual([await txt('#ficha .ficha-mes-t')].concat((await page.locator('#ficha .ficha-mes').first().locator('dd').allTextContents()).map(x => x.trim())), ['Noviembre, en curso', '26', '21', '2 (20 min)', '2', '2', '125 h 40 min', '1 h 10 min'],
+    'el historial de Marta, con los dos turnos que cerró hoy: turnos, completos, llegadas tarde, faltas, ausencias justificadas, horas y hora extra del mes');
+  contiene(await txt('#ficha'), 'Viernes 20 de noviembre', 'con lo último que pasó');
+  contiene(await txt('#ficha'), 'Falta sin justificar, sin aviso.', 'y qué fue');
+  igual(await page.locator('#ficha [data-a="sup-restablecer"]').count(), 0, 'en la demo no hay claves para restablecer');
+  await page.locator('#ficha').screenshot({ path: path.join(salida, '05b-historial.png') });
   const caso = n => page.locator('.caso', { hasText: n });
   contiene(await caso('Marta Giménez').textContent(), 'limpieza profunda del salón', 'declaración de Marta');
   contiene(await caso('Marta Giménez').textContent(), 'suma 8 h 40 min ese día, por encima del tope de 8 h', 'el caso avisa que supera el tope diario');
@@ -119,17 +143,77 @@ function contiene(real, parte, nombre) {
   contiene(await txt('#detalle-jornada'), 'Marta Giménez, lunes 2 de noviembre', 'detalle del tablero');
   await page.locator('button[data-a="asistido"]').first().click();
   contiene(await txt('#aviso'), 'asistida', 'fichaje asistido');
+  const inasD = page.locator('#pl-inasistencias .renglon');
+  const antesInas = await inasD.count();
+  await inasD.first().locator('button', { hasText: 'Trabajó: cargar horas' }).click();
+  igual([await page.locator('form[data-form="horas"] input[id^="hr-in-"]').inputValue(), await page.locator('form[data-form="horas"] input[id^="hr-out-"]').inputValue()], ['15:00', '18:00'], 'la carga manual propone el horario del turno');
+  await page.locator('form[data-form="horas"] button[type="submit"]').click();
+  contiene(await txt('#aviso'), 'Marta Giménez, vie 20 en Sede Parque: horas cargadas a mano, de 15:00 a 18:00 (no le anduvo el teléfono)', 'carga las horas de una inasistencia');
+  igual(await inasD.count(), antesInas - 1, 'que deja de figurar como inasistencia');
+  await page.locator('#pl-resoluciones .renglon', { hasText: 'cargadas a mano' }).locator('button').click();
+  igual(await inasD.count(), antesInas, 'y deshacerla la devuelve');
   await page.locator('form[data-form="justificar"] button').first().click();
   contiene(await txt('#aviso'), 'inasistencia justificada', 'justifica una inasistencia');
+  contiene(await txt('#pedidos-equipo'), 'Lucía ParedesEl viernes 11 de diciembre.', 'supervisión ve el franco que pidió Lucía');
+  await page.click('#pa-p1');
+  contiene(await txt('#aviso'), 'Pedido aprobado. La ausencia ya quedó cargada.', 'lo aprueba');
+  igual(await page.locator('#pedidos-equipo').count(), 0, 'y no queda nada esperando');
   await page.locator('button[data-a="deshacer"]').first().click();
   contiene(await txt('#aviso'), 'deshecha', 'deshace una resolución');
   await page.selectOption('#est-n2', 'resuelta');
   igual(await page.locator('#est-n2').inputValue(), 'resuelta', 'cambia el estado de una novedad');
 
-  // Administración: cronograma de siete días
+  // Comunicados al equipo
+  igual(await txt('#pl-comunicados .pl-dato'), '1 con lecturas pendientes', 'el comunicado de ejemplo todavía no lo leyeron todos');
+  contiene(await txt('#co-k1'), 'Lo leyeron 2 de 4. Falta que lo lean Hugo Luna y Paula Funes.', 'y dice quién falta');
+  igual(await page.locator('#co-sede option').allTextContents(), ['Todo el personal (8 personas)', 'Sede Centro (4 personas)', 'Sede Norte (2 personas)', 'Sede Parque (3 personas)'], 'se manda a todo el personal o a una sede, y dice a cuántas personas le llega');
+  await page.click('#btn-comunicado');
+  igual(await txt('form[data-form="comunicado"] .error'), 'Escribí el comunicado.', 'no manda un comunicado vacío');
+  await page.selectOption('#co-sede', 'parque');
+  await page.fill('#co-texto', 'Mañana se corta el agua de 8 a 10.');
+  await page.click('#btn-comunicado');
+  igual(await txt('#aviso'), 'Comunicado enviado a 3 personas.', 'manda un comunicado a Sede Parque');
+  contiene(await txt('#comunicados-enviados .renglon >> nth=0'), 'Para Sede ParqueMañana se corta el agua de 8 a 10.Supervisión, hoy a las', 'queda primero en la lista');
+  contiene(await txt('#comunicados-enviados .renglon >> nth=0'), 'Todavía no lo leyó nadie. Falta que lo lean Ramón Ortiz, Carla Sosa y Marta Giménez.', 'con quién falta leerlo');
+  igual(await page.inputValue('#co-texto'), '', 'el formulario queda vacío');
+  await page.click('#cr-k1');
+  contiene(await txt('#co-k1'), '¿Retirarlo? Deja de verse para quien no lo leyó.', 'retirar un comunicado pide confirmar');
+  await page.click('#cr-si-k1');
+  igual(await txt('#aviso'), 'Comunicado retirado. Ya no lo ve quien no lo leyó.', 'lo retira');
+  igual([await page.locator('#co-k1 button').count(), (await txt('#co-k1')).includes('Retirado.')], [0, true], 'y queda como retirado');
+  await page.goto(archivo + '#colaborador');
+  await page.waitForSelector('.telefono');
+  await page.click('#tab-hoy');
+  contiene(await txt('.comunicado'), 'Comunicado de SupervisiónMañana se corta el agua de 8 a 10.Hoy a las', 'Marta ve el comunicado arriba de su día');
+  await cap('05c-comunicado', telefono);
+  await page.click('.comunicado [data-a="comunicado-leido"]');
+  igual([await txt('#aviso'), await page.locator('.comunicado').count()], ['Gracias. Quedó registrado que lo leíste.', 0], 'lo confirma y deja de verlo arriba');
+  await page.click('#tab-novedades');
+  igual(await page.locator('#mis-comunicados li').count(), 1, 'en Novedades tiene los comunicados que recibió, sin el retirado');
+  contiene(await txt('#mis-comunicados'), 'Mañana se corta el agua de 8 a 10.', 'para volver a leerlos');
+  await page.click('#tab-hoy');
+  await page.goto(archivo + '#supervisor');
+  await page.waitForSelector('.titulo-pagina h1');
+  contiene(await txt('#comunicados-enviados .renglon >> nth=0'), 'Lo leyó 1 de 3. Falta que lo lean Ramón Ortiz y Carla Sosa.', 'supervisión ve que Marta ya lo leyó');
+
+  // Administración: el tablero del dueño
   await page.goto(archivo + '#administracion');
+  await page.waitForSelector('#tablero');
+  igual(await page.getAttribute('#adm-tablero', 'aria-current'), 'true', 'Administración abre en el tablero');
+  contiene(await txt('.alertas-tablero'), 'Hoy el contrato pide más gente de la asignada en Sede Centro: 14:00 a 18:00 y 22:00 a 06:00.', 'arriba, lo que hay que mirar, cada cosa con adónde ir');
+  igual(await page.locator('#tablero .cifra-t').allTextContents(), ['Trabajando ahora', 'Cobertura del mes', 'Faltas sin justificar', 'Horas extra', 'Cumplido del mes'], 'cómo viene el mes en cinco cifras');
+  igual(await page.locator('#tablero-sedes tbody tr').count(), 3, 'y cada sede en una fila');
+  contiene(await txt('#tablero-sedes tbody tr >> nth=0'), 'Sede Centro', 'empezando por Sede Centro');
+  await cap('05d-tablero', { fullPage: true });
+  const [informe] = await Promise.all([page.waitForEvent('download'), page.click('#btn-informe')]);
+  const pi = leerPlanilla(fs.readFileSync(await informe.path()));
+  igual([informe.suggestedFilename(), Object.keys(pi.hojas), pi.hojas.Resumen.celdas.B2, pi.hojas.Resumen.celdas.B3], ['cumplimiento-sede-centro-2026-11.xlsx', ['Resumen', 'Día por día', 'Ausencias', 'Novedades'], 'Sede Centro', 'Del 1 al 27 de noviembre de 2026'],
+    'el informe de cumplimiento de una sede se descarga en Excel');
+  igual(Object.values(pi.hojas.Ausencias.celdas).some(v => /Giménez|Funes|Paredes/.test(String(v))), false, 'sin los nombres de quienes faltaron');
+  contiene(Object.values(pi.hojas.Ausencias.celdas).join(' '), 'Se cubrió en parte', 'y con cómo se cubrió cada ausencia');
+  await page.click('#adm-cronograma');
   await page.waitForSelector('.grilla');
-  igual(await page.locator('.subtabs button').count(), 6, 'seis secciones de administración');
+  igual(await page.locator('.subtabs button').count(), 8, 'ocho secciones de administración');
   igual(await page.locator('.grilla .g-dia').count(), 7, 'la grilla muestra los siete días');
   contiene(await txt('.semana-nav strong'), 'Semana del 23 al 29 de noviembre', 'semana en curso, de lunes a domingo');
   contiene(await txt('.g-dia >> nth=0 >> .g-cab'), 'Feriado', 'el lunes 23 lleva la marca de feriado');
@@ -217,7 +301,7 @@ function contiene(real, parte, nombre) {
 
   // Administración: licencias
   await page.click('#adm-licencias');
-  igual(await page.locator('.panel table tbody tr').count(), 4, 'cuatro ausencias de ejemplo');
+  igual(await page.locator('.panel table tbody tr').count(), 5, 'las cuatro ausencias de ejemplo y el franco que aprobó supervisión');
   contiene(await txt('.panel table thead'), 'Días corridos', 'las ausencias se cuentan en días corridos');
   await cap('11-licencias', { fullPage: true });
   await page.selectOption('#li-colab', 'c3');
@@ -227,9 +311,9 @@ function contiene(real, parte, nombre) {
   igual(await txt('form[data-form="licencia"] .error'), 'Ya tiene una ausencia cargada en esas fechas.', 'no superpone ausencias');
   await page.selectOption('#li-colab', 'c6');
   await page.click('#btn-licencia');
-  igual(await page.locator('.panel table tbody tr').count(), 5, 'ausencia cargada');
+  igual(await page.locator('.panel table tbody tr').count(), 6, 'ausencia cargada');
   await page.locator('button[data-a="quitar-licencia"]').last().click();
-  igual(await page.locator('.panel table tbody tr').count(), 4, 'ausencia quitada');
+  igual(await page.locator('.panel table tbody tr').count(), 5, 'ausencia quitada');
 
   // Administración: topes con aviso al supervisor
   await page.click('#adm-reglas');
@@ -248,7 +332,7 @@ function contiene(real, parte, nombre) {
   contiene(await txt('#aviso'), 'no puede ser menor que la gracia', 'valida las reglas');
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
-  const avisos = page.locator('.seccion', { hasText: 'Avisos de administración' });
+  const avisos = page.locator('#pl-avisos');
   igual(await avisos.locator('.renglon').count(), 2, 'el supervisor recibe los dos avisos');
   contiene(await avisos.textContent(), 'Administración cambió el tope diario de quienes trabajan por hora de 10 a 12 h.', 'el del cambio de tope');
   contiene(await avisos.textContent(), 'Asignación por encima del tope. Diego Rojas suma 11 h', 'y el de la asignación que lo superó');
@@ -297,7 +381,118 @@ function contiene(real, parte, nombre) {
   const liq = n => page.locator('.tabla-liq tbody tr', { hasText: n });
   contiene(await plano(liq('Hugo Luna')), 'feriado según convenio', 'lo fijo queda según convenio');
   contiene(await plano(liq('Lucía Paredes')), 'por feriado', 'lo por hora suma el recargo');
+  // Lo previsto del mes contra lo cumplido
+  const resumenLiq = async () => plano(page.locator('.liq-resumen'));
+  contiene(await resumenLiq(), 'Previsto del mes$ 6.783.500989 h en 161 turnos', 'arriba, lo previsto del mes para todo el equipo: los turnos del mes por su valor');
+  contiene(await resumenLiq(), 'Cumplido hasta hoy$ 6.083.132884 h 44 min cumplidas de 904 h', 'lo que ya se cumplió');
+  contiene(await resumenLiq(), '90 % de lo previsto para el mes ya está cumplido. La marca muestra dónde debería ir con los turnos ya cerrados: 92 %.', 'y el avance, contra donde debería ir');
+  contiene(await resumenLiq(), '8 asignaciones por debajo5 con horas extra3 con turnos en revisión', 'con la cuenta de los desvíos');
+  const martaLiq = await plano(liq('Marta Giménez').first());
+  contiene(martaLiq, 'Sede Centro, fijo$ 950.000 al mes$ 950.000120 h en 20 turnos1 justificado', 'lo previsto de Marta: su monto del mes, por sus 20 turnos');
+  contiene(martaLiq, '85 %debería ir en 90 %$ 811.772101 h 40 min de 108 h', 'su avance: cumplió menos de lo que le tocaba hasta hoy');
+  contiene(martaLiq, 'Faltan 6 h 20 min1 inasistenciaExtra: 1 h 10 minEn revisión: 2 h 40 min de más', 'y sus desvíos: lo que faltó, lo que hizo de más y lo que espera revisión');
+  contiene(await plano(liq('Hugo Luna')), '91 %debería ir en 91 %$ 863.636160 h de 160 h', 'quien tiene todos sus turnos en verde va exactamente donde debería');
+  contiene(await plano(liq('Hugo Luna')), 'Al día', 'y figura al día');
+  igual(await liq('Hugo Luna').locator('.avance').getAttribute('aria-label'), 'Cumplido 91 % de lo previsto para el mes. Con los turnos ya cerrados debería ir en 91 %.', 'la barra de avance se puede leer sin verla');
+  igual(await page.locator('.sedes-sel button').allTextContents(), ['NoviembreMes en curso', 'DiciembreMes que viene'], 'se puede mirar el mes en curso o el que viene');
   await cap('15-preliquidacion', { fullPage: true });
+  // La planilla de Excel
+  const [bajada] = await Promise.all([page.waitForEvent('download'), page.click('#btn-planilla')]);
+  igual([bajada.suggestedFilename(), await txt('#aviso')], ['preliquidacion-2026-11.xlsx', 'Planilla descargada: preliquidacion-2026-11.xlsx.'], 'la planilla se descarga con el mes en el nombre');
+  const planilla = leerPlanilla(fs.readFileSync(await bajada.path())), hp = planilla.hojas['Preliquidación'], ht = planilla.hojas.Turnos;
+  igual(Object.keys(planilla.hojas), ['Preliquidación', 'Por persona', 'Turnos', 'Referencias'], 'trae el resumen, el total por persona, el detalle de turnos y las referencias');
+  const hpp = planilla.hojas['Por persona'];
+  igual([hpp.celdas.A2, hpp.celdas.B2, hpp.celdas.D2, hpp.celdas.E2, hpp.celdas.F2, hpp.celdas.G2, hpp.celdas.H2, hpp.celdas.J2, hpp.celdas.K2, hpp.celdas.N2],
+    ['Marta Giménez', 'L1, Operario de limpieza', 7, 909272, 1, 63649, 1, 'Se pierde: 1 falta sin justificar (viernes 20)', 0, 972921], 'por persona: Marta suma sus dos asignaciones y 7 años de antigüedad, y pierde el presentismo por la falta del 20');
+  igual([hpp.formulas.E2, hpp.formulas.G2, hpp.formulas.L2, hpp.formulas.N2], ["SUMIF('Preliquidación'!$A$2:$A$10,A2,'Preliquidación'!$Q$2:$Q$10)", 'IF(OR(D2="",F2=""),0,ROUND(E2*F2/100*D2,0))', "SUMIF('Preliquidación'!$A$2:$A$10,A2,'Preliquidación'!$Y$2:$Y$10)", 'L2+G2+K2+M2'],
+    'con fórmulas: lo de sus asignaciones sale de la hoja Preliquidación, y el total suma antigüedad, presentismo y ajuste');
+  igual([hpp.celdas.A5, hpp.celdas.I5, hpp.celdas.J5, hpp.celdas.A9, hpp.celdas.J9, hpp.celdas.N9, hpp.celdas.A10, hpp.celdas.N10],
+    ['Ramón Ortiz', 5, 'Se pierde: 5 llegadas tarde', 'Paula Funes', 'Sin categoría', 234000, 'Total del equipo', 6616198], 'Ramón lo pierde por llegadas tarde, quien no tiene categoría cobra sus asignaciones, y el total del equipo suma todo');
+  igual([hp.celdas.A2, hp.celdas.B2, hp.celdas.C2, hp.celdas.D2, hp.celdas.E2, hp.celdas.F2, hp.celdas.G2, hp.celdas.I2, hp.celdas.J2, hp.celdas.Q2, hp.celdas.W2],
+    ['Marta Giménez', 'Sede Centro', 'Fijo', 950000, 20, 120, 950000, 108, 101.67, 811772, 'Por debajo, con horas extra, con turnos en revisión'], 'en el resumen, la línea de Marta con los mismos números de la pantalla');
+  igual([hp.formulas.K2, hp.formulas.R2, hp.formulas.Y2, 'X2' in hp.celdas, hp.celdas.Y2], ['I2-J2', 'IF(G2=0,0,Q2/G2)', 'Q2+X2', false, 811772], 'con la columna de ajuste vacía, y lo que hay que liquidar como la suma del importe y el ajuste');
+  igual([hp.celdas.A11, hp.formulas.G11, hp.celdas.G11, hp.celdas.Q11, hp.formulas.Y11], ['Total del equipo', 'SUM(G2:G10)', 6783500, 6083132, 'SUM(Y2:Y10)'], 'y el total del equipo como suma');
+  const [estudio] = await Promise.all([page.waitForEvent('download'), page.click('#btn-estudio')]);
+  const pe = leerPlanilla(fs.readFileSync(await estudio.path())), hn = pe.hojas['Novedades del mes'];
+  igual([estudio.suggestedFilename(), Object.keys(pe.hojas)], ['novedades-estudio-2026-11.xlsx', ['Novedades del mes', 'Ausencias', 'Faltas y llegadas tarde', 'Cómo se calcula']], 'las novedades para el estudio contable se descargan en Excel');
+  const filaMarta = Object.keys(hn.celdas).find(k => hn.celdas[k] === 'Giménez').replace(/^B/, '');
+  igual([hn.celdas['C' + filaMarta], hn.celdas['L' + filaMarta], hn.celdas['O' + filaMarta], hn.celdas['R' + filaMarta], hn.celdas['S' + filaMarta]], ['Marta', 1, 1, 'No corresponde', '1 falta sin justificar'],
+    'una fila por persona: Marta, con su falta, su día de licencia y sin presentismo');
+  igual([ht.filas, ht.celdas.A2, ht.celdas.C2, ht.celdas.K2, ht.celdas.L2, ht.celdas.O2, Object.keys(ht.celdas).filter(k => /^O/.test(k) && ht.celdas[k] === 'Por venir').length],
+    [166, 46327, 'Hugo Luna', 8, 8, 'Verde', 9], 'en el detalle, un renglón por turno del mes: los 156 ya registrados y los 9 que faltan');
+  contiene(planilla.hojas.Referencias.celdas.B2, 'Mes en curso. Cuenta los turnos cerrados hasta el 27 de noviembre de 2026', 'y las referencias dicen hasta cuándo cuenta');
+  // Una asignación recién cargada ya tiene su previsto
+  await page.click('#adm-personal');
+  await page.selectOption('#as-colab', 'c8');
+  await page.selectOption('#as-sede', 'norte');
+  await page.fill('#as-ti', '15:00');
+  await page.fill('#as-tf', '19:00');
+  await page.selectOption('#as-mod', 'hora');
+  await page.fill('#as-valor', '7000');
+  await page.click('#btn-asig');
+  await page.click('#adm-preliquidacion');
+  contiene(await plano(liq('Sede Norte, por hora').last()), 'Paula FunesSede Norte, por hora$ 7.000 la hora$ 56.0008 h en 2 turnos0 %$ 0Nada todavíaNadaSin turnos cerrados', 'una asignación recién cargada ya figura con lo previsto para lo que queda del mes');
+  await page.click('#lm-2026-12');
+  contiene(await txt('.seccion > h2'), 'Preliquidación de diciembre', 'el mes que viene se puede mirar antes de que empiece');
+  contiene(await resumenLiq(), 'Recargo por feriados$ 309.500Ya está incluido en lo previsto', 'con el recargo de los feriados que caen en los turnos');
+  contiene(await plano(liq('Sede Norte, por hora').last()), '$ 700.00092 h23 turnos8 hno laborable: 4 hincluye $ 56.000 por feriadoNinguna', 'y la asignación nueva, con su mes entero: 23 turnos y dos feriados de cuatro horas');
+  contiene(await plano(liq('Lucía Paredes')), '$ 819.000114 h19 turnos12 hno laborable: 6 hincluye $ 78.000 por feriado4 turnos', 'las vacaciones ya cargadas salen de lo previsto');
+  igual(await page.locator('.tabla-liq .avance').count(), 0, 'del mes que viene solo hay previsto: todavía no hay avance');
+  const [bajadaDic] = await Promise.all([page.waitForEvent('download'), page.click('#btn-planilla')]);
+  const planillaDic = leerPlanilla(fs.readFileSync(await bajadaDic.path())), hd = planillaDic.hojas['Preliquidación'];
+  igual([bajadaDic.suggestedFilename(), hd.celdas.A5, hd.celdas.G5, hd.celdas.Q5, hd.celdas.W5, Object.keys(planillaDic.hojas.Turnos.celdas).filter(k => /^O/.test(k) && planillaDic.hojas.Turnos.celdas[k] === 'Verde').length],
+    ['preliquidacion-2026-12.xlsx', 'Lucía Paredes', 819000, 0, 'Todavía no empezó', 0], 'y su planilla sirve de presupuesto del mes: todo previsto, nada cumplido');
+  await cap('15b-preliquidacion-mes-que-viene', { fullPage: true });
+  igual(Object.keys(planillaDic.hojas), ['Preliquidación', 'Turnos', 'Referencias'], 'la del mes que viene no lleva el total por persona');
+
+  // Sueldos: convenio, categorías, antigüedad y presentismo
+  await page.click('#lm-2026-11');
+  const conv = page.locator('#liq-convenio');
+  contiene(await plano(conv.locator('tr', { hasText: 'Marta Giménez' })), 'Marta GiménezL1, Operario de limpieza7 años1 % por año: $ 63.649Se pierde1 falta sin justificar (viernes 20)$ 909.272$ 63.649$ 972.921', 'la preliquidación muestra la antigüedad y el presentismo de cada persona con categoría');
+  contiene(await plano(conv.locator('tr', { hasText: 'Diego Rojas' })), 'Se mantiene$ 45.000', 'quien no faltó ni llegó tarde de más conserva el presentismo');
+  igual(await conv.locator('tbody tr', { hasText: 'Paula Funes' }).count(), 0, 'quien no tiene categoría no figura');
+  contiene(await plano(conv.locator('tfoot')), '7 personas con categoría$ 5.849.132$ 533.066$ 6.382.198', 'con el total del equipo');
+  await page.click('#adm-sueldos');
+  igual(await page.locator('.seccion > h2').allTextContents(), ['Convenio', 'Categorías', 'Antigüedad y presentismo', 'Categoría y antigüedad de cada persona'], 'la pestaña Sueldos tiene el convenio, las categorías, las reglas y cada persona');
+  igual(await page.locator('.tabla-cat tbody tr').count(), 3, 'con las tres categorías de ejemplo');
+  const perSueldo = n => page.locator('.tabla-per tbody tr', { hasText: n });
+  contiene(await plano(perSueldo('Diego Rojas')), '10 años$ 1.120.000', 'cada persona con su antigüedad y el básico de su categoría');
+  await page.fill('#ca-basico-cat-l3', '1150000');
+  await page.locator('#ca-basico-cat-l3').blur();
+  contiene(await plano(perSueldo('Diego Rojas')), '$ 1.150.000', 'cambiar el básico de una categoría se ve en cada persona');
+  await page.fill('#nc-codigo', 'l1');
+  await page.fill('#nc-nombre', 'Otra');
+  await page.click('#btn-categoria');
+  igual(await txt('form[data-form="categoria"] .error'), 'Ya hay una categoría con ese código.', 'no repite códigos');
+  await page.fill('#nc-codigo', 's1');
+  await page.fill('#nc-nombre', 'Operario de servicios');
+  await page.fill('#nc-basico', '900000');
+  await page.click('#btn-categoria');
+  igual([await txt('#aviso'), await page.locator('.tabla-cat tbody tr').count(), await page.inputValue('.tabla-cat tbody tr >> nth=3 >> input >> nth=0')], ['Categoría agregada.', 4, 'S1'], 'agrega una categoría, con el código en mayúsculas');
+  await page.selectOption('#su-cat-c8', { label: 'S1, Operario de servicios' });
+  await page.fill('#su-ing-c8', '2026-12-01');
+  await page.locator('#su-ing-c8').blur();
+  igual(await txt('#aviso'), 'La fecha de ingreso no puede ser posterior a hoy.', 'la fecha de ingreso no puede ser futura');
+  await page.fill('#su-ing-c8', '2026-03-02');
+  await page.locator('#su-ing-c8').blur();
+  contiene(await plano(perSueldo('Paula Funes')), 'Menos de 1 año$ 900.000', 'Paula queda con su categoría y su fecha de ingreso');
+  await cap('29-sueldos', { fullPage: true });
+  await page.click('#ca-q-k' + await page.evaluate(() => S.categorias[3].id.slice(1)));
+  contiene(await txt('.tabla-cat tbody tr >> nth=3'), '1 persona queda sin categoría.', 'quitar una categoría en uso pide confirmar');
+  await page.click('.tabla-cat button[data-a="quitar-categoria-si"]');
+  igual([await txt('#aviso'), await page.locator('.tabla-cat tbody tr').count(), await page.inputValue('#su-cat-c8')], ['Categoría quitada. Quien la tenía quedó sin categoría.', 3, ''], 'y quien la tenía queda sin categoría');
+  await page.fill('#su-presTardes', '6');
+  await page.locator('#su-presTardes').blur();
+  await page.fill('#su-antiguedad', '12');
+  await page.locator('#su-antiguedad').blur();
+  igual(await txt('#aviso'), 'Usá un porcentaje entre 0 y 10.', 'la antigüedad va de 0 a 10 % por año');
+  await page.click('#adm-preliquidacion');
+  contiene(await plano(conv.locator('tr', { hasText: 'Ramón Ortiz' })), 'Se mantiene$ 45.000', 'con 6 llegadas tarde como límite, Ramón conserva el presentismo');
+  await page.click('#adm-personal');
+  await page.selectOption('#as-colab', 'c2');
+  await page.selectOption('#as-mod', 'fijo');
+  igual(await page.inputValue('#as-valor'), '1150000', 'una asignación fija nueva propone el básico de la categoría de la persona');
+  await page.selectOption('#as-mod', 'hora');
 
   // Días siguientes: fin de semana, llegada tarde, horas de más y olvido
   await page.goto(archivo + '#colaborador');
@@ -362,6 +557,13 @@ function contiene(real, parte, nombre) {
   await page.waitForSelector('.subtabs');
   await page.click('#adm-preliquidacion');
   contiene(await txt('.seccion > h2'), 'Preliquidación de diciembre', 'preliquidación del mes en curso');
+  igual(await page.locator('.sedes-sel button').allTextContents(), ['NoviembreMes cerrado', 'DiciembreMes en curso', 'EneroMes que viene'], 'al cambiar el mes, noviembre queda como mes cerrado');
+  await page.click('#lm-2026-11');
+  contiene(await txt('.seccion > h2'), 'Preliquidación de noviembre', 'el mes cerrado se puede volver a mirar para liquidar');
+  contiene(await txt('.bajada'), 'Mes cerrado.', 'avisa que está cerrado');
+  contiene(await plano(page.locator('.liq-resumen')), 'Sin cumplir$ ', 'y resume cuánto de lo previsto quedó sin cumplir');
+  igual([await page.locator('.tabla-liq .avance').count() > 0, await page.locator('.tabla-liq .av-marca').count()], [true, 0], 'ya sin la marca de dónde debería ir');
+  await page.click('#lm-2026-12');
   contiene(await plano(liq('Diego Rojas').locator('td >> nth=4')), '6 hno laborable: ', 'las horas del feriado se cuentan aparte de las del día no laborable');
   contiene(await plano(liq('Diego Rojas')), 'incluye $ 39.000 por feriado', 'y el recargo se calcula sobre las 6 h del turno en feriado');
   await page.locator('.tabla-liq').screenshot({ path: path.join(salida, '17-preliquidacion-diciembre.png') });
@@ -400,7 +602,7 @@ function contiene(real, parte, nombre) {
   contiene(await txt('.lista-jornadas .fila >> nth=1'), '21:50 a 06:03', 'el turno queda en el día en que empezó');
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
-  contiene(await page.locator('.seccion table tbody tr', { hasText: 'desde ayer' }).first().textContent(), 'Hugo Luna', 'supervisión ve el turno que venía de ayer');
+  contiene(await page.locator('#equipo-hoy .renglon', { hasText: 'desde ayer' }).first().textContent(), 'Hugo Luna', 'supervisión ve el turno que venía de ayer');
   await page.goto(archivo + '#colaborador');
   await page.waitForSelector('.telefono');
   await page.click('#reloj-reiniciar');
@@ -419,12 +621,16 @@ function contiene(real, parte, nombre) {
   await page.goto(archivo + '#colaborador');
   await page.waitForSelector('.telefono');
 
-  // Celular y tema oscuro
+  // Celular
   await page.setViewportSize({ width: 390, height: 844 });
   await cap('19-celular', { fullPage: true });
   igual(await sinDesborde(), true, 'colaborador sin desborde horizontal en celular');
   await page.goto(archivo + '#administracion');
   await page.waitForSelector('.subtabs');
+  await page.click('#adm-tablero');
+  await page.waitForSelector('#tablero');
+  igual([await sinDesborde(), await page.evaluate(() => getComputedStyle(document.querySelector('.tabla-tablero thead')).display)], [true, 'none'], 'el tablero entra en el teléfono, con cada sede como una tarjeta');
+  await cap('20b-celular-tablero', { fullPage: true });
   await page.click('#adm-cronograma');
   await page.waitForSelector('.grilla');
   igual(await sinDesborde(), true, 'cronograma sin desborde horizontal en celular');
@@ -434,11 +640,72 @@ function contiene(real, parte, nombre) {
   await page.click('#adm-feriados');
   igual(await sinDesborde(), true, 'feriados sin desborde horizontal en celular');
   await cap('21-celular-feriados', { fullPage: true });
+  await page.click('#adm-preliquidacion');
+  igual(await sinDesborde(), true, 'preliquidación sin desborde horizontal en celular');
+  await cap('21b-celular-preliquidacion', { fullPage: true });
   await page.goto(archivo + '#supervisor');
   await page.waitForSelector('.titulo-pagina h1');
   igual(await sinDesborde(), true, 'supervisión sin desborde horizontal en celular');
+  igual(await page.evaluate(() => [...document.querySelectorAll('details.plegable')].filter(d => d.open).length), 0, 'en el teléfono, el equipo de cada sede y lo demás arrancan plegados');
+  igual(await page.evaluate(() => document.documentElement.scrollHeight < 3 * innerHeight), true, 'y supervisión entra en menos de tres pantallas');
+  const sedeTel = page.locator('#equipo-hoy details.plegable').first();
+  await sedeTel.locator('summary').click();
+  igual(await sedeTel.locator('.renglon').count() > 0, true, 'al abrir una sede se ve su equipo');
+  await cap('21c-celular-supervision', { fullPage: true });
+  await page.click('#reloj-15');
+  igual(await sedeTel.evaluate(d => d.open), true, 'y queda abierta al volver a dibujar');
+  await sedeTel.locator('summary').click();
+  // Configuración y apariencia. El equipo está en modo oscuro: la aplicación igual abre en claro.
   await page.setViewportSize({ width: 1320, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(archivo + '#administracion');
+  await page.waitForSelector('.subtabs');
+  const CLARO = 'rgb(238, 241, 246)', OSCURO = 'rgb(14, 19, 29)';
+  const fondo = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const temaPuesto = () => page.evaluate(() => [document.documentElement.getAttribute('data-tema'), localStorage.getItem('plataforma-tema')]);
+  const paleta = () => page.evaluate(() => {
+    const e = getComputedStyle(document.documentElement);
+    return ['--fondo', '--superficie', '--tinta', '--tinta-2', '--linea', '--accion', '--accion-tinta', '--accion-suave', '--carcasa', '--apagada', '--borde-carcasa', '--sobre-carcasa', '--sobre-carcasa-2',
+      '--verde', '--ambar', '--rojo', '--estrella', '--rojo-texto', '--verde-suave', '--ambar-suave', '--rojo-suave'].map(k => e.getPropertyValue(k).trim()).join(' ') + ' ' + e.colorScheme;
+  });
+  const muestras = () => page.$$eval('.tema-muestra', l => l.map(e => getComputedStyle(e).backgroundColor));
+  igual([await fondo(), await temaPuesto()], [CLARO, [null, null]], 'con el equipo en modo oscuro, la aplicación abre en claro');
+  await page.click('#btn-configuracion');
+  await page.waitForSelector('.config');
+  igual([await txt('.config h1'), await txt('#config-volver'), await page.getAttribute('#btn-configuracion', 'aria-current')], ['Configuración', 'Volver a Administración', 'page'], 'Configuración se abre desde la barra y sabe a dónde volver');
+  igual(await page.locator('.roles a[aria-current="page"]').count(), 0, 'en Configuración ninguna vista queda marcada');
+  igual(await page.$$eval('.temas input', l => l.map(i => i.value + (i.checked ? ' elegido' : ''))), ['claro elegido', 'oscuro', 'telefono'], 'ofrece tres apariencias y arranca en claro');
+  igual(await page.$$eval('.tema-nombre', l => l.map(e => e.textContent)), ['Claro', 'Oscuro', 'Automático'], 'con sus nombres');
+  igual(await muestras(), [CLARO, OSCURO, CLARO, OSCURO], 'cada muestra tiene los colores de su apariencia: claro, oscuro y mitad y mitad');
+  igual(await page.locator('.config h2', { hasText: 'Tu cuenta' }).count() + await page.locator('.config h2', { hasText: 'Instalación' }).count(), 0, 'la demo no tiene cuenta ni instalación');
+  const clara = await paleta();
+  await cap('25-configuracion');
+  await page.check('#tema-oscuro');
+  igual([await fondo(), await temaPuesto(), await page.isChecked('#tema-oscuro')], [OSCURO, ['oscuro', 'oscuro'], true], 'elegir Oscuro cambia la aplicación en el momento y queda guardado en el equipo');
+  igual(await page.evaluate(() => document.activeElement && document.activeElement.id), 'tema-oscuro', 'y el foco sigue en la opción elegida');
+  igual(await muestras(), [CLARO, OSCURO, CLARO, OSCURO], 'las muestras no cambian con la apariencia puesta');
+  const oscura = await paleta();
+  igual(oscura === clara, false, 'la paleta oscura es otra');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.config');
+  igual([await fondo(), await page.isChecked('#tema-oscuro'), await txt('#config-volver')], [OSCURO, true, 'Volver a Colaborador'], 'al volver a abrir sigue en oscuro');
+  await cap('22-oscuro-configuracion');
+  const otra = await ctx.newPage();
+  await otra.goto(archivo + '#configuracion', { waitUntil: 'domcontentloaded' });
+  await otra.waitForSelector('.config');
+  await otra.check('#tema-telefono');
+  await page.waitForFunction(() => document.documentElement.getAttribute('data-tema') === 'telefono');
+  igual([await page.isChecked('#tema-telefono'), await temaPuesto()], [true, ['telefono', 'telefono']], 'si la apariencia se cambia en otra pestaña, esta la toma');
+  await otra.close();
+  igual([await fondo(), await paleta() === oscura], [OSCURO, true], 'Automático en un equipo en modo oscuro se ve igual que Oscuro');
+  await page.emulateMedia({ colorScheme: 'light' });
+  igual([await fondo(), await paleta() === clara], [CLARO, true], 'y en un equipo en modo claro, igual que Claro');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.focus('#tema-telefono');
+  await page.keyboard.press('ArrowLeft');
+  igual([await page.isChecked('#tema-oscuro'), await temaPuesto()], [true, ['oscuro', 'oscuro']], 'también se elige con las flechas del teclado');
+
+  // Tema oscuro en las pantallas con más color
   await page.goto(archivo + '#administracion');
   await page.waitForSelector('.subtabs');
   await page.click('#adm-cronograma');
@@ -447,6 +714,126 @@ function contiene(real, parte, nombre) {
   await cap('22-oscuro-cronograma');
   await page.click('#adm-feriados');
   await cap('23-oscuro-feriados');
+  await page.click('#adm-preliquidacion');
+  await cap('24-oscuro-preliquidacion');
+
+  // De Configuración a lo que es de la empresa, y de vuelta a la vista de la que se vino
+  await page.click('#btn-configuracion');
+  await page.waitForSelector('.config');
+  await page.check('#tema-claro');
+  igual([await fondo(), await temaPuesto(), await paleta() === clara], [CLARO, [null, null], true], 'volver a Claro no deja nada guardado');
+  igual(await page.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados', 'Sueldos'], 'lo que es de toda la empresa se alcanza desde Configuración');
+  await page.setViewportSize({ width: 1320, height: 500 });
+  await page.evaluate(() => window.scrollTo(0, 400));
+  igual(await page.evaluate(() => window.scrollY > 0), true, 'la página de Configuración quedó desplazada');
+  await page.click('#ir-reglas');
+  await page.waitForSelector('#adm-reglas[aria-current="true"]');
+  igual([await page.evaluate(() => location.hash), await txt('.pagina .seccion h2 >> nth=0'), await page.evaluate(() => window.scrollY)], ['#administracion', 'Reglas del semáforo', 0], 'Reglas abre esa pestaña de Administración desde arriba');
+  await page.setViewportSize({ width: 1320, height: 900 });
+  await page.click('.roles a[href="#supervisor"]');
+  await page.waitForSelector('.roles a[href="#supervisor"][aria-current="page"]');
+  await page.click('#btn-configuracion');
+  await page.waitForSelector('.config');
+  igual(await txt('#config-volver'), 'Volver a Supervisor', 'Configuración recuerda la vista de la que se vino');
+  await page.click('#config-volver');
+  await page.waitForSelector('.roles a[href="#supervisor"][aria-current="page"]');
+  igual([await txt('.titulo-pagina h1'), await page.evaluate(() => location.hash), await page.getAttribute('#btn-configuracion', 'aria-current')], ['Supervisión', '#supervisor', null], 'y vuelve a ella');
+
+  // Configuración en el celular
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(archivo + '#configuracion');
+  await page.waitForSelector('.config');
+  const nombresEntran = () => page.$$eval('.tema-nombre', l => l.every(e => { const a = e.getBoundingClientRect(), b = e.closest('.tema-tarjeta').getBoundingClientRect(); return a.left >= b.left + 1 && a.right <= b.right - 1; }));
+  igual([await sinDesborde(), await nombresEntran()], [true, true], 'configuración sin desborde horizontal en celular');
+  await cap('26-celular-configuracion', { fullPage: true });
+  await page.setViewportSize({ width: 320, height: 640 });
+  igual([await sinDesborde(), await nombresEntran()], [true, true], 'y en un teléfono angosto también entra');
+  await page.goto(archivo + '#colaborador');
+  await page.waitForSelector('.telefono');
+  igual(await sinDesborde(), true, 'la barra con Configuración no desborda en un teléfono angosto');
+
+  // Cronograma de la semana del colaborador
+  const etiquetasTabs = () => page.$$eval('.tabs button span', l => l.map(e => e.textContent + (e.scrollWidth <= e.parentElement.clientWidth ? '' : ' (no entra)')));
+  igual(await etiquetasTabs(), ['Hoy', 'Cronograma', 'Mis jornadas', 'Novedades', 'Capacitación'], 'cinco pestañas que entran en un teléfono angosto');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click('#reloj-reiniciar');
+  await page.click('#tab-cronograma');
+  const luces = () => page.$$eval('.sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label')));
+  const semana = async () => [await txt('.semana-c b'), await txt('.semana-c p span')];
+  igual(await semana(), ['Esta semana', 'Del 23 al 29 de noviembre'], 'el cronograma abre en la semana actual');
+  igual(await luces(), ['Lunes 23: cumplido', 'Martes 24: en revisión', 'Miércoles 25: con demora', 'Jueves 26: cumplido con hora extra', 'Viernes 27: en curso', 'Sábado 28: sin turno', 'Domingo 29: sin turno'],
+    'una luz por día: verde lo cumplido, amarillo la demora, y lo que no terminó se distingue');
+  igual(await page.locator('.lista-semana .fila').count(), 7, 'y el detalle de los siete días');
+  contiene(await page.locator('.lista-semana .fila', { hasText: 'Miércoles 25' }).textContent(), '08:00 a 14:00, Sede Centro. Llegada 9 min tarde', 'cada día con sus horarios, su sede y cómo quedó');
+  contiene(await txt('.lista-semana .fila[aria-current="date"]'), 'Viernes 27Hoy', 'el día de hoy se distingue');
+  igual(await txt('.lista-semana .fila >> nth=5'), 'Sábado 28Sin turnos', 'los días sin turno lo dicen');
+  igual(await txt('.cronograma-c .nota'), 'Llegaste tarde el miércoles 25. Con 2 llegadas tarde en la semana hay advertencia: el resto de la semana, a horario.', 'con una llegada tarde, avisa antes de que haya advertencia');
+  await cap('27-cronograma', telefono);
+  await page.click('#sc-sig');
+  igual(await semana(), ['La semana que viene', 'Del 30 de noviembre al 6 de diciembre'], 'pasa a la semana que viene');
+  igual(await luces(), ['Lunes 30: por venir', 'Martes 1: por venir', 'Miércoles 2: por venir', 'Jueves 3: por venir', 'Viernes 4: por venir', 'Sábado 5: sin turno', 'Domingo 6: sin turno'], 'lo que viene queda en gris, según sus asignaciones');
+  contiene(await page.locator('.lista-semana .fila', { hasText: 'Miércoles 2' }).textContent(), '15:00 a 18:00, Sede Parque. Por venir', 'con cada turno de cada sede');
+  await page.click('#sc-hoy');
+  await page.click('#sc-ant');
+  igual(await semana(), ['La semana pasada', 'Del 16 al 22 de noviembre'], 'y vuelve a la semana pasada');
+  for (let i = 0; i < 6; i++) if (await page.locator('#sc-ant').count()) await page.click('#sc-ant');
+  igual([(await semana())[1], await page.locator('#sc-ant').count()], ['Del 2 al 8 de noviembre', 0], 'hasta la primera semana con turnos');
+  await page.click('#sc-hoy');
+
+  // La segunda llegada tarde de la semana da una advertencia
+  await page.click('#tab-hoy');
+  await page.click('#btn-abrir-cierre');
+  await page.check('#cierre-ok');
+  await page.click('#btn-cerrar');
+  await page.click('#btn-proximo');
+  await hora('15:12');
+  await page.click('#btn-entrada');
+  contiene(await txt('.pantalla'), 'Entrada con 12 min de demora', 'Marta llega 12 minutos tarde a su segundo turno');
+  await page.click('#tab-cronograma');
+  igual(await txt('.cronograma-c .nota.falta'), 'Advertencia por demoras. Esta semana llegaste tarde 2 días: miércoles 25 y viernes 27.', 'con la segunda llegada tarde de la semana aparece la advertencia');
+  igual((await luces())[4], 'Viernes 27: con demora', 'y el viernes queda en amarillo');
+  await cap('28-cronograma-advertencia', telefono);
+  await page.setViewportSize({ width: 1320, height: 900 });
+  await page.goto(archivo + '#supervisor');
+  await page.waitForSelector('.titulo-pagina h1');
+  const advSup = page.locator('#pl-advertencias');
+  igual(await advSup.locator('.renglon').count(), 1, 'supervisión ve la advertencia');
+  contiene(await advSup.textContent(), 'Marta GiménezLlegó tarde miércoles 25 (9 min) y viernes 27 (12 min).', 'con los días y las demoras');
+  await page.goto(archivo + '#administracion');
+  await page.waitForSelector('.subtabs');
+  await page.click('#adm-reglas');
+  igual(await page.inputValue('#p-advertencia'), '2', 'la cantidad de llegadas tarde para la advertencia está en Reglas');
+  await page.fill('#p-advertencia', '3');
+  await page.locator('#p-advertencia').blur();
+  await page.goto(archivo + '#supervisor');
+  await page.waitForSelector('.titulo-pagina h1');
+  igual(await advSup.count(), 0, 'con 3, Marta todavía no tiene advertencia');
+  await page.goto(archivo + '#administracion');
+  await page.waitForSelector('.subtabs');
+  await page.click('#adm-reglas');
+  await page.fill('#p-advertencia', '9');
+  await page.locator('#p-advertencia').blur();
+  igual(await txt('#aviso'), 'Usá un número entre 1 y 7.', 'acepta de 1 a 7 llegadas tarde por semana');
+  await page.fill('#p-advertencia', '2');
+  await page.locator('#p-advertencia').blur();
+
+  // Administración ve la semana de cada persona, igual que en su teléfono
+  await page.click('#adm-cronograma');
+  igual([await page.getAttribute('#cv-sede', 'aria-pressed'), await page.locator('#grilla-seccion').count()], ['true', 1], 'el cronograma de administración abre por sede');
+  await page.click('#cv-persona');
+  await page.waitForSelector('#crono-persona');
+  igual([await page.getAttribute('#cv-persona', 'aria-pressed'), await page.inputValue('#cp-persona'), await txt('#crono-persona > .sub')], ['true', 'c1', 'Así lo ve Marta:'], 'por persona arranca con la primera que tiene turnos');
+  igual(await luces(), ['Lunes 23: cumplido', 'Martes 24: en revisión', 'Miércoles 25: con demora', 'Jueves 26: cumplido con hora extra', 'Viernes 27: con demora', 'Sábado 28: sin turno', 'Domingo 29: sin turno'],
+    'con las mismas luces que Marta ve en su teléfono');
+  igual(await txt('#crono-persona .nota.falta'), 'Advertencia por demoras. Esta semana llegaste tarde 2 días: miércoles 25 y viernes 27.', 'y el mismo aviso');
+  await page.click('#sc-sig');
+  igual([await txt('#crono-persona .semana-c b'), (await luces())[0]], ['La semana que viene', 'Lunes 30: por venir'], 'puede mirar lo que le toca la semana que viene');
+  await page.selectOption('#cp-persona', 'c3');
+  igual([await txt('#crono-persona > .sub'), await txt('#crono-persona .semana-c b')], ['Así lo ve Lucía:', 'Esta semana'], 'al cambiar de persona vuelve a la semana actual');
+  contiene(await txt('#crono-persona .lista-semana .fila >> nth=1'), '08:00 a 14:00, Sede ', 'cada horario dice en qué sede es, aunque la persona trabaje en una sola');
+  await cap('30-cronograma-por-persona', { fullPage: true });
+  await page.click('#cv-sede');
+  igual(await page.locator('#grilla-seccion').count(), 1, 'y vuelve a la grilla por sede');
 
   await browser.close();
   if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }

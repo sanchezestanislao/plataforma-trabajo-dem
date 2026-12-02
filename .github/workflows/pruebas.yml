@@ -1,0 +1,66 @@
+# Corre las cuatro pruebas de pruebas/ con cada cambio que se sube, y revisa que sitio/ (lo que publica el hosting) esté
+# armado con las fuentes de ese mismo cambio. Si algo falla, GitHub lo marca en rojo y deja las capturas para mirar.
+name: Pruebas
+
+# En la rama principal, con cada cambio; en las otras, a través de su pedido de cambios (así no corre dos veces).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      # Sin Pillow, armar.py conserva los íconos que ya están en el repositorio.
+      - name: Armar y revisar que sitio/ esté al día
+        run: |
+          python3 armar.py
+          if ! git diff --quiet -- sitio; then
+            git status --short -- sitio
+            echo "::error::sitio/ no coincide con las fuentes: correr python3 armar.py y subir el resultado"
+            exit 1
+          fi
+
+      # Las pruebas usan el Chrome que ya trae el equipo de GitHub (/usr/bin/google-chrome).
+      - name: Instalar Playwright
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.63.0
+
+      - name: Reglas
+        run: node pruebas/logica.test.js
+
+      - name: Demo en el navegador
+        run: node pruebas/navegador.js
+
+      - name: Versión real en el navegador
+        run: node pruebas/real.js
+
+      - name: Instalación y uso sin conexión
+        run: node pruebas/sitio.js
+
+      - name: Capturas de las pruebas
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: capturas
+          path: |
+            capturas/
+            capturas-real/
+            capturas-sitio/
+          retention-days: 7
