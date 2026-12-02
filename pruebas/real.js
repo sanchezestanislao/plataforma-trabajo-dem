@@ -955,7 +955,8 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await adm.waitForSelector('.config');
     igual([await txt(adm, '.config h1'), await txt(adm, '#config-volver'), await adm.getAttribute('#btn-configuracion', 'aria-current'), await adm.locator('#nav-roles a[aria-current="page"]').count()],
       ['Configuración', 'Volver a Administración', 'page', 0], 'abre la pantalla de Configuración y sabe a dónde volver');
-    igual(await titulos(adm), ['Apariencia', 'Tu cuenta', 'Instalación', 'De la empresa'], 'administración ve la apariencia, su cuenta, la instalación y lo de la empresa');
+    igual(await titulos(adm), ['Apariencia', 'Tu cuenta', 'Avisos', 'Instalación', 'De la empresa'], 'administración ve la apariencia, su cuenta, los avisos, la instalación y lo de la empresa');
+    contiene(await txt(adm, '#config-avisos'), 'Te avisan si la pantalla de una sede deja de conectarse o si se frena el proceso que arma los turnos de cada día.', 'a administración le avisan si algo deja de funcionar');
     igual(await adm.locator('.config .seccion', { hasText: 'Tu cuenta' }).locator('.panel p').innerText().then(t => t.replace(/\s+/g, ' ').trim()), 'Estela Funes Superadministrador', 'la cuenta dice quién es y con qué rol');
     contiene(await txt(adm, '#nota-superadmin'), 'Nadie más puede darte de baja ni cambiar tu rol, tus datos o tu clave.', 'y al superadministrador le aclara que su cuenta está protegida');
     igual(await adm.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados', 'Sueldos', 'Sedes', 'Personas', 'Registro y copia de los datos'], 'lo de la empresa lleva a las pestañas de Administración');
@@ -993,7 +994,24 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual([await fondo(marta2), await temaPuesto(marta2)], [CLARO, [null, null]], 'la apariencia es de cada equipo: el teléfono de Marta sigue en claro');
     await marta2.click('#btn-configuracion');
     await marta2.waitForSelector('.config');
-    igual([await txt(marta2, '#config-volver'), await titulos(marta2)], ['Volver a Mi jornada', ['Apariencia', 'Tu cuenta', 'Instalación']], 'un colaborador ve la apariencia, su cuenta y la instalación, nada de la empresa');
+    igual([await txt(marta2, '#config-volver'), await titulos(marta2)], ['Volver a Mi jornada', ['Apariencia', 'Tu cuenta', 'Avisos', 'Instalación']], 'un colaborador ve la apariencia, su cuenta, los avisos y la instalación, nada de la empresa');
+    contiene(await txt(marta2, '#config-avisos'), 'Los avisos están bloqueados para este sitio. Se permiten desde los ajustes del navegador', 'si el navegador los bloqueó, dice dónde se permiten');
+    await marta2.context().grantPermissions(['notifications'], { origin: srv.url });
+    await marta2.reload({ waitUntil: 'load' });
+    await marta2.waitForSelector('#config-avisos .avisos-config p');
+    igual([await txt(marta2, '#config-avisos .avisos-config p >> nth=0'), await marta2.locator('#btn-avisos-si').count()], ['Te avisan media hora antes de tu turno, y si pasaron 10 minutos sin que registres la entrada.', 1],
+      'los avisos se activan en cada teléfono: media hora antes del turno y si no registró la entrada');
+    const fcm = 'https://fcm.googleapis.com/fcm/send/prueba-marta', p256 = 'B' + 'A'.repeat(86), autorizo = 'A'.repeat(22);
+    igual(await marta2.evaluate(() => llamar('notif_suscribir', { p: { endpoint: 'https://ejemplo.com/avisos', p256dh: 'B' + 'A'.repeat(86), auth: 'A'.repeat(22) } }).then(r => r.error)), 'Este navegador no tiene un servicio de avisos conocido.', 'solo se aceptan los servicios de avisos de los navegadores');
+    igual(await marta2.evaluate(() => llamar('notif_probar').then(r => r.error)), 'Primero activá los avisos en este equipo.', 'sin un equipo activado no hay aviso de prueba');
+    igual(await marta2.evaluate(a => llamar('notif_suscribir', { p: a }).then(r => [r.ok, S.push.equipos]), { endpoint: fcm, p256dh: p256, auth: autorizo, equipo: 'Android, Chrome' }), [true, 1], 'el servidor guarda el equipo de Marta');
+    igual([await marta2.evaluate(() => llamar('notif_probar').then(r => r.ok)), srv.M.notificaciones.filter(n => n.tipo === 'prueba').length], [true, 1], 'y le prepara un aviso de prueba');
+    igual(await marta2.evaluate(e => llamar('notif_quitar', { p: { endpoint: e } }).then(() => refrescar(true)).then(() => S.push.equipos), fcm), 0, 'al desactivarlos, ese equipo deja de recibir');
+    igual(await marta2.evaluate(() => {
+      const k = S.push.vapid, misma = deb64uCliente(k), otra = new Uint8Array(misma);
+      otra[5] ^= 1;
+      return [mismaClaveAvisos({ options: { applicationServerKey: misma.buffer } }, k), mismaClaveAvisos({ options: { applicationServerKey: otra.buffer } }, k), mismaClaveAvisos({ options: {} }, k)];
+    }), [true, false, true], 'si el servidor cambia sus claves, el equipo lo nota y hay que volver a activar los avisos');
     igual([await sinDesborde(marta2), await nombresEntran(marta2)], [true, true], 'Configuración entra en el teléfono');
     await cap(marta2, '27-configuracion-telefono', { fullPage: true });
     await marta2.setViewportSize({ width: 320, height: 640 });
@@ -1020,7 +1038,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual([await txt(adm, '.titulo-pagina h1'), await adm.evaluate(() => location.hash)], ['Supervisión', ''], 'quien ingresa después en ese equipo arranca en su vista');
     await adm.click('#btn-configuracion');
     await adm.waitForSelector('.config');
-    igual([await txt(adm, '#config-volver'), await titulos(adm), await adm.isChecked('#tema-oscuro')], ['Volver a Supervisión', ['Apariencia', 'Tu cuenta', 'Instalación'], true],
+    igual([await txt(adm, '#config-volver'), await titulos(adm), await adm.isChecked('#tema-oscuro')], ['Volver a Supervisión', ['Apariencia', 'Tu cuenta', 'Avisos', 'Instalación'], true],
       'y su Configuración vuelve a su vista, sin lo de la empresa y con la apariencia que tiene el equipo');
     await adm.check('#tema-claro');
     igual([await fondo(adm), await temaPuesto(adm)], [CLARO, [null, null]], 'volver a Claro no deja nada guardado');

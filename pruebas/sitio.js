@@ -103,6 +103,27 @@ function contiene(real, parte, nombre) {
     igual(alcance, URL_SITIO, 'el service worker queda registrado');
     await page.reload({ waitUntil: 'load' });
     igual(await page.evaluate(() => !!navigator.serviceWorker.controller), true, 'y controla la página');
+
+    // Un aviso que manda el servidor se muestra en el teléfono (el servicio de avisos se simula desde Chrome)
+    await ctx.grantPermissions(['notifications'], { origin: new URL(URL_SITIO).origin });
+    const cdp = await ctx.newCDPSession(page), registros = [];
+    cdp.on('ServiceWorker.workerRegistrationUpdated', e => registros.push(...e.registrations));
+    await cdp.send('ServiceWorker.enable');
+    await page.waitForTimeout(300);
+    const registro = registros.find(r => r.scopeURL === URL_SITIO && !r.isDeleted);
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(URL_SITIO).origin, registrationId: registro.registrationId,
+      data: JSON.stringify({ t: 'Tu turno empieza a las 08:00', b: 'En Sede Centro. Acordate de fichar la entrada al llegar.', u: '#colaborador', g: 'recordatorio:1' }) });
+    const mostrados = await page.evaluate(async () => {
+      for (let i = 0; i < 30; i++) {
+        const ns = await (await navigator.serviceWorker.ready).getNotifications();
+        if (ns.length) return ns.map(n => [n.title, n.body, n.tag, n.data && n.data.u]);
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return [];
+    });
+    igual(mostrados, [['Tu turno empieza a las 08:00', 'En Sede Centro. Acordate de fichar la entrada al llegar.', 'recordatorio:1', '#colaborador']], 'un aviso del servidor se muestra con su título, su texto y adónde lleva');
+    await page.evaluate(async () => { for (const n of await (await navigator.serviceWorker.ready).getNotifications()) n.close(); });
+    await cdp.detach();
     const guardado = await page.evaluate(async () => { const ks = await caches.keys(); const c = await caches.open(ks[0]); return [ks.length, (await c.keys()).map(r => new URL(r.url).pathname.replace(/\.[0-9a-f]{12}\./, '.*.')).sort()]; });
     igual(guardado, [1, ['/', '/app.*.js', '/iconos/apple-touch-icon.png', '/iconos/icono-192.png', '/iconos/icono-512.png', '/iconos/icono-adaptable-512.png', '/manifest.webmanifest', '/qr.*.js', '/tema.*.js', '/tipografia/overpass-latin-wght-normal.woff2']], 'guarda la página, la aplicación, el generador de QR, la apariencia, el manifest, la tipografía y los íconos');
     const faltante = await page.evaluate(async () => { const r = await fetch('/app.000000000000.js'); return [r.status, (r.headers.get('content-type') || '').split(';')[0]]; });

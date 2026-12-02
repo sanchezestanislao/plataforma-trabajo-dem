@@ -1413,7 +1413,7 @@ function adminTablero() {
   t.esperado = t.impMes ? t.impHoy / t.impMes : 0;
   const pct = (a, b) => (b ? porc(a / b) : '—');
   const cifra = (titulo, valor, sub, extra) => '<div><p class="cifra-t">' + titulo + '</p><p class="cifra">' + valor + '</p><p class="sub">' + sub + '</p>' + (extra || '') + '</div>';
-  const irA = a => a.ir === 'supervisor' ? '<a class="btn chico" href="#supervisor">Ver en Supervisión</a>'
+  const irA = a => !a.ir ? '' : a.ir === 'supervisor' ? '<a class="btn chico" href="#supervisor">Ver en Supervisión</a>'
     : '<button class="btn chico" type="button" data-a="admin" data-tab="' + a.ir + '">Ver en ' + (a.ir === 'cronograma' ? 'Cronograma' : a.ir) + '</button>';
   const avisos = alertas.length
     ? '<ul class="alertas-tablero">' + alertas.map(a => '<li class="nota ' + a.nivel + '"><p>' + esc(a.texto) + '</p>' + irA(a) + '</li>').join('') + '</ul>'
@@ -1691,7 +1691,7 @@ function vistaConfig() {
     '<section class="seccion"><h2 id="config-apariencia">Apariencia</h2><p class="bajada">Elegí cómo se ve la aplicación. Queda guardado en este equipo: en otro teléfono o computadora se elige de nuevo.</p>' +
       '<div class="temas" role="radiogroup" aria-labelledby="config-apariencia">' + temas + '</div>' +
       '<p class="ayuda">Automático usa el modo claro u oscuro que tenga puesto este equipo.</p></section>' +
-    (REAL ? cuentaConfigHtml() + instalarConfigHtml() : '') + empresa +
+    (REAL ? cuentaConfigHtml() + avisosConfigHtml() + instalarConfigHtml() : '') + empresa +
   '</div>';
 }
 

@@ -50,3 +50,22 @@ self.addEventListener('fetch', e => {
     }))
   );
 });
+
+/* Avisos al teléfono: los manda el servidor cifrados; acá se muestran. Al tocarlos se abre (o se trae al frente) la
+   aplicación, en la sección del aviso. */
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (x) { d = { b: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.t || 'Plataforma de trabajo', {
+    body: d.b || '', tag: d.g || undefined, icon: 'iconos/icono-192.png', lang: 'es-AR', data: { u: d.u || '' }
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const ir = /^#[a-z]+$/.test((e.notification.data && e.notification.data.u) || '') ? e.notification.data.u : '';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(ventanas => {
+    const v = ventanas.find(w => w.url.indexOf(self.registration.scope) === 0);
+    if (v) { if (ir) v.postMessage({ ir: ir }); return v.focus(); }
+    return self.clients.openWindow(self.registration.scope + ir);
+  }));
+});

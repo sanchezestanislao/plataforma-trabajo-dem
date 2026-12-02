@@ -16,7 +16,7 @@ De las mismas fuentes salen dos versiones:
 | --- | --- |
 | `src/` | Las fuentes: plantilla, estilos, reglas (`logica.js`), la planilla de Excel (`planilla.js`), pantallas (`vistas.js`), todo lo que habla con el servidor (`real.js`), la apariencia elegida en cada equipo (`tema.js`) y lo que hace instalable al sitio (`sitio.js`, `sw.js`, `manifest.webmanifest`, tipografía). |
 | `sitio/` | La versión real, lista para publicar. La genera `armar.py`: no se edita a mano. |
-| `supabase/` | La base de datos: `migraciones/` (tablas y funciones, en orden), `pruebas/` y `config.json` (dirección del proyecto y llave pública). En `functions/ubicacion/`, la función que convierte el enlace de Compartir de Google Maps en coordenadas. |
+| `supabase/` | La base de datos: `migraciones/` (tablas y funciones, en orden), `pruebas/` y `config.json` (dirección del proyecto y llave pública). En `functions/ubicacion/`, la función que convierte el enlace de Compartir de Google Maps en coordenadas; en `functions/avisos/`, la que manda los avisos al teléfono. |
 | `pruebas/` | Pruebas automáticas de las reglas, de la demo, de la versión real y de la instalación, y el servidor de pruebas. |
 
 ## Cómo se arma
@@ -54,7 +54,7 @@ Muestra la dirección para abrir y un código de primera configuración de prueb
 
 La base tiene su propia prueba, `supabase/pruebas/base.sql`: un solo bloque que crea datos, recorre los casos y
 deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql`, `supervision.sql`,
-`administracion.sql`, `pedidos.sql` y `comunicados.sql` sirven con la base en uso.
+`administracion.sql`, `pedidos.sql`, `comunicados.sql` y `avisos.sql` sirven con la base en uso.
 
 ## Cómo se publica
 
@@ -188,6 +188,11 @@ y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerat
   aunque el equipo esté en modo oscuro. Lo que se elige queda guardado en ese equipo, no en la cuenta: en otro
   teléfono se elige de nuevo.
 - **Tu cuenta**: nombre, rol y Cambiar clave.
+- **Avisos**: se activan en cada teléfono o computadora y llegan aunque la aplicación esté cerrada. Quien trabaja
+  recibe uno media hora antes de su turno y otro si pasaron 10 minutos sin registrar la entrada; supervisión, quién no
+  la registró; administración, si la pantalla de una sede deja de conectarse o si se frena el proceso que arma los
+  turnos de cada día. Al tocar un aviso se abre la aplicación donde hay que mirar. En iPhone llegan solo con la
+  aplicación instalada (Compartir, Agregar a inicio). «Mandarme un aviso de prueba» sirve para revisar ese equipo.
 - **Instalación**: cómo instalarla en ese equipo, con el botón Instalar cuando el navegador lo ofrece.
 - **De la empresa**, solo para administración: accesos a Reglas, Feriados, Sueldos, Sedes y Personas.
 
@@ -202,6 +207,8 @@ y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerat
   (cabeceras en `sitio/_headers`).
 - `supabase/config.json` lleva la llave pública, que está pensada para ir en la aplicación. Las llaves privadas del
   proyecto no van en este repositorio.
+- Las llaves de los avisos al teléfono las genera el propio servidor y quedan guardadas en su caja fuerte (Vault): la
+  que firma los avisos y la que usa la base para llamar a la función que los manda. No las ve nadie.
 
 ## Qué falta
 

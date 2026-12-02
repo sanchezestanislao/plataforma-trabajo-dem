@@ -20,9 +20,10 @@ que usa la aplicación, no por el código.
   falla desde la primera configuración. `supabase/pruebas/sueldos.sql` (sueldos y la regla de la advertencia),
   `supabase/pruebas/superadmin.sql` (resguardos del superadministrador), `supabase/pruebas/supervision.sql` (horas
   cargadas a mano, clave provisoria e historial), `supabase/pruebas/administracion.sql` (registro, copia y alta desde una
-  planilla), `supabase/pruebas/pedidos.sql` (pedidos de días y regla del presentismo) y `supabase/pruebas/comunicados.sql`
-  (comunicados y la copia con pedidos y comunicados) sí sirven con la base en uso: crean sus personas de prueba dentro de
-  la misma transacción.
+  planilla), `supabase/pruebas/pedidos.sql` (pedidos de días y regla del presentismo), `supabase/pruebas/comunicados.sql`
+  (comunicados y la copia con pedidos y comunicados) y `supabase/pruebas/avisos.sql` (qué avisos al teléfono se preparan,
+  para quién, y cómo queda cada uno) sí sirven con la base en uso: crean sus personas de prueba dentro de la misma
+  transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
@@ -58,8 +59,16 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `supabase/functions/ubicacion/`: función del servidor que convierte el enlace de Compartir de Google Maps
   (maps.app.goo.gl) en coordenadas. Solo lee adónde redirige el enlace corto; no descarga páginas de Google. Se publica
   con el conector de Supabase (`deploy_edge_function`), con `verify_jwt` activado, y además revisa la sesión por su cuenta.
-- El estado que recibe cada persona lo arma `dem.estado_de`. Lo que se le sume de ahora en más va en `dem.estado_mas`
-  (014), que se vuelve a escribir sola, sin copiar `dem.estado_de` entera.
+- `supabase/functions/avisos/`: manda los avisos al teléfono. No la llama la aplicación sino la base, con la llave que
+  guarda en Vault (`avisos_token`): se publica con `verify_jwt` desactivado y sin esa llave contesta 401. Se conecta a la
+  base con `SUPABASE_DB_URL`. `webpush.js` cifra cada aviso y lo firma (Web Push y VAPID, solo con WebCrypto, sin
+  librerías). La primera vez genera las claves VAPID: la privada queda en Vault (`avisos_vapid`) y la pública en
+  `dem.config.vapid`. Ninguna llave pasa por nadie. Si hubiera que cambiarlas, se borra el secreto `avisos_vapid` y la
+  función genera otras cuando vuelve a arrancar; cada equipo lo nota al entrar (`mismaClaveAvisos`) y la persona vuelve
+  a activar los avisos.
+- El estado que recibe cada persona lo arma `dem.estado_de`. Lo que se le suma va en `dem.estado_mas`, que desde 018
+  solo junta funciones: `dem.estado_pedidos_comunicados` (016 y 017) y `dem.estado_avisos` (018). Lo que se agregue de
+  ahora en más va en una función nueva que `dem.estado_mas` sume, sin copiar `dem.estado_de` entera.
 - Supervisión (014): `sup_horas` carga horas a mano y guarda en `dem.bitacora.antes` cómo estaba el turno, para que
   `sup_deshacer` lo devuelva; `sup_restablecer` da una clave provisoria y guarda en `dem.personas.clave_provisoria` cómo
   quedó guardada, así `clave_cambiada` sabe si la persona la cambió; `sup_historial` manda los turnos y novedades de una
@@ -71,7 +80,7 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - Colaborador (016): `dem.pedidos` guarda lo que pide cada persona (vacaciones, franco, licencia o cambio de turno).
   `pedido_nuevo` y `pedido_cancelar` son de la persona; `sup_pedido` responde (supervisión y administración, nunca un
   pedido propio): aprobar vacaciones, franco o licencia carga la ausencia en `dem.licencias` (si no se pisa con otra) y
-  queda en `dem.cambios`; un cambio de turno aprobado no carga nada. `dem.estado_mas` suma `pedidos` (los propios y, para
+  queda en `dem.cambios`; un cambio de turno aprobado no carga nada. El estado suma `pedidos` (los propios y, para
   supervisión y administración, los del equipo) y `presentismo` (la regla, solo para quien tiene categoría).
 - Comunicados (017): `dem.comunicados` y `dem.comunicado_destinos`, una fila por persona que lo recibe, con `leido`. Los
   destinatarios quedan fijos al mandarlo. `comunicado_nuevo` (supervisión y administración), `comunicado_leido` (quien lo
@@ -79,6 +88,15 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   `comunicados` trae a cada persona los suyos con `destinos` y `leidos` solo de ella, y a supervisión y administración,
   los de 30 días con todos los destinatarios. La copia de los datos suma lo que arma `dem.copia_mas` (pedidos y
   comunicados): lo que se le agregue a la copia de ahora en más va ahí, sin copiar `admin_copia` entera.
+- Avisos al teléfono (018): `dem.suscripciones` (un equipo con los avisos activados) y `dem.notificaciones` (un aviso por
+  fila, con una `clave` única para que no se prepare dos veces y `vence`, después del cual ya no se manda). La tarea
+  `dem-avisos` (pg_cron, cada minuto) corre `dem.preparar_notificaciones` y `dem.disparar_avisos`, que llama a la función
+  avisos con pg_net si hay algo esperando; la función los toma con `dem.notif_tomar` y devuelve lo que contestó cada
+  servicio con `dem.notif_resultado`. `notif_suscribir`, `notif_quitar` y `notif_probar` son de la aplicación. En el
+  estado, `push` (la clave pública y cuántos equipos tiene la persona) y, solo para administración, `sistema` (minutos
+  desde que corrió el proceso que arma los turnos y si hay avisos que no salen), que el Tablero muestra como alertas.
+  En `src/real.js`, `sincronizarAvisos`, `activarAvisos` y `avisosConfigHtml`; `src/sw.js` muestra el aviso y, al
+  tocarlo, abre la vista que corresponde.
 - La vista de supervisión (`vistaSupervisor`): arriba lo urgente por sede (`urgenteHtml`: quién no llegó y los fichajes
   para revisar), después los pedidos de días, el equipo de hoy por sede y «Seguimiento». Las secciones que se pliegan
   salen de `plegable()`: en pantallas de más de 900 px arrancan abiertas y en el teléfono plegadas, y lo que cada persona
@@ -102,7 +120,7 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `supabase/config.json`: dirección del proyecto y llave pública. Ahí nunca va una llave privada.
 - `pruebas/servidor-falso.js`: copia de trabajo de las funciones de la base, con los datos en memoria. Si cambia una
   función en `supabase/migraciones/`, se cambia también ahí. Ahí `M.pedidos` es el registro de llamadas al servidor; los
-  pedidos de días están en `M.pedidosDias`.
+  pedidos de días están en `M.pedidosDias`. Los avisos al teléfono no salen de ahí: se guardan en `M.notificaciones`.
 - `sitio/` es salida de `armar.py`: no se edita a mano.
 - Los horarios de los turnos se guardan en minutos desde las 00:00 del día en que empieza el tramo. Un turno de noche
   termina pasado el minuto 1440 y pertenece al día en que empezó. Las marcas reales se guardan como instantes y se
@@ -216,8 +234,17 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   antigüedad, horas (las de feriado y día no laborable aparte), horas extra, faltas y llegadas tarde en días, vacaciones,
   licencias y francos en días del mes, ausencias con aviso y el presentismo; más el detalle de ausencias, faltas y
   llegadas tarde. El formato se ajusta cuando el estudio diga cómo lo quiere.
-- Configuración está en la barra de arriba, para todos los roles: apariencia, la cuenta (ahí está Cambiar clave), la
-  instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sueldos, Sedes, Personas y Registro.
+- Avisos al teléfono: cada persona los activa en Configuración, en cada teléfono o computadora que use (hasta 5; si
+  activa uno más, el más viejo deja de recibir). En iPhone llegan solo con la aplicación instalada (Agregar a inicio). Al
+  salir de la aplicación, ese equipo deja de recibir. Quien trabaja recibe uno media hora antes de su turno y otro si pasan
+  10 minutos de la hora sin que registre la entrada; supervisión, en ese mismo momento, quién no la registró (si no hay
+  nadie en supervisión, administración). Administración recibe si la pantalla de una sede no se conecta (con la misma regla
+  del aviso de arriba de todo, una vez por día y pantalla) y si se frena el proceso que arma los turnos de cada día (una
+  vez por día); eso mismo, y los avisos que no salen, aparecen como alertas en el Tablero. Un aviso que no salió a tiempo
+  no se manda tarde. Al tocarlo se abre la aplicación donde hay que mirar. «Mandarme un aviso de prueba» prueba el equipo.
+- Configuración está en la barra de arriba, para todos los roles: apariencia, la cuenta (ahí está Cambiar clave), los
+  avisos, la instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sueldos, Sedes, Personas y
+  Registro.
 - Apariencia: la aplicación se ve en claro aunque el equipo esté en modo oscuro. Cada persona puede elegir Claro,
   Oscuro o Automático (sigue al equipo). Se guarda en el equipo (`localStorage`, clave `plataforma-tema`), no en la
   cuenta, y vale también para la pantalla de ingreso.

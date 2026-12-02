@@ -31,11 +31,12 @@ function crear(opciones) {
   const carpeta = o.carpeta || path.join(raiz, 'sitio');
   const M = {
     desfase: 0, caido: false, pedidos: [], enlaces: {}, lectorCerrado: false,
-    config: { p: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30, recFeriado: 100, recNoLab: 0, advertencia: 2 }, sueldos: {}, ref: { hora: 0, fijo: 0 }, clave_inicial: null, instalacion_hash: null, instalacion_vence: 0, generado_hasta: null, asegurado: null },
+    config: { p: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30, recFeriado: 100, recNoLab: 0, advertencia: 2 }, sueldos: {}, ref: { hora: 0, fijo: 0 }, clave_inicial: null, instalacion_hash: null, instalacion_vence: 0, generado_hasta: null, asegurado: null,
+      vapid: 'BJ5GHXloe-mp7ZIGms39-oBqY1x-Qh-c2e7Qs586-rlSYqbzQJOK9t37KpnSBhiAICWUt0Rzt06xWLecNHAtudg' },
     usuarios: [], llaves: {}, renovables: {},
     personas: [], sedes: [], pantallas: [], vinculos: [], asignaciones: [], franjas: [], licencias: [], categorias: [],
     feriados: L.CALENDARIO.map(x => ({ f: x.f, nombre: x.nombre, tipo: x.tipo, nota: x.nota || '', propio: false })),
-    jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], bitacora: [], avisos: [], cambios: [], pedidosDias: [], comunicados: [], comunicadoDestinos: [],
+    jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], bitacora: [], avisos: [], cambios: [], pedidosDias: [], comunicados: [], comunicadoDestinos: [], suscripciones: [], notificaciones: [],
     sig: 0
   };
   const nuevoId = () => ++M.sig;
@@ -216,6 +217,10 @@ function crear(opciones) {
             destinos: staff ? ds.slice().sort((p, q) => p.persona_id - q.persona_id).map(d => String(d.persona_id)) : [String(r.id)],
             leidos: staff ? ds.filter(d => d.leido != null).sort((p, q) => p.leido - q.leido || p.persona_id - q.persona_id).map(d => String(d.persona_id)) : (mio && mio.leido != null ? [String(r.id)] : []) });
       });
+    /* Y los avisos al teléfono (018): la clave pública y cuántos equipos los tienen; a administración, cómo andan los
+       procesos automáticos. */
+    e.push = { vapid: M.config.vapid || null, equipos: M.suscripciones.filter(x => x.persona_id === r.id && x.activa).length };
+    e.sistema = admin ? { asegurado: M.config.asegurado == null ? null : Math.floor((t - M.config.asegurado) / 60000), avisosError: M.notificaciones.filter(n => n.estado === 'error').length, avisosDemorados: 0, avisosFalla: false } : null;
     if (admin) {
       e.claveInicial = M.config.clave_inicial != null;
       e.sueldos = M.config.sueldos;
@@ -533,6 +538,28 @@ function crear(opciones) {
     x.retirado = ahora(); x.retirado_por = r.id;
     cambio(r, 'comunicado_retirar', { id: x.id, sede: x.sede_id, autor: x.autor_id, texto: x.texto.slice(0, 80) });
     return conEstado(r);
+  };
+  const servicioAvisos = p => typeof p === 'string' && p.length <= 1000 && /^https:\/\/(fcm\.googleapis\.com|(updates\.)?push\.services\.mozilla\.com|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)*notify\.windows\.com)\//.test(p);
+  F.notif_suscribir = (uid, a) => {
+    const r = yo(uid), p = a.p || {}, endpoint = texto(p.endpoint).trim(), p256dh = texto(p.p256dh).trim(), auth = texto(p.auth).trim();
+    if (!servicioAvisos(endpoint)) error('Este navegador no tiene un servicio de avisos conocido.');
+    if (!/^[A-Za-z0-9_-]{86,88}$/.test(p256dh) || !/^[A-Za-z0-9_-]{21,24}$/.test(auth)) error('No se pudieron activar los avisos. Probá de nuevo.');
+    let x = M.suscripciones.find(q => q.endpoint === endpoint);
+    if (!x) { x = { id: nuevoId(), endpoint: endpoint }; M.suscripciones.push(x); }
+    Object.assign(x, { persona_id: r.id, p256dh: p256dh, auth: auth, equipo: texto(p.equipo).trim().slice(0, 120), alta: ahora() + x.id / 1000, fallos: 0, activa: true });
+    M.suscripciones.filter(q => q.persona_id === r.id && q.activa).sort((m, n) => n.alta - m.alta).slice(5).forEach(q => { q.activa = false; });
+    return conEstado(r);
+  };
+  F.notif_quitar = (uid, a) => {
+    const r = yo(uid, true), endpoint = texto((a.p || {}).endpoint).trim();
+    M.suscripciones.filter(q => q.endpoint === endpoint && q.persona_id === r.id).forEach(q => { q.activa = false; });
+    return { ok: true };
+  };
+  F.notif_probar = uid => {
+    const r = yo(uid);
+    if (!M.suscripciones.some(q => q.persona_id === r.id && q.activa)) error('Primero activá los avisos en este equipo.');
+    M.notificaciones.push({ id: nuevoId(), persona_id: r.id, tipo: 'prueba', titulo: 'Aviso de prueba', estado: 'pendiente', creado: ahora() });
+    return { ok: true };
   };
   F.sup_restablecer = (uid, a) => {
     const r = exigir(uid, 'supervisor', 'admin'), q = persona(Number(a.p_persona));

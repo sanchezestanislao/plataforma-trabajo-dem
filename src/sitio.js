@@ -52,5 +52,9 @@
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('sw.js').catch(() => { /* sin service worker la web funciona igual, pero necesita conexión */ });
     });
+    /* Al tocar un aviso con la aplicación abierta, el service worker pide ir a su sección. */
+    navigator.serviceWorker.addEventListener('message', e => {
+      if (e.data && typeof e.data.ir === 'string' && /^#[a-z]+$/.test(e.data.ir)) location.hash = e.data.ir;
+    });
   }
 })();

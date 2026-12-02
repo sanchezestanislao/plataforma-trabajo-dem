@@ -764,6 +764,13 @@ function tableroSedes(S, mes) {
 /* Lo que el dueño tiene que ver primero: lo que pasa ahora y lo que espera a alguien. Cada alerta dice adónde ir. */
 function alertasTablero(S) {
   const o = [], hoyJs = tramosDelDia(S);
+  /* En la versión real, el servidor dice si sus procesos automáticos andan. */
+  const sis = S.sistema;
+  if (sis && sis.asegurado != null && sis.asegurado > 30) {
+    const m = sis.asegurado;
+    o.push({ nivel: 'falta', ir: null, texto: 'El proceso automático que arma los turnos de cada día no corre hace ' + (m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : 'más de un día') + '. Sin él nadie puede fichar: avisale a quien mantiene la plataforma.' });
+  }
+  if (sis && (sis.avisosError || sis.avisosDemorados || sis.avisosFalla)) o.push({ nivel: 'obs', ir: null, texto: 'Hay avisos al teléfono que no se pudieron mandar. Avisale a quien mantiene la plataforma.' });
   const enSedes = js => enLista(Array.from(new Set(js.map(j => sedeNombre(S, j.sede)))).sort((a, b) => a.localeCompare(b, 'es')));
   const sinIng = hoyJs.filter(j => ev(S, j).enVivo);
   if (sinIng.length) o.push({ nivel: 'falta', ir: 'supervisor', texto: (sinIng.length === 1 ? nombreCompleto(colab(S, sinIng[0].c)) + ' no llegó a su turno' : sinIng.length + ' personas no llegaron a su turno') + ' en ' + enSedes(sinIng) + '.' });

@@ -765,6 +765,13 @@ function tableroSedes(S, mes) {
 /* Lo que el dueño tiene que ver primero: lo que pasa ahora y lo que espera a alguien. Cada alerta dice adónde ir. */
 function alertasTablero(S) {
   const o = [], hoyJs = tramosDelDia(S);
+  /* En la versión real, el servidor dice si sus procesos automáticos andan. */
+  const sis = S.sistema;
+  if (sis && sis.asegurado != null && sis.asegurado > 30) {
+    const m = sis.asegurado;
+    o.push({ nivel: 'falta', ir: null, texto: 'El proceso automático que arma los turnos de cada día no corre hace ' + (m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : 'más de un día') + '. Sin él nadie puede fichar: avisale a quien mantiene la plataforma.' });
+  }
+  if (sis && (sis.avisosError || sis.avisosDemorados || sis.avisosFalla)) o.push({ nivel: 'obs', ir: null, texto: 'Hay avisos al teléfono que no se pudieron mandar. Avisale a quien mantiene la plataforma.' });
   const enSedes = js => enLista(Array.from(new Set(js.map(j => sedeNombre(S, j.sede)))).sort((a, b) => a.localeCompare(b, 'es')));
   const sinIng = hoyJs.filter(j => ev(S, j).enVivo);
   if (sinIng.length) o.push({ nivel: 'falta', ir: 'supervisor', texto: (sinIng.length === 1 ? nombreCompleto(colab(S, sinIng[0].c)) + ' no llegó a su turno' : sinIng.length + ' personas no llegaron a su turno') + ' en ' + enSedes(sinIng) + '.' });
@@ -2342,6 +2349,7 @@ function adoptar(o) {
     novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: o.marcas || [],
     sueldos: o.sueldos || {}, categorias: o.categorias || [],
     pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined, comunicados: o.comunicados || [],
+    push: o.push || null, sistema: o.sistema || null,
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
@@ -2575,6 +2583,9 @@ async function cambiarClave(nueva, repetir) {
   if (fase === 'app') { aviso('Listo, tu clave quedó guardada.'); programarSondeo(); usarEnlaceQR(); }
 }
 async function salir() {
+  /* En un equipo compartido, los avisos de quien sale no le llegan a quien entre después. */
+  if (R.push && R.push.estado === 'activo') { try { await quitarAvisosDeEsteEquipo(); } catch (e) { /* sin conexión: se intentó */ } }
+  R.push = { estado: 'cargando', sincronizado: false };
   const llave = sesion && sesion.access_token;
   alIngreso('');
   R.dni = '';
@@ -3349,6 +3360,113 @@ function altaMasivaHtml() {
       (k && k.nombre && !k.leyendo ? '<p class="sub">Archivo: ' + esc(k.nombre) + '</p>' : '') + h + '</div></section>';
 }
 
+/* ---------- Avisos al teléfono ---------- */
+
+/* 'cargando', 'no' (este navegador no los recibe), 'bloqueado', 'inactivo' o 'activo'. */
+R.push = { estado: 'cargando', sincronizado: false };
+function pushDisponible() { return typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof window.PushManager !== 'undefined' && typeof window.Notification !== 'undefined'; }
+function iosSinInstalar() { return !!(window.instalacion && /^ios/.test(window.instalacion.modo())); }
+function nombreEquipo() {
+  const ua = navigator.userAgent || '';
+  const sistema = /iphone/i.test(ua) ? 'iPhone' : /ipad/i.test(ua) ? 'iPad' : /android/i.test(ua) ? 'Android' : /windows/i.test(ua) ? 'Windows' : /mac os/i.test(ua) ? 'Mac' : 'Otro equipo';
+  const nav = /edg\//i.test(ua) ? 'Edge' : /firefox|fxios/i.test(ua) ? 'Firefox' : /chrome|crios/i.test(ua) ? 'Chrome' : /safari/i.test(ua) ? 'Safari' : 'navegador';
+  return sistema + ', ' + nav;
+}
+async function registroSW() {
+  if (!pushDisponible()) return null;
+  try { return (await navigator.serviceWorker.getRegistration()) || null; } catch (e) { return null; }
+}
+function datosSuscripcion(sub) {
+  const j = sub.toJSON ? sub.toJSON() : {};
+  return { endpoint: sub.endpoint, p256dh: j.keys && j.keys.p256dh, auth: j.keys && j.keys.auth, equipo: nombreEquipo() };
+}
+/* Si la suscripción de este equipo se hizo con la clave pública que tiene hoy el servidor. Si el navegador no la dice,
+   se da por buena. */
+function mismaClaveAvisos(sub, clave) {
+  const k = sub && sub.options && sub.options.applicationServerKey;
+  if (!k || !clave) return true;
+  const a = new Uint8Array(k), b = deb64uCliente(clave);
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+/* Al entrar a la aplicación: si este equipo ya tiene los avisos activados, se le recuerda al servidor de quién es. Si el
+   servidor cambió sus claves, la suscripción vieja ya no sirve: se quita y la persona los vuelve a activar. */
+async function sincronizarAvisos() {
+  if (!pushDisponible()) { R.push.estado = 'no'; return; }
+  if (Notification.permission === 'denied') { R.push.estado = 'bloqueado'; return; }
+  const reg = await registroSW(), sub = reg && reg.pushManager ? await reg.pushManager.getSubscription().catch(() => null) : null;
+  if (!sub || Notification.permission !== 'granted') { R.push.estado = 'inactivo'; return; }
+  if (!mismaClaveAvisos(sub, S && S.push && S.push.vapid)) {
+    await quitarAvisosDeEsteEquipo();
+    R.push = { estado: 'inactivo', sincronizado: false };
+    return;
+  }
+  if (!R.push.sincronizado) {
+    const r = await llamar('notif_suscribir', { p: datosSuscripcion(sub) });
+    R.push.sincronizado = !!r.ok;
+  }
+  R.push.estado = 'activo';
+}
+async function activarAvisos() {
+  if (!pushDisponible()) { R.push.estado = 'no'; return; }
+  const clave = S.push && S.push.vapid;
+  if (!clave) { aviso('Los avisos todavía se están preparando. Probá en un rato.'); return; }
+  const permiso = await Notification.requestPermission();
+  if (permiso !== 'granted') { R.push.estado = permiso === 'denied' ? 'bloqueado' : 'inactivo'; return; }
+  let reg = await registroSW();
+  if (!reg) { try { await navigator.serviceWorker.register('sw.js'); reg = await navigator.serviceWorker.ready; } catch (e) { reg = null; } }
+  if (!reg) { aviso('No se pudieron activar los avisos en este equipo.'); return; }
+  let sub = await reg.pushManager.getSubscription().catch(() => null);
+  if (sub && !mismaClaveAvisos(sub, clave)) { try { await sub.unsubscribe(); } catch (e) { /* se reemplaza igual */ } sub = null; }
+  try {
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: deb64uCliente(clave) });
+  } catch (e) {
+    /* Una suscripción vieja con otra clave del servidor: se reemplaza. */
+    try { if (sub) await sub.unsubscribe(); sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: deb64uCliente(clave) }); } catch (e2) { sub = null; }
+  }
+  if (!sub) { aviso('No se pudieron activar los avisos en este equipo. Probá de nuevo.'); return; }
+  const r = await llamar('notif_suscribir', { p: datosSuscripcion(sub) });
+  if (!r.ok) { aviso(r.error || 'No se pudieron activar los avisos. Probá de nuevo.'); return; }
+  R.push = { estado: 'activo', sincronizado: true };
+  aviso('Listo: los avisos llegan a este equipo.');
+}
+/* Deja de recibir en este equipo: lo avisa al servidor y anula la suscripción del navegador. */
+async function quitarAvisosDeEsteEquipo() {
+  const reg = await registroSW(), sub = reg && reg.pushManager ? await reg.pushManager.getSubscription().catch(() => null) : null;
+  if (!sub) return true;
+  const r = await llamar('notif_quitar', { p: { endpoint: sub.endpoint } });
+  try { await sub.unsubscribe(); } catch (e) { /* el servidor ya no le manda */ }
+  return r.ok;
+}
+function deb64uCliente(t) {
+  const limpio = String(t).replace(/-/g, '+').replace(/_/g, '/'), s = atob(limpio + '='.repeat((4 - (limpio.length % 4)) % 4));
+  const o = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) o[i] = s.charCodeAt(i);
+  return o;
+}
+function avisosConfigHtml() {
+  const rol = S.yo.rol, que = [];
+  if (S.yo.colab) que.push('media hora antes de tu turno, y si pasaron 10 minutos sin que registres la entrada');
+  if (rol === 'supervisor') que.push('si alguien no registró la entrada 10 minutos después de empezar su turno');
+  if (rol === 'admin') que.push('si la pantalla de una sede deja de conectarse o si se frena el proceso que arma los turnos de cada día');
+  const para = que.length ? '<p>Te avisan ' + enLista(que) + '.</p>' : '<p>Te avisan lo que pase con tus turnos.</p>';
+  const e = R.push.estado, listo = S.push && S.push.vapid;
+  let cuerpo;
+  if (e === 'no') cuerpo = iosSinInstalar()
+    ? '<p>En iPhone, los avisos llegan con la aplicación instalada: tocá Compartir, elegí Agregar a inicio y abrila desde su ícono.</p>'
+    : '<p>Este navegador no puede recibir avisos. Probá con Chrome, Firefox, Edge o Safari actualizados.</p>';
+  else if (e === 'cargando') cuerpo = '<p>Revisando los avisos de este equipo…</p>';
+  else if (e === 'bloqueado') cuerpo = '<p>Los avisos están bloqueados para este sitio. Se permiten desde los ajustes del navegador, en Notificaciones o Permisos del sitio.</p>';
+  else if (e === 'activo') cuerpo = '<p><strong>Los avisos llegan a este equipo.</strong></p>' + para +
+    '<div class="botones izq"><button class="btn" type="button" data-a="avisos-probar" id="btn-avisos-probar">Mandarme un aviso de prueba</button><button class="btn" type="button" data-a="avisos-desactivar" id="btn-avisos-no">Desactivar</button></div>';
+  else if (!listo) cuerpo = para + '<p class="ayuda">Los avisos todavía se están preparando. Probá en un rato.</p>';
+  else cuerpo = para + '<div class="botones izq"><button class="btn primario" type="button" data-a="avisos-activar" id="btn-avisos-si">Activar avisos</button></div>' +
+    (iosSinInstalar() ? '<p class="ayuda">En iPhone, primero instalá la aplicación: tocá Compartir, elegí Agregar a inicio y abrila desde su ícono.</p>' : '');
+  return '<section class="seccion" id="config-avisos"><h2>Avisos</h2><p class="bajada">Llegan a este teléfono o computadora aunque la aplicación esté cerrada. Se activan en cada equipo.</p>' +
+    '<div class="panel relleno avisos-config">' + cuerpo + '</div></section>';
+}
+
 /* ---------- Eventos de la versión real ---------- */
 
 const SOLO_DEMO = ['hora', 'mas', 'dia', 'reiniciar'];
@@ -3413,6 +3531,15 @@ function clicReal(b) {
       const r = await llamar('sup_pedido', { p_id: Number(id), p_accion: aprobar ? 'aprobar' : 'rechazar', p_respuesta: el ? el.value : '' });
       aviso(r.ok ? (aprobar ? 'Pedido aprobado.' + (S.pedidos.some(p => p.id === id && p.tipo === 'cambio') ? ' El cambio de turno se carga en Asignaciones.' : ' La ausencia ya quedó cargada.') : 'Pedido respondido: no aprobado.') : r.error);
     });
+    return true;
+  }
+  if (a === 'avisos-activar') { conServidor(activarAvisos); return true; }
+  if (a === 'avisos-desactivar') {
+    conServidor(async () => { const ok = await quitarAvisosDeEsteEquipo(); R.push = { estado: 'inactivo', sincronizado: false }; aviso(ok ? 'Listo: los avisos ya no llegan a este equipo.' : 'No se pudo avisar al servidor. Probá de nuevo.'); await refrescar(true); });
+    return true;
+  }
+  if (a === 'avisos-probar') {
+    conServidor(async () => { const r = await llamar('notif_probar'); aviso(r.ok ? 'En unos segundos te llega un aviso de prueba.' : r.error); });
     return true;
   }
   if (a === 'comunicado-leido') {
@@ -3916,7 +4043,11 @@ async function arrancarPantalla() {
 
 /* ---------- Arranque ---------- */
 
-function programarSondeo() { clearInterval(sondeo); sondeo = setInterval(latido, 30000); }
+function programarSondeo() {
+  clearInterval(sondeo);
+  sondeo = setInterval(latido, 30000);
+  sincronizarAvisos().then(() => { if (fase === 'app' && location.hash === '#configuracion') render(); }).catch(() => { R.push.estado = 'inactivo'; });
+}
 async function arrancarReal() {
   document.body.classList.add('real');
   if (esDireccionPantalla(location.hash)) { arrancarPantalla(); return; }
@@ -5369,7 +5500,7 @@ function adminTablero() {
   t.esperado = t.impMes ? t.impHoy / t.impMes : 0;
   const pct = (a, b) => (b ? porc(a / b) : '—');
   const cifra = (titulo, valor, sub, extra) => '<div><p class="cifra-t">' + titulo + '</p><p class="cifra">' + valor + '</p><p class="sub">' + sub + '</p>' + (extra || '') + '</div>';
-  const irA = a => a.ir === 'supervisor' ? '<a class="btn chico" href="#supervisor">Ver en Supervisión</a>'
+  const irA = a => !a.ir ? '' : a.ir === 'supervisor' ? '<a class="btn chico" href="#supervisor">Ver en Supervisión</a>'
     : '<button class="btn chico" type="button" data-a="admin" data-tab="' + a.ir + '">Ver en ' + (a.ir === 'cronograma' ? 'Cronograma' : a.ir) + '</button>';
   const avisos = alertas.length
     ? '<ul class="alertas-tablero">' + alertas.map(a => '<li class="nota ' + a.nivel + '"><p>' + esc(a.texto) + '</p>' + irA(a) + '</li>').join('') + '</ul>'
@@ -5647,7 +5778,7 @@ function vistaConfig() {
     '<section class="seccion"><h2 id="config-apariencia">Apariencia</h2><p class="bajada">Elegí cómo se ve la aplicación. Queda guardado en este equipo: en otro teléfono o computadora se elige de nuevo.</p>' +
       '<div class="temas" role="radiogroup" aria-labelledby="config-apariencia">' + temas + '</div>' +
       '<p class="ayuda">Automático usa el modo claro u oscuro que tenga puesto este equipo.</p></section>' +
-    (REAL ? cuentaConfigHtml() + instalarConfigHtml() : '') + empresa +
+    (REAL ? cuentaConfigHtml() + avisosConfigHtml() + instalarConfigHtml() : '') + empresa +
   '</div>';
 }
 
@@ -6029,6 +6160,10 @@ else {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('sw.js').catch(() => { /* sin service worker la web funciona igual, pero necesita conexión */ });
+    });
+    /* Al tocar un aviso con la aplicación abierta, el service worker pide ir a su sección. */
+    navigator.serviceWorker.addEventListener('message', e => {
+      if (e.data && typeof e.data.ir === 'string' && /^#[a-z]+$/.test(e.data.ir)) location.hash = e.data.ir;
     });
   }
 })();
