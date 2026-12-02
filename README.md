@@ -53,8 +53,8 @@ node pruebas/servidor-falso.js
 Muestra la dirección para abrir y un código de primera configuración de prueba.
 
 La base tiene su propia prueba, `supabase/pruebas/base.sql`: un solo bloque que crea datos, recorre los casos y
-deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql` y `supervision.sql` sirven con
-la base en uso.
+deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql`, `supervision.sql` y
+`administracion.sql` sirven con la base en uso.
 
 ## Cómo se publica
 
@@ -129,6 +129,15 @@ y supervisión también la ve en su pantalla.
 - Desde el historial, supervisión restablece la clave de un colaborador: ve una clave provisoria de 8 números una sola
   vez, y la persona elige una nueva al entrar. La clave de supervisión y la de administración se restablecen desde
   Personas.
+
+## Administración: alta desde una planilla, registro y copia
+
+- Alta de varias personas: en Personas, «Bajar la planilla modelo», completar una fila por persona (una por sede si
+  trabaja en más de una) y «Subir la planilla completa». La aplicación muestra fila por fila lo que va a cargar y lo que
+  hay que corregir; con un error no se carga nada. Cada persona entra con su DNI y la clave inicial.
+- Registro: quién hizo cada cambio y cuándo, de lo más nuevo a lo más viejo, con lo que resolvió supervisión.
+- Copia de los datos: en Registro, «Descargar una copia en Excel» baja una hoja por tema para guardar fuera de la
+  plataforma. Tiene DNI y ubicaciones. No reemplaza las copias diarias de Supabase.
 
 ## Sueldos
 

@@ -1027,6 +1027,225 @@ function estadoNovedad(S, nId, estado) {
   if (n && ESTADOS_NOV[estado]) n.estado = estado;
 }
 
+/* ---------- Registro de cambios ---------- */
+
+/* Lo que hizo cada cambio, en palabras. `x` es una línea del registro: un cambio de administración (fuente 'c', con
+   `que` y `datos`) o una resolución de supervisión (fuente 'b', que ya trae su texto). Los nombres salen del estado:
+   quien ya no figura se nombra como tal. */
+const ROL_TEXTO = { colaborador: 'colaborador', supervisor: 'supervisión', admin: 'administración' };
+const REGLA_TEXTO = { gracia: ['tolerancia de llegada', ' min'], rojo: ['rojo desde', ' min de demora'], margen: ['margen antes de la hora extra', ' min'],
+  topeFijo: ['tope diario fijo', ' h'], topeHora: ['tope diario por hora', ' h'], traslado: ['traslado entre sedes', ' min'],
+  recFeriado: ['recargo en feriado', ' %'], recNoLab: ['recargo en día no laborable', ' %'] };
+function textoCambio(S, x) {
+  if (x.fuente === 'b') return cap(x.texto || '');
+  const d = x.datos || {}, o = [];
+  const quien = id => { const c = colab(S, String(id)); return c ? nombreCompleto(c) : 'una persona que ya no figura'; };
+  const sede = id => sedeNombre(S, String(id)) || 'una sede que ya no figura';
+  const nuevo = id => !/^[0-9]+$/.test(String(id == null ? '' : id));
+  const persona = p => (String((p.nombre || '') + ' ' + (p.apellido || '')).trim() || quien(p.id));
+  const horario = a => hm(a.ti) + ' a ' + hm(a.tf) + ', ' + listaDias(a.dias || []);
+  if (x.que === 'persona') {
+    if (!d.id) return 'Dio de alta a ' + persona(d) + ' (' + (ROL_TEXTO[d.rol] || d.rol) + ')';
+    if (d.activa === false) return 'Dio de baja a ' + persona(d);
+    return 'Cambió los datos de ' + persona(d) + ' (' + (ROL_TEXTO[d.rol] || d.rol) + ')';
+  }
+  if (x.que === 'alta_masiva') {
+    const n = (d.personas || []).length;
+    return 'Dio de alta a ' + n + (n === 1 ? ' persona' : ' personas') + ' desde una planilla' + (d.asignaciones ? ', con ' + d.asignaciones + (d.asignaciones === 1 ? ' asignación' : ' asignaciones') : '') +
+      (n && n <= 5 ? ': ' + enLista(d.personas.map(persona)) : '');
+  }
+  if (x.que === 'restablecer') return 'Restableció la clave de ' + quien(d.persona) + (d.provisoria ? ' con una clave provisoria' : ', que vuelve a la inicial');
+  if (x.que === 'telefono') return (d.accion === 'aceptar' ? 'Aceptó el teléfono nuevo de ' : 'Liberó el teléfono de ') + quien(d.persona);
+  if (x.que === 'clave_inicial') return 'Cambió la clave inicial';
+  if (x.que === 'sede') {
+    if (!d.id) return 'Agregó la sede ' + d.nombre;
+    return (d.activa === false ? 'Dio de baja la sede ' : 'Cambió los datos de la sede ') + (d.nombre || sede(d.id));
+  }
+  if (x.que === 'sede_codigo') return 'Cambió el QR impreso de ' + sede(d.sede);
+  if (x.que === 'aplicar') {
+    for (const a of d.asigs || []) {
+      if (nuevo(a.id)) o.push('Asignó a ' + quien(a.c) + ' en ' + sede(a.sede) + ', de ' + horario(a) + (a.modalidad === 'hora' ? ', por hora' : ', fijo'));
+      else o.push('Cambió la asignación de ' + quien(a.c) + ' en ' + sede(a.sede) + ': de ' + horario(a) + (a.activa === false ? ', inactiva' : ''));
+    }
+    const sedesFr = Array.from(new Set((d.franjas || []).map(f => f.sede)));
+    for (const sd of sedesFr) o.push('Cambió el horario contratado de ' + sede(sd));
+    if ((d.franjasQuitar || []).length) o.push('Quitó ' + (d.franjasQuitar.length === 1 ? 'una franja' : d.franjasQuitar.length + ' franjas') + ' del horario contratado');
+    for (const l of d.licencias || []) o.push('Cargó ' + (TIPOS_LIC[l.tipo] || 'una ausencia').toLowerCase() + ' de ' + quien(l.c) + ' del ' + fechaMedia(l.desde) + ' al ' + fechaMedia(l.hasta));
+    if ((d.licenciasQuitar || []).length) o.push('Quitó ' + (d.licenciasQuitar.length === 1 ? 'una ausencia' : d.licenciasQuitar.length + ' ausencias'));
+    for (const f of d.feriados || []) o.push('Cargó el ' + (f.tipo === 'no_laborable' ? 'día no laborable' : 'feriado') + ' del ' + fechaMedia(f.f) + (f.nombre ? ': ' + f.nombre : ''));
+    for (const f of d.feriadosQuitar || []) o.push('Quitó del calendario el ' + fechaMedia(f));
+    if (d.P) o.push('Cambió las reglas: ' + Object.keys(d.P).filter(k => REGLA_TEXTO[k]).map(k => REGLA_TEXTO[k][0] + ', ' + d.P[k] + REGLA_TEXTO[k][1]).join('; '));
+  }
+  if (x.que === 'sueldos') {
+    if (d.reglas && d.reglas.advertencia != null) o.push('Cambió la advertencia por demoras: ' + d.reglas.advertencia + (d.reglas.advertencia === 1 ? ' día' : ' días') + ' con llegada tarde en la semana');
+    if (d.sueldos) o.push('Cambió los datos del convenio');
+    for (const k of d.categorias || []) o.push((nuevo(k.id) ? 'Agregó la categoría ' : 'Cambió la categoría ') + [k.codigo, k.nombre].filter(Boolean).join(' '));
+    if ((d.categoriasQuitar || []).length) o.push('Quitó ' + (d.categoriasQuitar.length === 1 ? 'una categoría' : d.categoriasQuitar.length + ' categorías'));
+    for (const p of d.personasSueldo || []) o.push('Cambió la categoría o la fecha de ingreso de ' + quien(p.id));
+  }
+  return o.length ? o.join('. ') : 'Cambio en ' + String(x.que || 'la configuración').replace(/_/g, ' ');
+}
+
+/* ---------- Alta de varias personas desde una planilla ---------- */
+
+/* Columnas que se reconocen en la planilla, por su título (sin importar mayúsculas ni acentos). */
+const COLUMNAS_ALTA = [
+  ['dni', 'DNI', ['dni', 'documento', 'nro de documento', 'numero de documento', 'n° de documento']],
+  ['nombre', 'Nombre', ['nombre', 'nombres']],
+  ['apellido', 'Apellido', ['apellido', 'apellidos']],
+  ['rol', 'Rol', ['rol', 'puesto']],
+  ['sede', 'Sede', ['sede', 'lugar']],
+  ['dias', 'Días', ['dias', 'dias de trabajo']],
+  ['entrada', 'Entrada', ['entrada', 'hora de entrada', 'desde las', 'inicio']],
+  ['salida', 'Salida', ['salida', 'hora de salida', 'hasta las', 'fin']],
+  ['modalidad', 'Modalidad', ['modalidad', 'pago', 'forma de pago']],
+  ['valor', 'Valor', ['valor', 'monto', 'valor hora', 'importe']],
+  ['desde', 'Desde', ['desde', 'vigencia desde', 'desde el dia', 'empieza']],
+  ['categoria', 'Categoría', ['categoria']],
+  ['ingreso', 'Ingreso', ['ingreso', 'fecha de ingreso']]
+];
+function sinAcentos(t) { return String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+const DIA_TEXTO = { l: 1, lu: 1, lun: 1, lunes: 1, m: 2, ma: 2, mar: 2, martes: 2, x: 3, mi: 3, mie: 3, miercoles: 3, j: 4, ju: 4, jue: 4, jueves: 4,
+  v: 5, vi: 5, vie: 5, viernes: 5, s: 6, sa: 6, sab: 6, sabado: 6, sabados: 6, d: 7, do: 7, dom: 7, domingo: 7, domingos: 7 };
+/* Días escritos como se escriben: «lunes a viernes», «lun-vie», «L M X J V», «sábados y domingos», «todos». */
+function leerDias(t) {
+  let s = sinAcentos(t).replace(/\./g, '').replace(/^(los|las|de)\s+/, '');
+  if (!s) return null;
+  if (/^todos( los dias)?$|^lunes a domingo$/.test(s)) return SEMANA.slice();
+  const dias = [];
+  for (let parte of s.replace(/\s+y\s+/g, ',').replace(/[;\/+]/g, ',').split(',')) {
+    parte = parte.trim();
+    if (!parte) continue;
+    const r = /^([a-z]+)\s*(?:-|\sa\s|\sal\s)\s*([a-z]+)$/.exec(parte);
+    if (r) {
+      const a = DIA_TEXTO[r[1]], b = DIA_TEXTO[r[2]];
+      if (!a || !b) return null;
+      for (let d = a; ; d = d % 7 + 1) { if (dias.indexOf(d) < 0) dias.push(d); if (d === b) break; }
+      continue;
+    }
+    for (const w of parte.split(' ')) { const d = DIA_TEXTO[w]; if (!d) return null; if (dias.indexOf(d) < 0) dias.push(d); }
+  }
+  return dias.length ? dias.sort((x, y) => x - y) : null;
+}
+/* Una hora como la deja Excel (fracción del día, o fecha y hora) o como se escribe: 7, 7:30, 07.30, 7 h. */
+function leerHora(v) {
+  if (typeof v === 'number') {
+    if (!isFinite(v) || v < 0) return null;
+    if (v >= 20000) return Math.round((v - Math.floor(v)) * 1440) % 1440;
+    if (v < 1) return Math.round(v * 1440) % 1440;
+    if (v > 24) return null;
+    const h = Math.floor(v), mi = Math.round((v - h) * 100);
+    return mi > 59 || (h === 24 && mi) ? null : (h * 60 + mi) % 1440;
+  }
+  const m = /^(\d{1,2})(?:[:.,](\d{2}))?$/.exec(sinAcentos(v).replace(/\s*(h|hs|hrs|horas)$/, ''));
+  if (!m) return null;
+  const h = Number(m[1]), mi = Number(m[2] || 0);
+  return h > 24 || mi > 59 || (h === 24 && mi) ? null : (h * 60 + mi) % 1440;
+}
+/* Una fecha como la deja Excel (número de serie) o escrita como 31/12/2026 o 2026-12-31. */
+function leerFecha(v) {
+  if (typeof v === 'number') return v >= 20000 && v < 80000 ? isoDe(new Date(Math.round((Math.floor(v) - 25569) * 86400000))) : null;
+  const s = String(v == null ? '' : v).trim();
+  if (esFecha(s)) return s;
+  const m = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})$/.exec(s);
+  if (!m) return null;
+  const iso = (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) + '-' + pad(Number(m[2])) + '-' + pad(Number(m[1]));
+  return esFecha(iso) ? iso : null;
+}
+function leerRol(v) {
+  const s = sinAcentos(v);
+  if (!s || /^(colaborador|colaboradora|personal|operario|operaria|limpieza)$/.test(s)) return 'colaborador';
+  if (/^(supervisor|supervisora|supervision)$/.test(s)) return 'supervisor';
+  if (/^(admin|administrador|administradora|administracion)$/.test(s)) return 'admin';
+  return null;
+}
+function leerModalidad(v) {
+  const s = sinAcentos(v);
+  if (/^(fijo|fija|mensual|sueldo|sueldo fijo)$/.test(s)) return 'fijo';
+  if (/^(hora|horas|por hora|x hora|por horas)$/.test(s)) return 'hora';
+  return null;
+}
+/* Revisa las filas de una planilla de alta (la primera con algo escrito son los títulos) sin cargar nada. Cada fila es una
+   persona; una persona que trabaja en dos sedes va en dos filas con el mismo DNI. Las asignaciones pasan por las mismas
+   reglas que al cargarlas a mano, sobre una copia del estado. Devuelve las filas con sus errores, lo que hay que mandar
+   al servidor (personas, asigs y avisos de tope) y las columnas obligatorias que faltan. */
+function revisarAlta(S, filas) {
+  const o = { filas: [], personas: [], asigs: [], avisos: [], errores: 0, faltan: [], vacia: false };
+  const texto = v => String(v == null ? '' : v).trim();
+  const i0 = (filas || []).findIndex(f => f && f.some(v => texto(v) !== ''));
+  if (i0 < 0) { o.vacia = true; return o; }
+  const cols = {};
+  filas[i0].forEach((v, k) => {
+    const t = sinAcentos(v);
+    for (const c of COLUMNAS_ALTA) if (cols[c[0]] == null && c[2].indexOf(t) >= 0) cols[c[0]] = k;
+  });
+  for (const c of ['dni', 'nombre']) if (cols[c] == null) o.faltan.push(COLUMNAS_ALTA.find(x => x[0] === c)[1]);
+  if (o.faltan.length) return o;
+  const X = JSON.parse(JSON.stringify({ hoy: S.hoy, ahora: S.ahora, sig: S.sig || 1, P: S.P, ref: S.ref, colabs: S.colabs, asigs: S.asigs, sedes: S.sedes,
+    licencias: S.licencias || [], avisos: [], categorias: S.categorias || [], jornadas: [] }));
+  const porDni = {}, topesAntes = alertas(X).filter(x => x.tipo === 'tope').map(x => x.texto);
+  for (let i = i0 + 1; i < filas.length; i++) {
+    const f = filas[i] || [], val = c => (cols[c] == null ? '' : f[cols[c]]);
+    if (!COLUMNAS_ALTA.some(c => cols[c[0]] != null && texto(val(c[0])) !== '')) continue;
+    const r = { n: i + 1, errores: [], dni: texto(val('dni')).replace(/[.\s-]/g, ''), nombre: texto(val('nombre')), apellido: texto(val('apellido')), rol: leerRol(val('rol')), asig: null, cat: null, ingreso: null };
+    if (typeof val('dni') === 'number') r.dni = String(Math.round(val('dni')));
+    if (!/^[0-9]{6,9}$/.test(r.dni)) r.errores.push('DNI: escribilo solo con números, sin puntos');
+    const ya = S.colabs.find(c => c.dni && c.dni === r.dni);
+    if (ya) r.errores.push('Ya está cargado ese DNI, con ' + nombreCompleto(ya));
+    let p = porDni[r.dni];
+    if (p && !ya) {
+      if ((r.nombre && sinAcentos(r.nombre) !== sinAcentos(p.nombre)) || (r.apellido && sinAcentos(r.apellido) !== sinAcentos(p.apellido))) r.errores.push('El mismo DNI figura con otro nombre en la fila ' + p.n);
+      r.nombre = p.nombre; r.apellido = p.apellido; r.rol = p.rol;
+    } else if (!ya) {
+      if (!r.nombre) r.errores.push('Falta el nombre');
+      if (r.nombre.length > 30 || r.apellido.length > 40) r.errores.push('El nombre es demasiado largo');
+      if (!r.rol) r.errores.push('Rol: escribí colaborador, supervisión o administración');
+      if (texto(val('categoria'))) {
+        const k = categorias(X).find(x => sinAcentos(x.codigo) === sinAcentos(val('categoria')) || sinAcentos(x.nombre) === sinAcentos(val('categoria')));
+        if (k) r.cat = k.id; else r.errores.push('No hay una categoría «' + texto(val('categoria')) + '» en Sueldos');
+      }
+      if (texto(val('ingreso'))) { r.ingreso = leerFecha(val('ingreso')); if (!r.ingreso) r.errores.push('Ingreso: escribí la fecha como 31/12/2024'); }
+    }
+    const conHorario = r.conHorario = ['sede', 'dias', 'entrada', 'salida', 'modalidad', 'valor', 'desde'].some(c => texto(val(c)) !== '');
+    if (conHorario) {
+      const sd = X.sedes.find(x => x.activa !== false && sinAcentos(x.nombre) === sinAcentos(val('sede')));
+      const dias = leerDias(val('dias')), ti = leerHora(val('entrada')), tf = leerHora(val('salida')), mod = leerModalidad(val('modalidad'));
+      const desde = texto(val('desde')) ? leerFecha(val('desde')) : null;
+      if (!sd) r.errores.push(texto(val('sede')) ? 'No hay una sede «' + texto(val('sede')) + '»' : 'Falta la sede');
+      if (!dias) r.errores.push(texto(val('dias')) ? 'Días: escribilos como «lunes a viernes» o «lun, mié, vie»' : 'Faltan los días');
+      if (ti == null) r.errores.push('Entrada: escribí la hora como 07:00');
+      if (tf == null) r.errores.push('Salida: escribí la hora como 15:00');
+      if (ti != null && tf != null && ti === tf) r.errores.push('La entrada y la salida no pueden ser iguales');
+      if (!mod) r.errores.push('Modalidad: escribí fijo o por hora');
+      if (texto(val('desde')) && !desde) r.errores.push('Desde: escribí la fecha como 31/12/2026');
+      if (!r.errores.length) {
+        const cId = 'nuevo-' + r.dni;
+        if (!colab(X, cId)) X.colabs.push({ id: cId, nombre: r.nombre, apellido: r.apellido, rol: r.rol, activa: true, dni: r.dni, cat: p ? p.cat : r.cat });
+        let valor = typeof val('valor') === 'number' ? Math.round(val('valor')) : leerPesos(val('valor'));
+        if (!texto(val('valor'))) valor = valorSugerido(X, mod, null, cId);
+        r.asig = { c: cId, sede: sd.id, dias: dias, ti: ti, tf: finRel(ti, tf), modalidad: mod, valor: valor, activa: true, desde: desde, hasta: null };
+        if (!(valor > 0)) r.errores.push(texto(val('valor')) ? 'Valor: escribí el monto en pesos, sin centavos' : 'Falta el valor');
+        else {
+          const err = validarAsig(X, r.asig, null);
+          if (err) r.errores.push(err); else X.asigs.push(Object.assign({ id: 'n' + i }, r.asig));
+        }
+      }
+    }
+    if (!p && !ya && !r.errores.length) porDni[r.dni] = p = { n: r.n, nombre: r.nombre, apellido: r.apellido, rol: r.rol, cat: r.cat, ingreso: r.ingreso };
+    else if (!p && !ya && !porDni[r.dni]) porDni[r.dni] = { n: r.n, nombre: r.nombre, apellido: r.apellido, rol: r.rol, cat: r.cat, ingreso: r.ingreso, mal: true };
+    o.filas.push(r);
+    if (r.errores.length) o.errores++;
+  }
+  for (const dni of Object.keys(porDni)) {
+    const p = porDni[dni];
+    if (!p.mal) o.personas.push({ dni: dni, nombre: p.nombre, apellido: p.apellido, rol: p.rol, cat: p.cat || null, ingreso: p.ingreso || null });
+  }
+  for (const r of o.filas) if (r.asig && !r.errores.length) o.asigs.push({ dni: r.dni, sede: r.asig.sede, dias: r.asig.dias, ti: r.asig.ti, tf: r.asig.tf, modalidad: r.asig.modalidad, valor: r.asig.valor, desde: r.asig.desde });
+  /* Como al cargar una asignación a mano: supervisión recibe un aviso por cada tope diario que se pasa. */
+  o.avisos = alertas(X).filter(x => x.tipo === 'tope' && topesAntes.indexOf(x.texto) < 0).map(x => 'Asignación por encima del tope. ' + x.texto);
+  return o;
+}
+
 /* ---------- Acciones de administración ---------- */
 
 function partirNombre(t) { const p = String(t).trim().split(/\s+/); return { nombre: p.shift() || '', apellido: p.join(' ') }; }
@@ -1600,6 +1819,119 @@ function xlsx(hojas, cuando) {
     ['xl/sharedStrings.xml', tablaTextos]
   ].concat(hojasXml.map((x, i) => ['xl/worksheets/sheet' + (i + 1) + '.xml', x]));
   return zipSinComprimir(archivos.map(a => ({ nombre: a[0], datos: cod.encode(a[1]) })), cuando);
+}
+
+/* ---------- Leer la planilla que sube la persona ---------- */
+
+/* Filas de la primera hoja de un .xlsx, o de un .csv, como listas de valores (texto, número o true/false; '' si está
+   vacía). La fila 1 de la planilla es la posición 0. Excel guarda los .xlsx comprimidos: se descomprimen con
+   DecompressionStream, que tienen los navegadores y Node. Un .csv puede venir en UTF-8 o como lo guarda Excel en Windows. */
+async function leerFilas(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (b.length > 3 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4) return leerXlsx(b);
+  let t;
+  try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { t = new TextDecoder('windows-1252').decode(b); }
+  return leerCsv(t);
+}
+function xmlLeido(t) {
+  return t.replace(/&#x([0-9a-fA-F]+);/g, (m, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#([0-9]+);/g, (m, d) => String.fromCodePoint(Number(d)))
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+}
+function atributo(etiqueta, nombre) { const m = new RegExp('\\s' + nombre + '="([^"]*)"').exec(etiqueta); return m ? xmlLeido(m[1]) : null; }
+/* Índice del zip: nombre → { metodo, largo, inicio }. Los datos se sacan después, solo los que hacen falta. */
+function indiceZip(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let fin = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { fin = i; break; }
+  if (fin < 0) throw new Error('El archivo no es una planilla de Excel.');
+  const o = {}, cuantos = v.getUint16(fin + 10, true), dec = new TextDecoder();
+  let p = v.getUint32(fin + 16, true);
+  for (let i = 0; i < cuantos; i++) {
+    if (p + 46 > b.length || v.getUint32(p, true) !== 0x02014b50) throw new Error('El archivo está dañado.');
+    const largoNombre = v.getUint16(p + 28, true), local = v.getUint32(p + 42, true);
+    const nombre = dec.decode(b.subarray(p + 46, p + 46 + largoNombre));
+    const inicio = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    o[nombre] = { metodo: v.getUint16(p + 10, true), largo: v.getUint32(p + 20, true), inicio: inicio };
+    p += 46 + largoNombre + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return o;
+}
+async function sacarDelZip(b, e) {
+  const datos = b.subarray(e.inicio, e.inicio + e.largo);
+  if (e.metodo === 0) return datos;
+  if (e.metodo !== 8) throw new Error('El archivo usa una compresión que no conocemos.');
+  const flujo = new Blob([datos]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(flujo).arrayBuffer());
+}
+async function leerXlsx(b) {
+  const zip = indiceZip(b), dec = new TextDecoder();
+  const texto = async n => { const k = Object.keys(zip).find(x => x.replace(/^\//, '').toLowerCase() === n.toLowerCase()); return k ? dec.decode(await sacarDelZip(b, zip[k])) : null; };
+  const libro = await texto('xl/workbook.xml');
+  if (!libro) throw new Error('El archivo no es una planilla de Excel.');
+  const hoja = /<sheet\b[^>]*>/.exec(libro);
+  const id = hoja ? atributo(hoja[0], 'r:id') : null;
+  let ruta = 'xl/worksheets/sheet1.xml';
+  const rels = await texto('xl/_rels/workbook.xml.rels');
+  if (id && rels) {
+    const rel = (rels.match(/<Relationship\b[^>]*>/g) || []).find(r => atributo(r, 'Id') === id);
+    const destino = rel ? atributo(rel, 'Target') : null;
+    if (destino) ruta = destino.charAt(0) === '/' ? destino.slice(1) : 'xl/' + destino.replace(/^\.\//, '');
+  }
+  const textos = [], comunes = await texto('xl/sharedStrings.xml');
+  const unir = x => (x.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').match(/<t\b[^>]*>[\s\S]*?<\/t>|<t\b[^>]*\/>/g) || []).map(t => xmlLeido(t.replace(/^<t\b[^>]*>|<\/t>$|^<t\b[^>]*\/>$/g, ''))).join('');
+  if (comunes) for (const si of comunes.match(/<si>[\s\S]*?<\/si>|<si\/>/g) || []) textos.push(unir(si));
+  const xml = await texto(ruta);
+  if (!xml) throw new Error('La planilla no tiene hojas.');
+  const filas = [], letras = c => { let n = 0; for (const ch of c) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  let numero = 0;
+  for (const fila of xml.match(/<row\b[^>]*\/>|<row\b[^>]*>[\s\S]*?<\/row>/g) || []) {
+    const r = Number(atributo(fila, 'r')) || numero + 1;
+    numero = r;
+    const valores = [];
+    let col = -1;
+    for (const c of fila.match(/<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/g) || []) {
+      const ref = atributo(c.slice(0, c.indexOf('>') + 1), 'r'), tipo = atributo(c.slice(0, c.indexOf('>') + 1), 't');
+      col = ref ? letras(ref.replace(/[0-9]+$/, '')) : col + 1;
+      const v = /<v>([\s\S]*?)<\/v>/.exec(c);
+      let valor = '';
+      if (tipo === 'inlineStr') valor = unir(c);
+      else if (v && tipo === 's') valor = textos[Number(v[1])] == null ? '' : textos[Number(v[1])];
+      else if (v && tipo === 'b') valor = v[1] === '1';
+      else if (v && (tipo === 'str' || tipo === 'e')) valor = tipo === 'e' ? '' : xmlLeido(v[1]);
+      else if (v) valor = Number(v[1]);
+      while (valores.length < col) valores.push('');
+      valores[col] = valor;
+    }
+    while (filas.length < r - 1) filas.push([]);
+    filas[r - 1] = valores;
+  }
+  return filas;
+}
+/* Un .csv separado por punto y coma (como lo guarda Excel en castellano), por comas o por tabulaciones. */
+function leerCsv(t) {
+  t = String(t).replace(/^﻿/, '');
+  const primera = t.split(/\r?\n/, 1)[0];
+  const cuenta = s => primera.split(s).length - 1;
+  const sep = cuenta(';') >= Math.max(1, cuenta(',')) ? ';' : cuenta('\t') > cuenta(',') ? '\t' : ',';
+  const filas = [[]];
+  let campo = '', comillas = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (comillas) {
+      if (ch !== '"') campo += ch;
+      else if (t[i + 1] === '"') { campo += '"'; i++; }
+      else comillas = false;
+    }
+    else if (ch === '"' && campo === '') comillas = true;
+    else if (ch === sep) { filas[filas.length - 1].push(campo); campo = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && t[i + 1] === '\n') i++;
+      filas[filas.length - 1].push(campo); campo = ''; filas.push([]);
+    }
+    else campo += ch;
+  }
+  filas[filas.length - 1].push(campo);
+  return filas;
 }
 
 'use strict';
@@ -2352,7 +2684,8 @@ function adminPersonas() {
   return '<section class="seccion"><h2>Clave inicial</h2><div class="panel relleno">' + clave + '</div></section>' +
     '<section class="seccion"><h2>Personas</h2><p class="bajada">Cada persona ingresa con su DNI. Colaborador ficha y carga novedades; Supervisión además resuelve el día a día del equipo; Administración configura todo. Quien se va no se borra: se da de baja y su historia queda.' +
       (S.colabs.some(c => c.superadmin) ? ' La cuenta de superadministrador no se puede dar de baja ni cambiar de rol, y sus datos y su clave se cambian solo desde esa cuenta.' : '') + '</p>' +
-    '<div class="panel"><div class="tabla-wrap"><table class="tabla-personas"><thead><tr><th>Persona</th><th>DNI</th><th>Rol</th><th>Acceso</th><th>Teléfono para fichar</th><th class="num">Acciones</th></tr></thead><tbody>' + filas + '</tbody></table></div>' + alta + '</div></section>';
+    '<div class="panel"><div class="tabla-wrap"><table class="tabla-personas"><thead><tr><th>Persona</th><th>DNI</th><th>Rol</th><th>Acceso</th><th>Teléfono para fichar</th><th class="num">Acciones</th></tr></thead><tbody>' + filas + '</tbody></table></div>' + alta + '</div></section>' +
+    altaMasivaHtml();
 }
 /* Códigos plus de Google Maps (Open Location Code): "47VH4563+XX" o, acortado, "4563+XX Mendoza". */
 const PLUS = '23456789CFGHJMPQRVWX';
@@ -2613,6 +2946,147 @@ function restablecerHtml(c) {
   return '<button class="btn chico" type="button" data-a="sup-restablecer" data-id="' + c.id + '" id="rest-' + c.id + '">Restablecer su clave</button>';
 }
 
+/* ---------- Registro de cambios y copia de los datos (Administración) ---------- */
+
+/* El registro viene del servidor de a 100 líneas, de lo más nuevo a lo más viejo; «Ver cambios anteriores» pide las siguientes. */
+async function pedirRegistro(mas) {
+  const k = S.ui.registro || { lineas: [] }, antes = mas && k.lineas.length ? k.lineas[k.lineas.length - 1].cursor : null;
+  S.ui.registro = { lineas: mas ? k.lineas : [], mas: k.mas, cargando: true, error: '' };
+  render();
+  const r = await llamar('admin_registro', { p_antes: antes });
+  if (!S || !S.ui.registro) return;
+  S.ui.registro = r.ok ? { lineas: S.ui.registro.lineas.concat(r.lineas || []), mas: !!r.mas, cargando: false, error: '' }
+    : Object.assign({}, S.ui.registro, { cargando: false, error: r.error || 'No se pudo traer el registro. Probá de nuevo.' });
+  if (escribiendo()) dibujoPendiente = true; else dibujarSinPerder();
+}
+function adminRegistro() {
+  if (!S.ui.registro) { S.ui.registro = { lineas: [], cargando: true }; setTimeout(() => pedirRegistro(false), 0); }
+  const k = S.ui.registro, ayer = sumarDias(S.hoy, -1);
+  let dia = null, h = '';
+  for (const x of k.lineas) {
+    if (x.f !== dia) { dia = x.f; h += '<li class="reg-dia">' + (x.f === S.hoy ? 'Hoy, ' + fechaLarga(x.f) : x.f === ayer ? 'Ayer, ' + fechaLarga(x.f) : cap(fechaLarga(x.f)) + (x.f.slice(0, 4) !== S.hoy.slice(0, 4) ? ' de ' + x.f.slice(0, 4) : '')) + '</li>'; }
+    h += '<li class="reg"><span class="reg-hora">' + hm(x.m) + '</span><div><p>' + esc(textoCambio(S, x)) + '.</p><p class="sub">' + esc(x.quien) + (x.fuente === 'b' ? ', desde Supervisión' : '') + '</p></div></li>';
+  }
+  const pie = k.cargando ? '<p class="vacio" role="status">Buscando…</p>'
+    : k.error ? '<p class="vacio">' + esc(k.error) + '</p>'
+    : !k.lineas.length ? '<p class="vacio">Todavía no hay cambios registrados.</p>'
+    : k.mas ? '<p class="relleno"><button class="btn chico" type="button" data-a="registro-mas" id="btn-registro-mas">Ver cambios anteriores</button></p>' : '';
+  return '<section class="seccion"><h2>Registro de cambios</h2><p class="bajada">Quién hizo cada cambio y cuándo: altas y bajas, asignaciones, ausencias, feriados, reglas, sueldos, claves y lo que resolvió supervisión.</p>' +
+      '<div class="panel">' + (h ? '<ul class="registro" id="registro">' + h + '</ul>' : '') + pie + '</div></section>' +
+    '<section class="seccion"><h2>Copia de los datos</h2><p class="bajada">Una planilla de Excel con las personas, sedes, asignaciones, turnos, fichajes, ausencias, novedades, categorías y este registro, para guardar fuera de la plataforma. Tiene DNI y ubicaciones: guardala en un lugar seguro. No reemplaza las copias diarias de Supabase.</p>' +
+      '<div class="panel relleno"><button class="btn primario" type="button" data-a="copia-bajar" id="btn-copia">Descargar una copia en Excel</button></div></section>';
+}
+const GEO_TEXTO = { ok: 'En la sede', lejos: 'Lejos de la sede', imprecisa: 'Ubicación poco precisa', sin_dato: 'Sin ubicación', sin_sede: 'La sede no tenía ubicación' };
+const TEL_TEXTO = { registrado: 'El suyo', nuevo: 'El suyo, la primera vez', otro: 'Otro teléfono', compartido: 'El de otra persona', sin_dato: 'Sin dato' };
+/* La copia completa, en una hoja por tema. Los estados de los turnos salen de las mismas reglas que la pantalla. */
+function planillaCopia(d) {
+  const pers = {}, sedes = {}, jor = {}, cats = {};
+  for (const p of d.personas) pers[p.id] = p;
+  for (const x of d.sedes) sedes[x.id] = x;
+  for (const k of d.categorias) cats[k.id] = k;
+  const nom = id => (pers[id] ? nombreCompleto(pers[id]) : ''), dni = id => (pers[id] ? pers[id].dni : ''), sede = id => (sedes[id] ? sedes[id].nombre : '');
+  const si = b => (b ? 'Sí' : 'No'), f = v => (v ? { v: v, e: 'fecha' } : null), hora = v => (v == null ? null : { v: v, e: 'hora' }), plata = v => ({ v: v, e: 'entero' });
+  const titulos = l => l.map(t => ({ v: t, e: 'negrita' }));
+  const X = { P: S.P, hoy: S.hoy, ahora: S.ahora };
+  const jornadas = d.jornadas.map(j => Object.assign({}, JORNADA_BASE, j));
+  for (const j of jornadas) jor[j.id] = j;
+  const hoja = (nombre, anchos, cab, filas) => ({ nombre: nombre, anchos: anchos, fijas: 1, filtro: true, filas: [titulos(cab)].concat(filas) });
+  return [
+    hoja('Personas', [12, 16, 18, 15, 10, 15, 22, 12, 12], ['DNI', 'Nombre', 'Apellido', 'Rol', 'Estado', 'Primer ingreso', 'Categoría', 'Ingreso', 'Alta'],
+      d.personas.map(p => [p.dni, p.nombre, p.apellido, ROLES[p.rol] || p.rol, p.activa ? 'Activa' : 'De baja', p.acceso === 'pendiente' ? 'Pendiente' : 'Hecho',
+        cats[p.cat] ? [cats[p.cat].codigo, cats[p.cat].nombre].filter(Boolean).join(' ') : '', f(p.ingreso), f(p.alta)])),
+    hoja('Sedes', [24, 30, 12, 12, 10, 24, 10], ['Sede', 'Dirección', 'Latitud', 'Longitud', 'Radio (m)', 'Cómo se ficha', 'Estado'],
+      d.sedes.map(x => [x.nombre, x.direccion, x.lat, x.lon, x.radio, VERIFICACION[x.verificacion] || x.verificacion, x.activa ? 'Activa' : 'De baja'])),
+    hoja('Asignaciones', [22, 12, 20, 24, 9, 9, 11, 12, 10, 12, 12], ['Persona', 'DNI', 'Sede', 'Días', 'Entrada', 'Salida', 'Modalidad', 'Valor', 'Estado', 'Desde', 'Hasta'],
+      d.asigs.map(a => [nom(a.c), dni(a.c), sede(a.sede), cap(listaDias(a.dias)), hora(a.ti), hora(a.tf), a.modalidad === 'hora' ? 'Por hora' : 'Fijo', plata(a.valor), a.activa ? 'Activa' : 'Inactiva', f(a.desde), f(a.hasta)])),
+    hoja('Turnos', [12, 22, 12, 20, 9, 9, 9, 22, 9, 22, 34, 18], ['Fecha', 'Persona', 'DNI', 'Sede', 'Desde', 'Hasta', 'Entrada', 'Cómo entró', 'Salida', 'Cómo salió', 'Estado', 'Ausencia'],
+      jornadas.map(j => [f(j.f), nom(j.c), dni(j.c), sede(j.sede), hora(j.ti), hora(j.tf), hora(j.entrada), j.entrada == null ? '' : cap(METODO[j.metodoIn] || ''),
+        hora(j.salida), j.salida == null ? (j.metodoOut ? cap(METODO[j.metodoOut] || '') : '') : cap(METODO[j.metodoOut] || ''), ev(X, j).detalle, j.justif ? MOTIVOS[j.justif] : ''])),
+    hoja('Fichajes', [18, 22, 12, 20, 9, 22, 22, 12, 20, 10, 10, 22], ['Fecha y hora', 'Persona', 'DNI', 'Sede', 'Tipo', 'Cómo', 'Ubicación', 'Distancia (m)', 'Teléfono', 'Revisado', 'Anulado', 'Lo cargó'],
+      d.marcas.map(m => [m.momento, nom(m.c), dni(m.c), jor[m.j] ? sede(jor[m.j].sede) : '', m.tipo === 'entrada' ? 'Entrada' : 'Salida', cap(METODO[m.via] || m.via),
+        GEO_TEXTO[m.geo] || m.geo, m.distancia, TEL_TEXTO[m.tel] || m.tel, si(m.revisada), si(m.anulada), m.via === 'supervisor' ? nom(m.autor) : ''])),
+    hoja('Ausencias', [22, 12, 14, 12, 12], ['Persona', 'DNI', 'Tipo', 'Desde', 'Hasta'],
+      d.licencias.map(l => [nom(l.c), dni(l.c), TIPOS_LIC[l.tipo] || l.tipo, f(l.desde), f(l.hasta)])),
+    hoja('Novedades', [16, 22, 20, 26, 10, 50, 12], ['Fecha y hora', 'Persona', 'Sede', 'Tipo', 'Urgencia', 'Qué pasó', 'Estado'],
+      d.novedades.map(n => [n.momento, nom(n.c), sede(n.sede), TIPOS_NOV[n.tipo] || n.tipo, CRITICIDAD[n.crit] || n.crit, n.texto, ESTADOS_NOV[n.estado] || n.estado])),
+    hoja('Categorías', [10, 28, 14, 16, 10], ['Código', 'Nombre', 'Básico', 'No remunerativo', 'Vigente'],
+      d.categorias.map(k => [k.codigo, k.nombre, plata(k.basico), plata(k.noRem), si(k.activa)])),
+    hoja('Registro', [16, 24, 90], ['Fecha y hora', 'Quién', 'Qué'],
+      d.registro.map(x => [x.momento, x.quien, textoCambio(S, x)]))
+  ];
+}
+async function descargarCopia() {
+  const r = await llamar('admin_copia', {});
+  if (!r.ok) { aviso(r.error || 'No se pudo armar la copia. Probá de nuevo.'); return; }
+  try { aviso('Copia descargada: ' + bajarPlanilla(planillaCopia(r), 'copia-plataforma-' + S.hoy + '.xlsx') + '.'); }
+  catch (e) { aviso('No pudimos armar la planilla. Probá de nuevo.'); }
+}
+
+/* ---------- Alta de varias personas desde una planilla (Administración, Personas) ---------- */
+
+function planillaModelo() {
+  const negr = t => ({ v: t, e: 'negrita' }), sedes = S.sedes.filter(x => x.activa !== false).map(x => x.nombre), cats = categorias(S).map(k => [k.codigo, k.nombre].filter(Boolean).join(' '));
+  const ayuda = [
+    'Una fila por persona. Si alguien trabaja en más de una sede, va en una fila por sede, con el mismo DNI.',
+    'DNI: solo números. Rol: colaborador, supervisión o administración; si queda vacío, colaborador.',
+    'Sede, Días, Entrada, Salida, Modalidad y Valor son su horario. Si quedan vacíos, la persona se da de alta sin asignación.',
+    'Días: «lunes a viernes», «lun, mié, vie», «sábados y domingos» o «todos».',
+    'Entrada y Salida: la hora, como 07:00. Un turno de noche termina al día siguiente: de 22:00 a 06:00.',
+    'Modalidad: fijo o por hora. Valor: en pesos, sin centavos; si queda vacío, se usa el básico de su categoría o el último valor cargado.',
+    'Desde (opcional): el día en que empieza ese horario. Categoría (opcional): el código o el nombre que figura en Sueldos. Ingreso (opcional): la fecha de ingreso a la empresa.',
+    'Cada persona entra con su DNI y la clave inicial, y elige la suya en el primer ingreso.',
+    sedes.length ? 'Sedes cargadas: ' + sedes.join(', ') + '.' : 'Todavía no hay sedes cargadas: se cargan en Administración, Sedes.',
+    cats.length ? 'Categorías cargadas: ' + cats.join(', ') + '.' : ''
+  ].filter(Boolean);
+  return [
+    { nombre: 'Personas', anchos: [12, 16, 18, 15, 22, 20, 9, 9, 11, 12, 12, 14, 12], fijas: 1, filas: [COLUMNAS_ALTA.map(c => negr(c[1]))] },
+    { nombre: 'Cómo completarla', anchos: [110], filas: [[negr('Cómo completar la hoja Personas')]].concat(ayuda.map(t => [t])) }
+  ];
+}
+async function leerAltaMasiva(archivo) {
+  if (!archivo) return;
+  if (archivo.size > 5 * 1024 * 1024) { S.ui.alta = { nombre: archivo.name, error: 'El archivo es muy grande. Subí una planilla de hasta 5 MB.' }; render(); return; }
+  S.ui.alta = { nombre: archivo.name, leyendo: true };
+  render();
+  try {
+    const filas = await leerFilas(new Uint8Array(await archivo.arrayBuffer()));
+    S.ui.alta = { nombre: archivo.name, R: revisarAlta(S, filas) };
+  } catch (e) {
+    S.ui.alta = { nombre: archivo.name, error: 'No pudimos leer ese archivo. Guardalo como planilla de Excel (.xlsx) o como .csv y probá de nuevo.' };
+  }
+  render();
+}
+function altaMasivaHtml() {
+  const k = S.ui.alta;
+  let h = '';
+  if (k && k.leyendo) h = '<p class="sub" role="status">Leyendo ' + esc(k.nombre) + '…</p>';
+  else if (k && k.error) h = '<p class="nota falta">' + esc(k.error) + '</p>';
+  else if (k && k.R) {
+    const R = k.R, n = R.personas.length;
+    if (R.faltan.length) h = '<p class="nota falta">A la planilla le falta la columna ' + enLista(R.faltan) + '. Usá la planilla modelo: la primera fila lleva los títulos.</p>';
+    else if (!R.filas.length) h = '<p class="nota falta">La planilla no tiene filas con personas debajo de los títulos.</p>';
+    else {
+      const filas = R.filas.map(r => {
+        const a = r.asig;
+        const asig = a ? esc(sedeNombre(S, a.sede)) + '<span class="sub">' + cap(listaDias(a.dias)) + ', de ' + hm(a.ti) + ' a ' + hm(a.tf) + '. ' + (a.modalidad === 'hora' ? 'Por hora' : 'Fijo') + (a.valor > 0 ? ', ' + ARS.format(a.valor) : '') + '</span>' : '<span class="sub">' + (r.conHorario ? 'Hay que revisar el horario' : 'Sin asignación') + '</span>';
+        return '<tr' + (r.errores.length ? ' class="con-error"' : '') + '><td class="num">' + r.n + '</td><td><span class="nombre">' + esc([r.nombre, r.apellido].filter(Boolean).join(' ') || 'Sin nombre') + '</span><span class="sub">DNI ' + esc(r.dni || 'sin escribir') + '</span></td>' +
+          '<td>' + (r.rol ? ROLES[r.rol] : '') + '</td><td>' + asig + '</td>' +
+          '<td>' + (r.errores.length ? '<ul class="errores">' + r.errores.map(e => '<li>' + esc(e) + '.</li>').join('') + '</ul>' : '<span class="pill est-resuelta">Lista</span>') + '</td></tr>';
+      }).join('');
+      const aviso = !S.claveInicial ? '<p class="nota falta">Antes de dar de alta personas, definí la clave inicial, arriba.</p>'
+        : R.errores ? '<p class="nota falta">' + (R.errores === 1 ? 'Hay una fila para corregir' : 'Hay ' + R.errores + ' filas para corregir') + '. Corregí la planilla y volvé a subirla: no se cargó nada todavía.</p>'
+        : '<p class="nota ok">Todo en orden: ' + n + (n === 1 ? ' persona' : ' personas') + (R.asigs.length ? ', con ' + R.asigs.length + (R.asigs.length === 1 ? ' asignación' : ' asignaciones') : '') + ', para dar de alta.' + (R.avisos.length ? ' ' + (R.avisos.length === 1 ? 'Una asignación pasa' : R.avisos.length + ' asignaciones pasan') + ' el tope diario: supervisión va a recibir el aviso.' : '') + '</p>';
+      h = aviso + '<div class="tabla-wrap"><table class="tabla-alta"><caption class="oculto">Filas de ' + esc(k.nombre) + '</caption><thead><tr><th class="num">Fila</th><th>Persona</th><th>Rol</th><th>Asignación</th><th>Estado</th></tr></thead><tbody>' + filas + '</tbody></table></div>' +
+        '<div class="botones izq">' + (!R.errores && n && S.claveInicial ? '<button class="btn primario" type="button" data-a="alta-cargar" id="btn-alta-cargar">Dar de alta a ' + (n === 1 ? 'una persona' : n + ' personas') + '</button>' : '') +
+        '<button class="btn" type="button" data-a="alta-cancelar" id="btn-alta-cancelar">' + (R.errores ? 'Cerrar' : 'Cancelar') + '</button></div>';
+    }
+  }
+  return '<section class="seccion" id="alta-masiva"><h2>Alta de varias personas</h2><p class="bajada">Para cargar al personal de una vez: bajá la planilla modelo, completá una fila por persona y subila. Antes de dar de alta a nadie, te mostramos qué se va a cargar y qué hay que corregir.</p>' +
+    '<div class="panel relleno alta-masiva"><div class="botones izq"><button class="btn" type="button" data-a="alta-modelo" id="btn-alta-modelo">Bajar la planilla modelo</button>' +
+      '<label class="btn primario boton-archivo">Subir la planilla completa<input type="file" id="am-archivo" class="archivo-oculto" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"></label></div>' +
+      (k && k.nombre && !k.leyendo ? '<p class="sub">Archivo: ' + esc(k.nombre) + '</p>' : '') + h + '</div></section>';
+}
+
 /* ---------- Eventos de la versión real ---------- */
 
 const SOLO_DEMO = ['hora', 'mas', 'dia', 'reiniciar'];
@@ -2647,6 +3121,26 @@ function clicReal(b) {
     return true;
   }
   if (a === 'deshacer') { conServidor(async () => { const r = await llamar('sup_deshacer', { p_id: Number(b.dataset.b) }); aviso(r.ok ? 'Resolución deshecha.' : r.error); }); return true; }
+  if ((a === 'admin' || a === 'ir-admin') && b.dataset.tab === 'registro') S.ui.registro = null;
+  if (a === 'registro-mas') { pedirRegistro(true); return true; }
+  if (a === 'copia-bajar') { conServidor(descargarCopia); return true; }
+  if (a === 'alta-modelo') {
+    try { aviso('Planilla modelo descargada: ' + bajarPlanilla(planillaModelo(), 'alta-de-personas.xlsx') + '.'); } catch (e) { aviso('No pudimos armar la planilla. Probá de nuevo.'); }
+    return true;
+  }
+  if (a === 'alta-cancelar') { S.ui.alta = null; render(); return true; }
+  if (a === 'alta-cargar') {
+    const R = S.ui.alta && S.ui.alta.R;
+    if (!R || R.errores || !R.personas.length) return true;
+    conServidor(async () => {
+      const r = await llamar('admin_alta_masiva', { p: { personas: R.personas, asigs: R.asigs, avisos: R.avisos } });
+      if (r.ok) {
+        S.ui.alta = null;
+        aviso('Listo: ' + (r.personas === 1 ? 'una persona dada de alta' : r.personas + ' personas dadas de alta') + (r.asignaciones ? ', con ' + r.asignaciones + (r.asignaciones === 1 ? ' asignación' : ' asignaciones') : '') + '. Cada una entra con su DNI y la clave inicial.');
+      } else S.ui.alta = Object.assign({}, S.ui.alta, { error: r.error || 'No se pudo dar de alta. Probá de nuevo.' });
+    });
+    return true;
+  }
   if (a === 'sup-restablecer') { S.ui.restablecer = id; S.ui.provisoria = null; render(); return true; }
   if (a === 'sup-restablecer-no') { S.ui.restablecer = null; render(); return true; }
   if (a === 'sup-provisoria-ok') { S.ui.provisoria = null; render(); return true; }
@@ -2765,6 +3259,7 @@ function clicReal(b) {
 /* Devuelve true si se hizo cargo del cambio. */
 function cambioReal(t) {
   if (!S) return true;
+  if (t.id === 'am-archivo') { leerAltaMasiva(t.files && t.files[0]); t.value = ''; return true; }
   const ds = t.dataset, valor = t.type === 'checkbox' ? t.checked : t.value;
   let accion = null, exceso = '';
   if (ds.asig) { accion = X => editarAsig(X, ds.asig, ds.campo, valor, ds.dia); exceso = 'La asignación supera el tope diario. Supervisión ya tiene el aviso.'; }
@@ -3189,7 +3684,7 @@ const LETRA_DIA = { 1: 'L', 2: 'M', 3: 'M', 4: 'J', 5: 'V', 6: 'S', 7: 'D' };
 const LIC_CORTA = { vacaciones: 'Vacac.', licencia: 'Licencia', franco: 'Franco' };
 const nb = t => String(t).replace(/ /g, '&nbsp;');
 const ADMIN_TABS = REAL
-  ? [['cronograma', 'Cronograma'], ['personas', 'Personas'], ['personal', 'Asignaciones'], ['sedes', 'Sedes'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación']]
+  ? [['cronograma', 'Cronograma'], ['personas', 'Personas'], ['personal', 'Asignaciones'], ['sedes', 'Sedes'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación'], ['registro', 'Registro']]
   : [['cronograma', 'Cronograma'], ['personal', 'Personal y asignaciones'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación']];
 
 /* ---------- Estado en el navegador ---------- */
@@ -3900,7 +4395,8 @@ function vistaAdmin() {
   const sinSedes = REAL && !S.sedes.length && (t === 'cronograma' || t === 'personal');
   const cuerpo = sinSedes ? '<p class="panel vacio">Primero cargá una sede en la pestaña Sedes.</p>'
     : t === 'personas' ? adminPersonas() : t === 'sedes' ? adminSedes()
-    : t === 'personal' ? adminPersonal() : t === 'licencias' ? adminLicencias() : t === 'feriados' ? adminFeriados() : t === 'reglas' ? adminReglas() : t === 'sueldos' ? adminSueldos() : t === 'preliquidacion' ? adminLiquidacion() : adminCronograma();
+    : t === 'personal' ? adminPersonal() : t === 'licencias' ? adminLicencias() : t === 'feriados' ? adminFeriados() : t === 'reglas' ? adminReglas() : t === 'sueldos' ? adminSueldos() : t === 'preliquidacion' ? adminLiquidacion()
+    : t === 'registro' ? adminRegistro() : adminCronograma();
   return '<div class="pagina">' +
     '<div class="titulo-pagina"><h1>Administración</h1><p>' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p></div>' +
     (REAL ? alertasPantallasHtml() + primerosPasosHtml() : '') +
@@ -4508,8 +5004,13 @@ function planillaLiquidacion(P) {
 }
 /* Arma la planilla del mes que se está mirando y la baja al equipo. Devuelve el nombre del archivo. */
 function descargarPlanilla() {
-  const P = preliquidacion(S, mesLiq()), p = S.hoy.split('-').map(Number), nombre = 'preliquidacion-' + P.mes + '.xlsx';
-  const bytes = xlsx(planillaLiquidacion(P), { a: p[0], m: p[1], d: p[2], h: Math.floor(S.ahora / 60), mi: S.ahora % 60 });
+  const P = preliquidacion(S, mesLiq());
+  return bajarPlanilla(planillaLiquidacion(P), 'preliquidacion-' + P.mes + '.xlsx');
+}
+/* Arma la planilla con la fecha y hora de ahora y la descarga. Devuelve el nombre del archivo. */
+function bajarPlanilla(hojas, nombre) {
+  const p = S.hoy.split('-').map(Number);
+  const bytes = xlsx(hojas, { a: p[0], m: p[1], d: p[2], h: Math.floor(S.ahora / 60), mi: S.ahora % 60 });
   const url = URL.createObjectURL(new Blob([bytes], { type: TIPO_XLSX }));
   const a = document.createElement('a');
   a.href = url; a.download = nombre; a.hidden = true;
@@ -4544,7 +5045,8 @@ function vistaConfig() {
     ['feriados', 'Feriados', 'Calendario y recargo para el pago por hora'],
     ['sueldos', 'Sueldos', 'Convenio, categorías, antigüedad y presentismo'],
     ['sedes', 'Sedes', 'Ubicación, forma de fichar y pantallas'],
-    ['personas', 'Personas', 'Altas, roles, claves y teléfonos']
+    ['personas', 'Personas', 'Altas, de a una o desde una planilla, roles, claves y teléfonos'],
+    ['registro', 'Registro y copia de los datos', 'Quién cambió qué y cuándo, y una copia de todo en Excel']
   ].filter(d => ADMIN_TABS.some(x => x[0] === d[0]));
   const empresa = REAL && S.yo.rol !== 'admin' ? '' :
     '<section class="seccion"><h2>De la empresa</h2><p class="bajada">Lo que vale para todo el equipo se configura en Administración.</p>' +

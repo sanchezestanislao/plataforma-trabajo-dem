@@ -186,7 +186,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     contiene(await filaP('Estela Funes').textContent(), 'Sos vos', 'la lista marca la cuenta propia');
     igual(await filaP('Estela Funes').locator('button', { hasText: 'Dar de baja' }).count(), 0, 'nadie se da de baja a sí mismo');
     igual([persona('Estela').superadmin, await filaP('Estela Funes').locator('td').nth(2).textContent()], [true, 'Superadministrador'], 'la cuenta de la primera configuración queda como superadministrador');
-    contiene(await txt(adm, '.bajada >> nth=-1'), 'La cuenta de superadministrador no se puede dar de baja ni cambiar de rol', 'y la lista explica qué significa');
+    contiene(await txt(adm, '.seccion:has(.tabla-personas) .bajada'), 'La cuenta de superadministrador no se puede dar de baja ni cambiar de rol', 'y la lista explica qué significa');
     const idLucia = String(persona('Lucia').id);
     await adm.click('#pe-e-' + idLucia);
     await adm.fill('#pe-nombre-' + idLucia, 'Lucía');
@@ -948,7 +948,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual(await titulos(adm), ['Apariencia', 'Tu cuenta', 'Instalación', 'De la empresa'], 'administración ve la apariencia, su cuenta, la instalación y lo de la empresa');
     igual(await adm.locator('.config .seccion', { hasText: 'Tu cuenta' }).locator('.panel p').innerText().then(t => t.replace(/\s+/g, ' ').trim()), 'Estela Funes Superadministrador', 'la cuenta dice quién es y con qué rol');
     contiene(await txt(adm, '#nota-superadmin'), 'Nadie más puede darte de baja ni cambiar tu rol, tus datos o tu clave.', 'y al superadministrador le aclara que su cuenta está protegida');
-    igual(await adm.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados', 'Sueldos', 'Sedes', 'Personas'], 'lo de la empresa lleva a las pestañas de Administración');
+    igual(await adm.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados', 'Sueldos', 'Sedes', 'Personas', 'Registro y copia de los datos'], 'lo de la empresa lleva a las pestañas de Administración');
     igual([await adm.$$eval('.temas input', l => l.map(i => i.value + (i.checked ? ' elegido' : ''))), await adm.$$eval('.tema-muestra', l => l.map(e => getComputedStyle(e).backgroundColor))],
       [['claro elegido', 'oscuro', 'telefono'], [CLARO, OSCURO, CLARO, OSCURO]], 'tres apariencias, cada una con su muestra');
     await cap(adm, '24-configuracion');
@@ -1092,6 +1092,61 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual((await lucesDe(titular)).slice(0, 2), ['Lunes 7: por venir', 'Martes 8: por venir'], 'con lo que le toca la semana que viene');
     await cap(titular, '32-semana-por-persona', { fullPage: true });
     await cap(titular, '31-superadministrador', { fullPage: true });
+
+    /* ---------- Registro de cambios, copia de los datos y alta desde una planilla ---------- */
+    await titular.click('#adm-registro');
+    await titular.waitForSelector('#registro .reg');
+    const regPrimera = await txt(titular, '#registro .reg >> nth=0');
+    igual([regPrimera.indexOf('Dio de baja a Inés Vidal.') >= 0, regPrimera.indexOf('Estela Funes') >= 0], [true, true], 'el registro muestra lo último primero, con quién lo hizo');
+    contiene(await txt(titular, '#registro'), 'Cambió la clave inicial.Inés Vidal', 'cada cambio con su autor');
+    contiene(await txt(titular, '#registro'), 'hora extra verificada, 40 min.Diego Rojas, desde Supervisión', 'y también lo que resolvió supervisión');
+    igual(await titular.locator('#registro .reg-dia').first().textContent(), 'Hoy, ' + 'martes 1 de diciembre', 'agrupado por día');
+    await cap(titular, '33-registro', { fullPage: true });
+    const [copia] = await Promise.all([titular.waitForEvent('download'), titular.click('#btn-copia')]);
+    igual(copia.suggestedFilename(), 'copia-plataforma-' + srv.hoy() + '.xlsx', 'descarga una copia de los datos en Excel');
+    const pc = leerPlanilla(fs.readFileSync(await copia.path()));
+    igual(Object.keys(pc.hojas), ['Personas', 'Sedes', 'Asignaciones', 'Turnos', 'Fichajes', 'Ausencias', 'Novedades', 'Categorías', 'Registro'], 'con una hoja por tema');
+    igual([pc.hojas.Personas.filas, pc.hojas.Sedes.filas, pc.hojas.Asignaciones.filas, pc.hojas.Turnos.filas, pc.hojas.Fichajes.filas],
+      [srv.M.personas.length + 1, srv.M.sedes.length + 1, srv.M.asignaciones.length + 1, srv.M.jornadas.length + 1, srv.M.marcas.length + 1], 'y todas las filas que guarda el servidor');
+    const valores = h => Object.values(pc.hojas[h].celdas);
+    igual([valores('Personas').indexOf('30111222') >= 0, valores('Fichajes').indexOf('Lejos de la sede') >= 0, valores('Fichajes').indexOf('El de otra persona') >= 0, valores('Turnos').indexOf('Inasistencia') >= 0],
+      [true, true, true, true], 'los DNI, cómo se fichó cada vez y el estado de cada turno');
+    await titular.click('#adm-personas');
+    const [modelo] = await Promise.all([titular.waitForEvent('download'), titular.click('#btn-alta-modelo')]);
+    const pm = leerPlanilla(fs.readFileSync(await modelo.path()));
+    igual([modelo.suggestedFilename(), pm.hojas.Personas.celdas.A1, pm.hojas.Personas.celdas.F1, pm.hojas.Personas.celdas.M1, Object.keys(pm.hojas)],
+      ['alta-de-personas.xlsx', 'DNI', 'Días', 'Ingreso', ['Personas', 'Cómo completarla']], 'la planilla modelo trae los títulos y cómo completarla');
+    contiene(Object.values(pm.hojas['Cómo completarla'].celdas).join(' '), 'Sedes cargadas: ', 'con las sedes que se pueden usar');
+    const cabeza = 'DNI;Nombre;Apellido;Rol;Sede;Días;Entrada;Salida;Modalidad;Valor\n';
+    await titular.setInputFiles('#am-archivo', { name: 'altas.csv', mimeType: 'text/csv', buffer: Buffer.from(cabeza + '41000111;Nora;Paz;;Sede Centro;lunes a viernes;07:00;11:00;por hora;7000\n30111222;Marta;Giménez;;;;;;;\n41000222;Juan;Rey;supervisión;Sede Sur;lun-vie;8;12;fijo;900000\n') });
+    await titular.waitForSelector('.tabla-alta');
+    contiene(await txt(titular, '#alta-masiva .nota'), 'Hay 2 filas para corregir', 'una planilla con errores los muestra antes de cargar');
+    contiene(await txt(titular, '.tabla-alta tr.con-error >> nth=0'), 'Ya está cargado ese DNI, con Marta Giménez', 'fila por fila');
+    igual([await titular.locator('#btn-alta-cargar').count(), srv.M.personas.some(p => p.dni === '41000111')], [0, false], 'y no deja cargar nada');
+    await cap(titular, '34-alta-con-errores', { fullPage: true });
+    const vm = require('vm'), ctxPl = vm.createContext({ TextEncoder });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'planilla.js'), 'utf8') + '\nthis.xlsx = xlsx;', ctxPl);
+    const altas = ctxPl.xlsx([{ nombre: 'Personas', filas: [cabeza.trim().split(';'),
+      [41000111, 'Nora', 'Paz', '', 'Sede Centro', 'lunes a viernes', { v: 420, e: 'hora' }, { v: 660, e: 'hora' }, 'por hora', 7000],
+      [41000111, 'Nora', 'Paz', '', 'Depósito', 'sábados', { v: 480, e: 'hora' }, { v: 720, e: 'hora' }, 'por hora', 7000],
+      [41000222, 'Juan', 'Rey', 'supervisión']] }], { a: 2026, m: 12, d: 1, h: 9, mi: 0 });
+    await titular.setInputFiles('#am-archivo', { name: 'altas.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(altas) });
+    await titular.waitForSelector('#btn-alta-cargar');
+    contiene(await txt(titular, '#alta-masiva .nota'), 'Todo en orden: 2 personas, con 2 asignaciones, para dar de alta.', 'una planilla de Excel sin errores queda lista para cargar');
+    igual(await pulsar(titular, '#btn-alta-cargar'), 'Listo: 2 personas dadas de alta, con 2 asignaciones. Cada una entra con su DNI y la clave inicial.', 'da de alta a todos de una vez');
+    const nora = persona('Nora');
+    igual([nora.rol, nora.debe_cambiar_clave, persona('Juan').rol, srv.M.asignaciones.filter(a => a.persona_id === nora.id).map(a => [sedeDe('Sede Centro').id === a.sede_id || sedeDe('Depósito').id === a.sede_id, a.ti, a.tf, a.modalidad])],
+      ['colaborador', true, 'supervisor', [[true, 420, 660, 'hora'], [true, 480, 720, 'hora']]], 'con su rol y sus asignaciones');
+    contiene(await filaT('Nora Paz').textContent(), 'Sin primer ingreso', 'que figuran en Personas, sin su primer ingreso todavía');
+    await titular.click('#adm-registro');
+    await titular.waitForSelector('#registro .reg');
+    contiene(await txt(titular, '#registro .reg >> nth=0'), 'Dio de alta a 2 personas desde una planilla, con 2 asignaciones: Nora Paz y Juan Rey.', 'y en el registro');
+    const noraTel = await abrir('Nora');
+    await noraTel.goto(srv.url, { waitUntil: 'load' });
+    await noraTel.waitForSelector('form[data-form="ingreso"]');
+    await ingresar(noraTel, '41000111', 'otra-inicial-1');
+    await noraTel.waitForSelector('#cl-nueva');
+    contiene(await txt(noraTel, '.acceso-caja'), 'Entraste con la clave inicial.', 'Nora entra con su DNI y la clave inicial, y elige la suya');
 
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   } finally {

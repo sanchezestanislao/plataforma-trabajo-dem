@@ -659,9 +659,92 @@ function crear(opciones) {
       if (M.personas.some(x => x.dni === dni)) error('Ya hay una persona con ese DNI.');
       M.personas.push({ id: nuevoId(), auth_id: crearAcceso(dni, M.config.clave_inicial), dni: dni, nombre: nombre, apellido: apellido, rol: rol, activa: true, debe_cambiar_clave: true, clave_cambiada: null, ultimo_uso: null, creada: ahora(), superadmin: false });
     }
-    cambio(r, 'persona', p);
+    const sinDni = Object.assign({}, p);
+    delete sinDni.dni;
+    cambio(r, 'persona', sinDni);
     asegurar(true);
     return conEstado(r);
+  };
+  F.admin_alta_masiva = (uid, a) => {
+    const r = exigir(uid, 'admin'), p = a.p || {}, t = ahora(), c = M.config;
+    if (c.clave_inicial == null) error('Antes de dar de alta personas, definí la clave inicial.');
+    if (!Array.isArray(p.personas) || !p.personas.length) error('La planilla no trae personas para dar de alta.');
+    if (p.personas.length > 500) error('Cargá hasta 500 personas por vez.');
+    const ids = {}, nuevas = [], antes = { personas: M.personas.slice(), usuarios: M.usuarios.slice(), asignaciones: M.asignaciones.slice(), avisos: M.avisos.slice() };
+    const deshacer = e => { Object.assign(M, antes); throw e; };
+    try {
+      for (const x of p.personas) {
+        const dni = texto(x.dni).replace(/[^0-9]/g, ''), nombre = texto(x.nombre).trim(), apellido = texto(x.apellido).trim(), rol = x.rol || 'colaborador';
+        if (!/^[0-9]{6,9}$/.test(dni)) error('Hay un DNI mal escrito: ' + texto(x.dni) + '.');
+        if (!nombre || nombre.length > 30 || apellido.length > 40) error('Revisá el nombre de quien tiene DNI ' + dni + '.');
+        if (['colaborador', 'supervisor', 'admin'].indexOf(rol) < 0) error('Revisá el rol de quien tiene DNI ' + dni + '.');
+        if (ids[dni] || M.personas.some(q => q.dni === dni)) error('Ya hay una persona con el DNI ' + dni + '.');
+        const cat = entero(x.cat);
+        if (cat != null && !M.categorias.some(k => k.id === cat && k.activa)) error('No se encontró la categoría de quien tiene DNI ' + dni + '.');
+        if (x.ingreso && !fechaValida(x.ingreso)) error('Revisá la fecha de ingreso de quien tiene DNI ' + dni + '.');
+        const q = { id: nuevoId(), auth_id: crearAcceso(dni, c.clave_inicial), dni: dni, nombre: nombre, apellido: apellido, rol: rol, activa: true, debe_cambiar_clave: true, clave_cambiada: null, ultimo_uso: null, creada: t, superadmin: false, categoria_id: cat, ingreso: x.ingreso || null };
+        M.personas.push(q);
+        ids[dni] = q.id;
+        nuevas.push({ id: String(q.id), nombre: nombre, apellido: apellido, rol: rol });
+      }
+      let n = 0;
+      for (const x of p.asigs || []) {
+        const dni = texto(x.dni).replace(/[^0-9]/g, ''), s0 = sede(entero(x.sede));
+        if (!ids[dni]) error('Hay una asignación de un DNI que no está entre las altas.');
+        if (x.modalidad !== 'fijo' && x.modalidad !== 'hora') error('Elegí fijo o por hora.');
+        if (!s0 || !s0.activa) error('Elegí una sede de la lista.');
+        if (x.desde && !fechaValida(x.desde)) error('Revisá las fechas de vigencia.');
+        const dias = Array.from(new Set((x.dias || []).map(Number))).sort((u, v) => u - v);
+        const ti = Number(x.ti), tf = Number(x.tf), valor = Number(x.valor);
+        if (!dias.length || dias.some(d => d < 1 || d > 7) || !(ti >= 0 && ti <= 1439) || !(tf > ti && tf - ti <= 1440) || !(valor > 0)) throw new Dem('23514', 'new row violates check constraint');
+        M.asignaciones.push({ id: nuevoId(), persona_id: ids[dni], sede_id: s0.id, dias: dias, ti: ti, tf: tf, modalidad: x.modalidad, valor: valor, activa: true, desde: x.desde || null, hasta: null, creada: t, modificada: t });
+        n++;
+      }
+      for (const v of p.avisos || []) if (texto(v).trim()) M.avisos.push({ id: nuevoId(), creado: t, texto: texto(v).slice(0, 600) });
+      cambio(r, 'alta_masiva', { personas: nuevas, asignaciones: n });
+      asegurar(true);
+      return conEstado(r, { personas: nuevas.length, asignaciones: n });
+    } catch (e) { return deshacer(e); }
+  };
+  /* Lo que hizo administración y lo que resolvió supervisión, de lo más nuevo a lo más viejo, de a 100. */
+  const lineasRegistro = () => M.cambios.map(c => ({ momento: c.momento, fuente: 'c', id: c.id, autor_id: c.autor_id, que: c.que, datos: c.datos, texto: null }))
+    .concat(M.bitacora.map(b => ({ momento: b.creada, fuente: 'b', id: b.id, autor_id: b.autor_id, que: b.tipo, datos: null, texto: b.texto })))
+    .sort((x, y) => y.momento - x.momento || (y.fuente < x.fuente ? -1 : y.fuente > x.fuente ? 1 : 0) || y.id - x.id);
+  const quienFue = id => { const q = persona(id); return q ? (q.nombre + ' ' + q.apellido).trim() : 'Alguien que ya no figura'; };
+  F.admin_registro = (uid, a) => {
+    exigir(uid, 'admin');
+    let todo = lineasRegistro();
+    if (a.p_antes != null) {
+      const k = texto(a.p_antes).split('|'), m = Date.parse(k[0]), f = k[1], id = Number(k[2]);
+      if (isNaN(m) || !f || !(id > 0)) error('No se pudo seguir el registro. Volvé a abrirlo.');
+      todo = todo.filter(x => x.momento < m || (x.momento === m && (x.fuente < f || (x.fuente === f && x.id < id))));
+    }
+    const cuando = ts => ({ f: fechaDe(ts), m: rel(ts, fechaDe(ts)) });
+    return { ok: true, mas: todo.length > 100, lineas: todo.slice(0, 100).map(x => Object.assign({ fuente: x.fuente, id: String(x.id), quien: quienFue(x.autor_id), que: x.que, datos: x.datos, texto: x.texto,
+      cursor: new Date(x.momento).toISOString() + '|' + x.fuente + '|' + x.id }, cuando(x.momento))) };
+  };
+  F.admin_copia = uid => {
+    exigir(uid, 'admin');
+    asegurar(true);
+    const local = (ts, seg) => new Date(ts + ZONA * 60000).toISOString().slice(0, seg ? 19 : 16).replace('T', ' ');
+    return {
+      ok: true, hecha: local(ahora()),
+      personas: M.personas.slice().sort((x, y) => x.apellido.localeCompare(y.apellido, 'es') || x.nombre.localeCompare(y.nombre, 'es') || x.id - y.id)
+        .map(q => ({ id: String(q.id), dni: q.dni, nombre: q.nombre, apellido: q.apellido, rol: q.rol, activa: q.activa, cat: q.categoria_id == null ? null : String(q.categoria_id), ingreso: q.ingreso || null, alta: fechaDe(q.creada), acceso: q.debe_cambiar_clave ? 'pendiente' : 'activo' })),
+      sedes: M.sedes.map(x => ({ id: String(x.id), nombre: x.nombre, direccion: x.direccion, lat: x.lat, lon: x.lon, radio: x.radio_m, verificacion: x.verificacion, activa: x.activa })),
+      asigs: M.asignaciones.map(x => ({ id: String(x.id), c: String(x.persona_id), sede: String(x.sede_id), dias: x.dias.slice(), ti: x.ti, tf: x.tf, modalidad: x.modalidad, valor: x.valor, activa: x.activa, desde: x.desde, hasta: x.hasta })),
+      jornadas: M.jornadas.slice().sort((x, y) => (x.f < y.f ? -1 : x.f > y.f ? 1 : x.ti - y.ti || x.id - y.id))
+        .map(j => sinNulos({ id: String(j.id), a: String(j.asignacion_id), c: String(j.persona_id), f: j.f, sede: String(j.sede_id), ti: j.ti, tf: j.tf,
+          entrada: j.entrada == null ? null : rel(j.entrada, j.f), salida: j.salida == null ? null : rel(j.salida, j.f), metodoIn: j.metodo_in, metodoOut: j.metodo_out,
+          cerrada: j.cerrada, conf: j.conf, decl: j.decl ? sinNulos(j.decl) : null, rev: j.rev, salidaVal: j.salida_val, justif: j.justif, descargo: j.descargo })),
+      marcas: M.marcas.slice().sort((x, y) => x.momento - y.momento || x.id - y.id).map(m => ({ id: String(m.id), j: String(m.jornada_id), c: String(m.persona_id), tipo: m.tipo, momento: local(m.momento, true),
+        via: m.via, lat: m.lat, lon: m.lon, precision: m.precision_m, distancia: m.distancia_m == null ? null : Math.round(m.distancia_m), geo: m.geo, tel: m.dispositivo,
+        autor: m.autor_id == null ? null : String(m.autor_id), revisada: m.revisada, anulada: m.anulada })),
+      licencias: M.licencias.map(l => ({ id: String(l.id), c: String(l.persona_id), tipo: l.tipo, desde: l.desde, hasta: l.hasta })),
+      novedades: M.novedades.map(n => ({ id: String(n.id), c: String(n.persona_id), sede: n.sede_id == null ? null : String(n.sede_id), tipo: n.tipo, crit: n.crit, texto: n.texto, momento: local(n.creada), estado: n.estado })),
+      categorias: M.categorias.map(k => ({ id: String(k.id), codigo: k.codigo, nombre: k.nombre, basico: k.basico, noRem: k.no_rem, activa: k.activa })),
+      registro: lineasRegistro().reverse().map(x => ({ fuente: x.fuente, momento: local(x.momento), quien: quienFue(x.autor_id), que: x.que, datos: x.datos, texto: x.texto }))
+    };
   };
   F.admin_restablecer = (uid, a) => {
     const r = exigir(uid, 'admin'), q = persona(Number(a.p_persona));

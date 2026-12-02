@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona'];
+const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -419,6 +419,64 @@ igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 
   igual(L.historialPersona(SH, 'c1', '2026-06-01').novedades.length, SH.novedades.filter(n => n.c === 'c1').length, 'trae las novedades que mandó');
 }
 
+/* --- Registro de cambios en palabras --- */
+{
+  const SR = L.sembrar();
+  const T = (que, datos) => L.textoCambio(SR, { fuente: 'c', que: que, datos: datos });
+  igual([T('persona', { nombre: 'Ana', apellido: 'Paz', rol: 'colaborador' }), T('persona', { id: '7', nombre: 'Ana', apellido: 'Paz', rol: 'supervisor', activa: true }), T('persona', { id: '7', nombre: 'Ana', apellido: 'Paz', rol: 'colaborador', activa: false })],
+    ['Dio de alta a Ana Paz (colaborador)', 'Cambió los datos de Ana Paz (supervisión)', 'Dio de baja a Ana Paz'], 'altas, cambios y bajas de personas');
+  igual([T('restablecer', { persona: 'c1' }), T('restablecer', { persona: 'c1', provisoria: true }), T('telefono', { persona: 'c2', accion: 'liberar' }), T('telefono', { persona: 'zz', accion: 'aceptar' })],
+    ['Restableció la clave de Marta Giménez, que vuelve a la inicial', 'Restableció la clave de Marta Giménez con una clave provisoria', 'Liberó el teléfono de Diego Rojas', 'Aceptó el teléfono nuevo de una persona que ya no figura'], 'claves y teléfonos, con el nombre de la persona');
+  igual(T('aplicar', { asigs: [{ id: 'a77', c: 'c1', sede: 'norte', dias: [1, 2, 3, 4, 5], ti: 420, tf: 900, modalidad: 'hora' }, { id: '12', c: 'c2', sede: 'centro', dias: [6, 7], ti: 480, tf: 840, activa: false }],
+      licencias: [{ c: 'c3', tipo: 'vacaciones', desde: '2026-12-01', hasta: '2026-12-15' }], feriadosQuitar: ['2026-12-08'], P: { gracia: 10, topeFijo: 9 } }),
+    'Asignó a Marta Giménez en Sede Norte, de 07:00 a 15:00, de lunes a viernes, por hora. Cambió la asignación de Diego Rojas en Sede Centro: de 08:00 a 14:00, los sábados y domingos, inactiva. Cargó vacaciones de Lucía Paredes del 1 de diciembre al 15 de diciembre. Quitó del calendario el 8 de diciembre. Cambió las reglas: tolerancia de llegada, 10 min; tope diario fijo, 9 h',
+    'un cambio de asignaciones, ausencias, feriados y reglas, en una sola línea');
+  igual([T('sueldos', { reglas: { advertencia: 3 }, categorias: [{ id: 'k9', codigo: 'A', nombre: 'Peón' }], personasSueldo: [{ id: 'c1' }] }), T('alta_masiva', { personas: [{ nombre: 'Ana', apellido: 'Paz' }, { nombre: 'Luis', apellido: 'Gil' }], asignaciones: 1 }), T('clave_inicial', null), T('otra_cosa', {})],
+    ['Cambió la advertencia por demoras: 3 días con llegada tarde en la semana. Agregó la categoría A Peón. Cambió la categoría o la fecha de ingreso de Marta Giménez', 'Dio de alta a 2 personas desde una planilla, con 1 asignación: Ana Paz y Luis Gil', 'Cambió la clave inicial', 'Cambio en otra cosa'],
+    'sueldos, altas desde una planilla y lo que no se conoce');
+  igual(L.textoCambio(SR, { fuente: 'b', texto: 'marta Giménez, vie 27 en Sede Centro: hora extra verificada, 40 min' }), 'Marta Giménez, vie 27 en Sede Centro: hora extra verificada, 40 min', 'lo de supervisión ya viene en palabras');
+}
+
+/* --- Alta de varias personas desde una planilla --- */
+{
+  igual([L.leerDias('Lunes a viernes'), L.leerDias('lun-vie'), L.leerDias('L M X J V'), L.leerDias('sábados y domingos'), L.leerDias('lun, mié, vie'), L.leerDias('vie a lun'), L.leerDias('todos'), L.leerDias('fines de semana'), L.leerDias('')],
+    [[1, 2, 3, 4, 5], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5], [6, 7], [1, 3, 5], [1, 5, 6, 7], [1, 2, 3, 4, 5, 6, 7], null, null], 'los días, como se escriben');
+  igual([L.leerHora('07:00'), L.leerHora('7'), L.leerHora('7.30'), L.leerHora('22 hs'), L.leerHora(0.25), L.leerHora(46353.9375), L.leerHora(8), L.leerHora(7.3), L.leerHora('25:00'), L.leerHora('mañana')],
+    [420, 420, 450, 1320, 360, 1350, 480, 450, null, null], 'las horas, escritas o como las guarda Excel');
+  igual([L.leerFecha('31/12/2026'), L.leerFecha('1/3/26'), L.leerFecha('2026-12-31'), L.leerFecha(46353), L.leerFecha('31/02/2026'), L.leerFecha(12)], ['2026-12-31', '2026-03-01', '2026-12-31', '2026-11-27', null, null], 'las fechas, escritas o como las guarda Excel');
+  igual([L.leerRol(''), L.leerRol('Supervisión'), L.leerRol('ADMINISTRADORA'), L.leerRol('jefe'), L.leerModalidad('Por hora'), L.leerModalidad('fijo'), L.leerModalidad('')], ['colaborador', 'supervisor', 'admin', null, 'hora', 'fijo', null], 'el rol y la modalidad');
+
+  const SA = L.sembrar();
+  SA.colabs[0].dni = '30111222';
+  const cab = ['DNI', 'Nombre', 'Apellido', 'Rol', 'Sede', 'Días', 'Entrada', 'Salida', 'Modalidad', 'Valor'];
+  const R1 = L.revisarAlta(SA, [[], cab,
+    ['40.111.222', 'Ana', 'Paz', '', 'Sede Norte', 'lunes a viernes', '07:00', '11:00', 'por hora', '7.000'],
+    [40111222, 'Ana', 'Paz', '', 'Sede Parque', 'lunes a viernes', '12:00', '16:00', 'fijo', ''],
+    ['40222333', 'Luis', 'Gil', 'supervisión', '', '', '', '', '', ''],
+    ['', '', '', '', '', '', '', '', '', '']]);
+  igual([R1.errores, R1.filas.map(r => r.n), R1.personas.map(p => [p.dni, p.nombre, p.rol]), R1.asigs.map(a => [a.dni, a.sede, a.ti, a.tf, a.modalidad, a.valor]), R1.avisos],
+    [0, [3, 4, 5], [['40111222', 'Ana', 'colaborador'], ['40222333', 'Luis', 'supervisor']], [['40111222', 'norte', 420, 660, 'hora', 7000], ['40111222', 'parque', 720, 960, 'fijo', 950000]], []],
+    'una persona en dos sedes va en dos filas con el mismo DNI; sin horario, se da de alta sin asignación; sin valor, el que se propone siempre');
+  const R2 = L.revisarAlta(SA, [cab,
+    ['30111222', 'Marta', 'Giménez', '', '', '', '', '', '', ''],
+    ['1234', 'Sin', 'Dni', '', '', '', '', '', '', ''],
+    ['40333444', 'Rosa', 'Ríos', 'jefa', 'Sede Sur', 'lunes a viernes', '07:00', '15:00', 'fijo', '900000'],
+    ['40444555', 'Pedro', 'Sol', '', 'Sede Norte', 'los findes', '7', '15', 'fijo', '900000'],
+    ['40555666', 'Eva', 'Luz', '', 'Sede Norte', 'lunes a viernes', '06:00', '12:00', 'por hora', '7000'],
+    ['40555666', 'Eva', 'Luz', '', 'Sede Centro', 'lunes a viernes', '10:00', '14:00', 'por hora', '7000'],
+    ['40666777', 'Teo', 'Mar', '', 'Sede Norte', 'lunes a viernes', '07:00', '15:00', 'fijo', '900000'],
+    ['40666777', 'Otro', 'Nombre', '', 'Sede Norte', 'sábados', '07:00', '11:00', 'fijo', '900000']]);
+  igual(R2.filas.map(r => r.errores), [
+    ['Ya está cargado ese DNI, con Marta Giménez'], ['DNI: escribilo solo con números, sin puntos'],
+    ['Rol: escribí colaborador, supervisión o administración', 'No hay una sede «Sede Sur»'], ['Días: escribilos como «lunes a viernes» o «lun, mié, vie»'],
+    [], ['Se superpone con su turno de 06:00 a 12:00 en Sede Norte.'], [], ['El mismo DNI figura con otro nombre en la fila 8']],
+    'cada fila con lo que hay que corregir, con las mismas reglas que a mano');
+  igual(R2.errores, 6, 'y cuántas filas tienen algo para corregir');
+  igual([L.revisarAlta(SA, [['Documento', 'Nombres']]).faltan, L.revisarAlta(SA, [['Nombre', 'Sede'], ['Ana', 'Sede Norte']]).faltan, L.revisarAlta(SA, [[], ['', '']]).vacia], [[], ['DNI'], true], 'reconoce los títulos sin importar cómo se escriban, y avisa si falta uno obligatorio');
+  const R3 = L.revisarAlta(SA, [cab, ['40777888', 'Ana', 'Paz', '', 'Sede Norte', 'lunes a viernes', '06:00', '17:00', 'fijo', '900000']]);
+  igual([R3.errores, R3.avisos], [0, ['Asignación por encima del tope. Ana Paz suma 11 h en asignaciones fijas de lunes a viernes, por encima del tope de 8 h.']], 'pasar el tope no frena el alta: supervisión recibe el aviso, como a mano');
+}
+
 /* --- Pantallas de sede que no se conectan --- */
 {
   const base = { hoy: '2026-11-27', ahora: 600, jornadas: [{ id: 'j1', sede: 's1', f: '2026-11-27', ti: 480, tf: 840 }],
@@ -514,8 +572,8 @@ igual([R.esDireccionPantalla('#pantalla'), R.esDireccionPantalla('pantalla=12345
 
 /* --- La planilla de Excel que se arma en el navegador (src/planilla.js) --- */
 const { leerPlanilla } = require('./planilla-leer.js');
-const ctxP = vm.createContext({ console, TextEncoder });
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'planilla.js'), 'utf8') + '\nthis.__p = { xlsx, columna, serieFecha, crc32 };', ctxP);
+const ctxP = vm.createContext({ console, TextEncoder, TextDecoder, Blob, Response, DecompressionStream });
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'planilla.js'), 'utf8') + '\nthis.__p = { xlsx, columna, serieFecha, crc32, leerFilas, leerCsv };', ctxP);
 const PX = ctxP.__p;
 igual([PX.columna(0), PX.columna(25), PX.columna(26), PX.columna(701), PX.columna(702)], ['A', 'Z', 'AA', 'ZZ', 'AAA'], 'letras de las columnas');
 igual([PX.serieFecha('1900-03-01'), PX.serieFecha('2026-11-27')], [61, 46353], 'las fechas, como las cuenta Excel');
@@ -605,6 +663,39 @@ const DESTINO = 'https://www.google.com/maps/place/Cl%C3%ADnica+del+Pilar+Dalvia
   const estilos = fs.readFileSync(path.join(__dirname, '..', 'src', 'estilos.css'), 'utf8');
   const bloque = sel => { const i = estilos.indexOf(sel + '{'); return i < 0 ? null : estilos.slice(i + sel.length + 1, estilos.indexOf('}', i)).replace(/\s+/g, ' ').trim(); };
   igual([bloque(':root[data-tema="telefono"]') !== null, bloque(':root[data-tema="telefono"]') === bloque(':root[data-tema="oscuro"],.tema-muestra.oscuro')], [true, true], 'Automático en un equipo oscuro usa exactamente los mismos colores que Oscuro');
+
+  /* --- Leer la planilla que sube administración (src/planilla.js) --- */
+  {
+    const zlib = require('zlib');
+    const propia = PX.xlsx([{ nombre: 'Personas', filas: [['DNI', 'Nombre', 'Entrada'], [30111222, 'Pérez & <Hijos>', { v: 420, e: 'hora' }], [], ['', 'Ana']] }, { nombre: 'Otra', filas: [['no se lee']] }], { a: 2026, m: 11, d: 27, h: 14, mi: 5 });
+    igual(await PX.leerFilas(propia), [['DNI', 'Nombre', 'Entrada'], [30111222, 'Pérez & <Hijos>', 420 / 1440], [], ['', 'Ana']], 'lee la primera hoja de una planilla, con sus filas vacías en su lugar');
+    /* Como la guarda Excel: comprimida, con los textos en partes y una celda escrita adentro. */
+    const partes = {
+      '[Content_Types].xml': '<?xml version="1.0"?><Types/>',
+      'xl/workbook.xml': '<workbook xmlns:r="x"><sheets><sheet name="Hoja1" sheetId="1" r:id="rId3"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Target="styles.xml"/><Relationship Target="worksheets/hoja.xml" Id="rId3"/></Relationships>',
+      'xl/sharedStrings.xml': '<sst><si><t>DNI</t></si><si><r><rPr><b/></rPr><t>Nom</t></r><r><t xml:space="preserve">bre </t></r></si><si><t>José &amp; Cía</t><rPh><t>no</t></rPh></si></sst>',
+      'xl/worksheets/hoja.xml': '<worksheet><sheetData><row r="1" spans="1:2"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>' +
+        '<row r="3"><c r="A3"><v>40111222</v></c><c r="C3" t="inlineStr"><is><t>escrita</t></is></c><c r="D3" t="b"><v>1</v></c><c r="E3" s="2"/></row><row r="4"><c r="B4" t="s"><v>2</v></c></row></sheetData></worksheet>'
+    };
+    const zip = [], central = [];
+    let lugar = 0;
+    for (const nombre of Object.keys(partes)) {
+      const datos = Buffer.from(partes[nombre]), comp = zlib.deflateRawSync(datos), n = Buffer.from(nombre);
+      const loc = Buffer.alloc(30); loc.writeUInt32LE(0x04034b50, 0); loc.writeUInt16LE(20, 4); loc.writeUInt16LE(8, 8); loc.writeUInt32LE(zlib.crc32(datos), 14); loc.writeUInt32LE(comp.length, 18); loc.writeUInt32LE(datos.length, 22); loc.writeUInt16LE(n.length, 26);
+      const cen = Buffer.alloc(46); cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(8, 10); cen.writeUInt32LE(zlib.crc32(datos), 16); cen.writeUInt32LE(comp.length, 20); cen.writeUInt32LE(datos.length, 24); cen.writeUInt16LE(n.length, 28); cen.writeUInt32LE(lugar, 42);
+      zip.push(loc, n, comp); central.push(cen, n);
+      lugar += 30 + n.length + comp.length;
+    }
+    const cd = Buffer.concat(central), fin = Buffer.alloc(22);
+    fin.writeUInt32LE(0x06054b50, 0); fin.writeUInt16LE(central.length / 2, 8); fin.writeUInt16LE(central.length / 2, 10); fin.writeUInt32LE(cd.length, 12); fin.writeUInt32LE(lugar, 16);
+    igual(await PX.leerFilas(new Uint8Array(Buffer.concat(zip.concat([cd, fin])))), [['DNI', 'Nombre '], [], [40111222, '', 'escrita', true, ''], ['', 'José & Cía']], 'y una guardada por Excel, comprimida y con los textos partidos');
+    igual(await PX.leerFilas(Buffer.from('DNI;Nombre;Días\r\n30.111.222;"Giménez; Marta";"lunes a viernes"\r\n;"Dice ""hola""";\r\n')), [['DNI', 'Nombre', 'Días'], ['30.111.222', 'Giménez; Marta', 'lunes a viernes'], ['', 'Dice "hola"', ''], ['']], 'un .csv con punto y coma, comillas y acentos');
+    igual(await PX.leerFilas(Buffer.from([0x44, 0x4e, 0x49, 0x2c, 0x44, 0xed, 0x61, 0x73])), [['DNI', 'Días']], 'y uno guardado por Excel en Windows, con comas');
+    let roto = '';
+    try { await PX.leerFilas(new Uint8Array([0x50, 0x4b, 3, 4, 0, 0])); } catch (e) { roto = e.message; }
+    igual(roto, 'El archivo no es una planilla de Excel.', 'un archivo que no es una planilla avisa sin romperse');
+  }
 
   const cuenta = {};
   for (const j of S.jornadas) { const e = L.ev(S, j).estado; cuenta[e] = (cuenta[e] || 0) + 1; }

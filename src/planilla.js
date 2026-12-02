@@ -157,3 +157,116 @@ function xlsx(hojas, cuando) {
   ].concat(hojasXml.map((x, i) => ['xl/worksheets/sheet' + (i + 1) + '.xml', x]));
   return zipSinComprimir(archivos.map(a => ({ nombre: a[0], datos: cod.encode(a[1]) })), cuando);
 }
+
+/* ---------- Leer la planilla que sube la persona ---------- */
+
+/* Filas de la primera hoja de un .xlsx, o de un .csv, como listas de valores (texto, número o true/false; '' si está
+   vacía). La fila 1 de la planilla es la posición 0. Excel guarda los .xlsx comprimidos: se descomprimen con
+   DecompressionStream, que tienen los navegadores y Node. Un .csv puede venir en UTF-8 o como lo guarda Excel en Windows. */
+async function leerFilas(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (b.length > 3 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4) return leerXlsx(b);
+  let t;
+  try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { t = new TextDecoder('windows-1252').decode(b); }
+  return leerCsv(t);
+}
+function xmlLeido(t) {
+  return t.replace(/&#x([0-9a-fA-F]+);/g, (m, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#([0-9]+);/g, (m, d) => String.fromCodePoint(Number(d)))
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+}
+function atributo(etiqueta, nombre) { const m = new RegExp('\\s' + nombre + '="([^"]*)"').exec(etiqueta); return m ? xmlLeido(m[1]) : null; }
+/* Índice del zip: nombre → { metodo, largo, inicio }. Los datos se sacan después, solo los que hacen falta. */
+function indiceZip(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let fin = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { fin = i; break; }
+  if (fin < 0) throw new Error('El archivo no es una planilla de Excel.');
+  const o = {}, cuantos = v.getUint16(fin + 10, true), dec = new TextDecoder();
+  let p = v.getUint32(fin + 16, true);
+  for (let i = 0; i < cuantos; i++) {
+    if (p + 46 > b.length || v.getUint32(p, true) !== 0x02014b50) throw new Error('El archivo está dañado.');
+    const largoNombre = v.getUint16(p + 28, true), local = v.getUint32(p + 42, true);
+    const nombre = dec.decode(b.subarray(p + 46, p + 46 + largoNombre));
+    const inicio = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    o[nombre] = { metodo: v.getUint16(p + 10, true), largo: v.getUint32(p + 20, true), inicio: inicio };
+    p += 46 + largoNombre + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return o;
+}
+async function sacarDelZip(b, e) {
+  const datos = b.subarray(e.inicio, e.inicio + e.largo);
+  if (e.metodo === 0) return datos;
+  if (e.metodo !== 8) throw new Error('El archivo usa una compresión que no conocemos.');
+  const flujo = new Blob([datos]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(flujo).arrayBuffer());
+}
+async function leerXlsx(b) {
+  const zip = indiceZip(b), dec = new TextDecoder();
+  const texto = async n => { const k = Object.keys(zip).find(x => x.replace(/^\//, '').toLowerCase() === n.toLowerCase()); return k ? dec.decode(await sacarDelZip(b, zip[k])) : null; };
+  const libro = await texto('xl/workbook.xml');
+  if (!libro) throw new Error('El archivo no es una planilla de Excel.');
+  const hoja = /<sheet\b[^>]*>/.exec(libro);
+  const id = hoja ? atributo(hoja[0], 'r:id') : null;
+  let ruta = 'xl/worksheets/sheet1.xml';
+  const rels = await texto('xl/_rels/workbook.xml.rels');
+  if (id && rels) {
+    const rel = (rels.match(/<Relationship\b[^>]*>/g) || []).find(r => atributo(r, 'Id') === id);
+    const destino = rel ? atributo(rel, 'Target') : null;
+    if (destino) ruta = destino.charAt(0) === '/' ? destino.slice(1) : 'xl/' + destino.replace(/^\.\//, '');
+  }
+  const textos = [], comunes = await texto('xl/sharedStrings.xml');
+  const unir = x => (x.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').match(/<t\b[^>]*>[\s\S]*?<\/t>|<t\b[^>]*\/>/g) || []).map(t => xmlLeido(t.replace(/^<t\b[^>]*>|<\/t>$|^<t\b[^>]*\/>$/g, ''))).join('');
+  if (comunes) for (const si of comunes.match(/<si>[\s\S]*?<\/si>|<si\/>/g) || []) textos.push(unir(si));
+  const xml = await texto(ruta);
+  if (!xml) throw new Error('La planilla no tiene hojas.');
+  const filas = [], letras = c => { let n = 0; for (const ch of c) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  let numero = 0;
+  for (const fila of xml.match(/<row\b[^>]*\/>|<row\b[^>]*>[\s\S]*?<\/row>/g) || []) {
+    const r = Number(atributo(fila, 'r')) || numero + 1;
+    numero = r;
+    const valores = [];
+    let col = -1;
+    for (const c of fila.match(/<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/g) || []) {
+      const ref = atributo(c.slice(0, c.indexOf('>') + 1), 'r'), tipo = atributo(c.slice(0, c.indexOf('>') + 1), 't');
+      col = ref ? letras(ref.replace(/[0-9]+$/, '')) : col + 1;
+      const v = /<v>([\s\S]*?)<\/v>/.exec(c);
+      let valor = '';
+      if (tipo === 'inlineStr') valor = unir(c);
+      else if (v && tipo === 's') valor = textos[Number(v[1])] == null ? '' : textos[Number(v[1])];
+      else if (v && tipo === 'b') valor = v[1] === '1';
+      else if (v && (tipo === 'str' || tipo === 'e')) valor = tipo === 'e' ? '' : xmlLeido(v[1]);
+      else if (v) valor = Number(v[1]);
+      while (valores.length < col) valores.push('');
+      valores[col] = valor;
+    }
+    while (filas.length < r - 1) filas.push([]);
+    filas[r - 1] = valores;
+  }
+  return filas;
+}
+/* Un .csv separado por punto y coma (como lo guarda Excel en castellano), por comas o por tabulaciones. */
+function leerCsv(t) {
+  t = String(t).replace(/^﻿/, '');
+  const primera = t.split(/\r?\n/, 1)[0];
+  const cuenta = s => primera.split(s).length - 1;
+  const sep = cuenta(';') >= Math.max(1, cuenta(',')) ? ';' : cuenta('\t') > cuenta(',') ? '\t' : ',';
+  const filas = [[]];
+  let campo = '', comillas = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (comillas) {
+      if (ch !== '"') campo += ch;
+      else if (t[i + 1] === '"') { campo += '"'; i++; }
+      else comillas = false;
+    }
+    else if (ch === '"' && campo === '') comillas = true;
+    else if (ch === sep) { filas[filas.length - 1].push(campo); campo = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && t[i + 1] === '\n') i++;
+      filas[filas.length - 1].push(campo); campo = ''; filas.push([]);
+    }
+    else campo += ch;
+  }
+  filas[filas.length - 1].push(campo);
+  return filas;
+}

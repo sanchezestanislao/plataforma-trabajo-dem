@@ -18,9 +18,9 @@ que usa la aplicación, no por el código.
 - Base de datos: `supabase/pruebas/base.sql` es un solo bloque que se corre con el conector de Supabase y deshace todo
   lo que hizo; el resultado llega en el mensaje de error final. Está escrito para una base vacía: con la base en uso
   falla desde la primera configuración. `supabase/pruebas/sueldos.sql` (sueldos y la regla de la advertencia),
-  `supabase/pruebas/superadmin.sql` (resguardos del superadministrador) y `supabase/pruebas/supervision.sql` (horas
-  cargadas a mano, clave provisoria e historial) sí sirven con la base en uso: crean sus personas de prueba dentro de la
-  misma transacción.
+  `supabase/pruebas/superadmin.sql` (resguardos del superadministrador), `supabase/pruebas/supervision.sql` (horas
+  cargadas a mano, clave provisoria e historial) y `supabase/pruebas/administracion.sql` (registro, copia y alta desde una
+  planilla) sí sirven con la base en uso: crean sus personas de prueba dentro de la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
@@ -30,7 +30,9 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - JavaScript sin framework. La única pieza de terceros es el generador de QR de `src/terceros/`.
 - `src/logica.js`: reglas, datos de ejemplo y acciones, sin tocar el DOM. Se prueba en Node y es la referencia de las reglas.
 - `src/planilla.js`: arma un archivo de Excel (.xlsx) en el navegador, sin librerías: un zip sin comprimir con las
-  partes mínimas. Tampoco toca el DOM. `pruebas/planilla-leer.js` vuelve a leer ese archivo en las pruebas.
+  partes mínimas. Tampoco toca el DOM. `pruebas/planilla-leer.js` vuelve a leer ese archivo en las pruebas. También lee
+  la planilla que sube administración (`leerFilas`): la primera hoja de un .xlsx guardado por Excel (comprimido, se abre
+  con `DecompressionStream`) o un .csv con punto y coma o comas, en UTF-8 o como lo guarda Excel en Windows.
 - `src/vistas.js`: dibuja con plantillas y delega los eventos por atributos (`data-a`, `data-form`, `data-draft`).
   `REAL` vale true en el sitio publicado, donde existe `CONFIG`, y false en la demo. Las vistas van por la dirección:
   `#colaborador`, `#supervisor`, `#administracion` y `#configuracion`, que la tienen todos los roles.
@@ -60,6 +62,10 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   `sup_deshacer` lo devuelva; `sup_restablecer` da una clave provisoria y guarda en `dem.personas.clave_provisoria` cómo
   quedó guardada, así `clave_cambiada` sabe si la persona la cambió; `sup_historial` manda los turnos y novedades de una
   persona desde hace cinco meses, y la pantalla usa del estado de siempre lo que va desde el mes anterior.
+- Administración (015): `admin_registro` junta `dem.cambios` y `dem.bitacora` de a 100 líneas (la pantalla las pone en
+  palabras con `textoCambio`); `admin_copia` manda todo para la planilla de la copia, sin claves ni secretos;
+  `admin_alta_masiva` da de alta a todas las personas de una planilla o a ninguna, con la clave inicial cifrada una sola
+  vez (`dem.crear_acceso_cifrada`), sus asignaciones y los avisos de tope. Ninguna de las tres borra nada.
 - Sueldos en la base: `dem.config.sueldos` (convenio, antigüedad y presentismo), `dem.categorias` (una categoría quitada
   queda con `activa` en falso, no se borra) y `categoria_id` e `ingreso` en `dem.personas`. Solo administración los
   recibe en el estado. La regla de la advertencia vive en `dem.config.p`, pero la guarda `admin_sueldos`.
@@ -106,6 +112,15 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - Historial de una persona (Supervisión): sus últimos seis meses, mes por mes (turnos cerrados, completos, días con
   llegada tarde y demora sumada, faltas, ausencias justificadas, horas como en la preliquidación y hora extra), las
   semanas con advertencia, lo último que pasó y las novedades que mandó. Se calcula con `historialPersona`.
+- Registro de cambios (Administración, pestaña Registro): quién hizo cada cambio y cuándo, agrupado por día, con lo de
+  administración y lo que resolvió supervisión. Lo que supervisión deshace sale del registro. Ahí mismo, «Descargar una
+  copia en Excel» baja una hoja por tema (personas, sedes, asignaciones, turnos con su estado, fichajes, ausencias,
+  novedades, categorías y el registro).
+- Alta de varias personas (Administración, Personas): planilla modelo con DNI, Nombre, Apellido, Rol, Sede, Días,
+  Entrada, Salida, Modalidad, Valor, Desde, Categoría e Ingreso (solo DNI y Nombre son obligatorias). Una fila por persona,
+  una por sede si trabaja en más de una. `revisarAlta` revisa cada fila con las mismas reglas que a mano y muestra los
+  errores antes de cargar; con un solo error no se carga nada. Sin valor, se propone el de siempre (`valorSugerido`).
+  Cada persona entra con su DNI y la clave inicial.
 - La cuenta de la primera configuración (la del dueño) es el superadministrador: nadie más puede darla de baja ni
   cambiarle el rol, los datos, la clave o el teléfono, y ella tampoco puede darse de baja ni cambiarse el rol.
 - Fichaje verificado. Cada sede elige cómo: un código que cambia cada 30 segundos en una pantalla de la sede (lo
@@ -148,7 +163,7 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   lo de cada asignación de la hoja Preliquidación. Una asignación fija nueva propone el básico de la categoría.
   En uso hasta que el dueño pase el convenio (CCT 144/90, SOTELSYM Mendoza) y se ajusten las reglas.
 - Configuración está en la barra de arriba, para todos los roles: apariencia, la cuenta (ahí está Cambiar clave), la
-  instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sueldos, Sedes y Personas.
+  instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sueldos, Sedes, Personas y Registro.
 - Apariencia: la aplicación se ve en claro aunque el equipo esté en modo oscuro. Cada persona puede elegir Claro,
   Oscuro o Automático (sigue al equipo). Se guarda en el equipo (`localStorage`, clave `plataforma-tema`), no en la
   cuenta, y vale también para la pantalla de ingreso.

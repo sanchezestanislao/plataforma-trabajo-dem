@@ -748,7 +748,8 @@ function adminPersonas() {
   return '<section class="seccion"><h2>Clave inicial</h2><div class="panel relleno">' + clave + '</div></section>' +
     '<section class="seccion"><h2>Personas</h2><p class="bajada">Cada persona ingresa con su DNI. Colaborador ficha y carga novedades; Supervisión además resuelve el día a día del equipo; Administración configura todo. Quien se va no se borra: se da de baja y su historia queda.' +
       (S.colabs.some(c => c.superadmin) ? ' La cuenta de superadministrador no se puede dar de baja ni cambiar de rol, y sus datos y su clave se cambian solo desde esa cuenta.' : '') + '</p>' +
-    '<div class="panel"><div class="tabla-wrap"><table class="tabla-personas"><thead><tr><th>Persona</th><th>DNI</th><th>Rol</th><th>Acceso</th><th>Teléfono para fichar</th><th class="num">Acciones</th></tr></thead><tbody>' + filas + '</tbody></table></div>' + alta + '</div></section>';
+    '<div class="panel"><div class="tabla-wrap"><table class="tabla-personas"><thead><tr><th>Persona</th><th>DNI</th><th>Rol</th><th>Acceso</th><th>Teléfono para fichar</th><th class="num">Acciones</th></tr></thead><tbody>' + filas + '</tbody></table></div>' + alta + '</div></section>' +
+    altaMasivaHtml();
 }
 /* Códigos plus de Google Maps (Open Location Code): "47VH4563+XX" o, acortado, "4563+XX Mendoza". */
 const PLUS = '23456789CFGHJMPQRVWX';
@@ -1009,6 +1010,147 @@ function restablecerHtml(c) {
   return '<button class="btn chico" type="button" data-a="sup-restablecer" data-id="' + c.id + '" id="rest-' + c.id + '">Restablecer su clave</button>';
 }
 
+/* ---------- Registro de cambios y copia de los datos (Administración) ---------- */
+
+/* El registro viene del servidor de a 100 líneas, de lo más nuevo a lo más viejo; «Ver cambios anteriores» pide las siguientes. */
+async function pedirRegistro(mas) {
+  const k = S.ui.registro || { lineas: [] }, antes = mas && k.lineas.length ? k.lineas[k.lineas.length - 1].cursor : null;
+  S.ui.registro = { lineas: mas ? k.lineas : [], mas: k.mas, cargando: true, error: '' };
+  render();
+  const r = await llamar('admin_registro', { p_antes: antes });
+  if (!S || !S.ui.registro) return;
+  S.ui.registro = r.ok ? { lineas: S.ui.registro.lineas.concat(r.lineas || []), mas: !!r.mas, cargando: false, error: '' }
+    : Object.assign({}, S.ui.registro, { cargando: false, error: r.error || 'No se pudo traer el registro. Probá de nuevo.' });
+  if (escribiendo()) dibujoPendiente = true; else dibujarSinPerder();
+}
+function adminRegistro() {
+  if (!S.ui.registro) { S.ui.registro = { lineas: [], cargando: true }; setTimeout(() => pedirRegistro(false), 0); }
+  const k = S.ui.registro, ayer = sumarDias(S.hoy, -1);
+  let dia = null, h = '';
+  for (const x of k.lineas) {
+    if (x.f !== dia) { dia = x.f; h += '<li class="reg-dia">' + (x.f === S.hoy ? 'Hoy, ' + fechaLarga(x.f) : x.f === ayer ? 'Ayer, ' + fechaLarga(x.f) : cap(fechaLarga(x.f)) + (x.f.slice(0, 4) !== S.hoy.slice(0, 4) ? ' de ' + x.f.slice(0, 4) : '')) + '</li>'; }
+    h += '<li class="reg"><span class="reg-hora">' + hm(x.m) + '</span><div><p>' + esc(textoCambio(S, x)) + '.</p><p class="sub">' + esc(x.quien) + (x.fuente === 'b' ? ', desde Supervisión' : '') + '</p></div></li>';
+  }
+  const pie = k.cargando ? '<p class="vacio" role="status">Buscando…</p>'
+    : k.error ? '<p class="vacio">' + esc(k.error) + '</p>'
+    : !k.lineas.length ? '<p class="vacio">Todavía no hay cambios registrados.</p>'
+    : k.mas ? '<p class="relleno"><button class="btn chico" type="button" data-a="registro-mas" id="btn-registro-mas">Ver cambios anteriores</button></p>' : '';
+  return '<section class="seccion"><h2>Registro de cambios</h2><p class="bajada">Quién hizo cada cambio y cuándo: altas y bajas, asignaciones, ausencias, feriados, reglas, sueldos, claves y lo que resolvió supervisión.</p>' +
+      '<div class="panel">' + (h ? '<ul class="registro" id="registro">' + h + '</ul>' : '') + pie + '</div></section>' +
+    '<section class="seccion"><h2>Copia de los datos</h2><p class="bajada">Una planilla de Excel con las personas, sedes, asignaciones, turnos, fichajes, ausencias, novedades, categorías y este registro, para guardar fuera de la plataforma. Tiene DNI y ubicaciones: guardala en un lugar seguro. No reemplaza las copias diarias de Supabase.</p>' +
+      '<div class="panel relleno"><button class="btn primario" type="button" data-a="copia-bajar" id="btn-copia">Descargar una copia en Excel</button></div></section>';
+}
+const GEO_TEXTO = { ok: 'En la sede', lejos: 'Lejos de la sede', imprecisa: 'Ubicación poco precisa', sin_dato: 'Sin ubicación', sin_sede: 'La sede no tenía ubicación' };
+const TEL_TEXTO = { registrado: 'El suyo', nuevo: 'El suyo, la primera vez', otro: 'Otro teléfono', compartido: 'El de otra persona', sin_dato: 'Sin dato' };
+/* La copia completa, en una hoja por tema. Los estados de los turnos salen de las mismas reglas que la pantalla. */
+function planillaCopia(d) {
+  const pers = {}, sedes = {}, jor = {}, cats = {};
+  for (const p of d.personas) pers[p.id] = p;
+  for (const x of d.sedes) sedes[x.id] = x;
+  for (const k of d.categorias) cats[k.id] = k;
+  const nom = id => (pers[id] ? nombreCompleto(pers[id]) : ''), dni = id => (pers[id] ? pers[id].dni : ''), sede = id => (sedes[id] ? sedes[id].nombre : '');
+  const si = b => (b ? 'Sí' : 'No'), f = v => (v ? { v: v, e: 'fecha' } : null), hora = v => (v == null ? null : { v: v, e: 'hora' }), plata = v => ({ v: v, e: 'entero' });
+  const titulos = l => l.map(t => ({ v: t, e: 'negrita' }));
+  const X = { P: S.P, hoy: S.hoy, ahora: S.ahora };
+  const jornadas = d.jornadas.map(j => Object.assign({}, JORNADA_BASE, j));
+  for (const j of jornadas) jor[j.id] = j;
+  const hoja = (nombre, anchos, cab, filas) => ({ nombre: nombre, anchos: anchos, fijas: 1, filtro: true, filas: [titulos(cab)].concat(filas) });
+  return [
+    hoja('Personas', [12, 16, 18, 15, 10, 15, 22, 12, 12], ['DNI', 'Nombre', 'Apellido', 'Rol', 'Estado', 'Primer ingreso', 'Categoría', 'Ingreso', 'Alta'],
+      d.personas.map(p => [p.dni, p.nombre, p.apellido, ROLES[p.rol] || p.rol, p.activa ? 'Activa' : 'De baja', p.acceso === 'pendiente' ? 'Pendiente' : 'Hecho',
+        cats[p.cat] ? [cats[p.cat].codigo, cats[p.cat].nombre].filter(Boolean).join(' ') : '', f(p.ingreso), f(p.alta)])),
+    hoja('Sedes', [24, 30, 12, 12, 10, 24, 10], ['Sede', 'Dirección', 'Latitud', 'Longitud', 'Radio (m)', 'Cómo se ficha', 'Estado'],
+      d.sedes.map(x => [x.nombre, x.direccion, x.lat, x.lon, x.radio, VERIFICACION[x.verificacion] || x.verificacion, x.activa ? 'Activa' : 'De baja'])),
+    hoja('Asignaciones', [22, 12, 20, 24, 9, 9, 11, 12, 10, 12, 12], ['Persona', 'DNI', 'Sede', 'Días', 'Entrada', 'Salida', 'Modalidad', 'Valor', 'Estado', 'Desde', 'Hasta'],
+      d.asigs.map(a => [nom(a.c), dni(a.c), sede(a.sede), cap(listaDias(a.dias)), hora(a.ti), hora(a.tf), a.modalidad === 'hora' ? 'Por hora' : 'Fijo', plata(a.valor), a.activa ? 'Activa' : 'Inactiva', f(a.desde), f(a.hasta)])),
+    hoja('Turnos', [12, 22, 12, 20, 9, 9, 9, 22, 9, 22, 34, 18], ['Fecha', 'Persona', 'DNI', 'Sede', 'Desde', 'Hasta', 'Entrada', 'Cómo entró', 'Salida', 'Cómo salió', 'Estado', 'Ausencia'],
+      jornadas.map(j => [f(j.f), nom(j.c), dni(j.c), sede(j.sede), hora(j.ti), hora(j.tf), hora(j.entrada), j.entrada == null ? '' : cap(METODO[j.metodoIn] || ''),
+        hora(j.salida), j.salida == null ? (j.metodoOut ? cap(METODO[j.metodoOut] || '') : '') : cap(METODO[j.metodoOut] || ''), ev(X, j).detalle, j.justif ? MOTIVOS[j.justif] : ''])),
+    hoja('Fichajes', [18, 22, 12, 20, 9, 22, 22, 12, 20, 10, 10, 22], ['Fecha y hora', 'Persona', 'DNI', 'Sede', 'Tipo', 'Cómo', 'Ubicación', 'Distancia (m)', 'Teléfono', 'Revisado', 'Anulado', 'Lo cargó'],
+      d.marcas.map(m => [m.momento, nom(m.c), dni(m.c), jor[m.j] ? sede(jor[m.j].sede) : '', m.tipo === 'entrada' ? 'Entrada' : 'Salida', cap(METODO[m.via] || m.via),
+        GEO_TEXTO[m.geo] || m.geo, m.distancia, TEL_TEXTO[m.tel] || m.tel, si(m.revisada), si(m.anulada), m.via === 'supervisor' ? nom(m.autor) : ''])),
+    hoja('Ausencias', [22, 12, 14, 12, 12], ['Persona', 'DNI', 'Tipo', 'Desde', 'Hasta'],
+      d.licencias.map(l => [nom(l.c), dni(l.c), TIPOS_LIC[l.tipo] || l.tipo, f(l.desde), f(l.hasta)])),
+    hoja('Novedades', [16, 22, 20, 26, 10, 50, 12], ['Fecha y hora', 'Persona', 'Sede', 'Tipo', 'Urgencia', 'Qué pasó', 'Estado'],
+      d.novedades.map(n => [n.momento, nom(n.c), sede(n.sede), TIPOS_NOV[n.tipo] || n.tipo, CRITICIDAD[n.crit] || n.crit, n.texto, ESTADOS_NOV[n.estado] || n.estado])),
+    hoja('Categorías', [10, 28, 14, 16, 10], ['Código', 'Nombre', 'Básico', 'No remunerativo', 'Vigente'],
+      d.categorias.map(k => [k.codigo, k.nombre, plata(k.basico), plata(k.noRem), si(k.activa)])),
+    hoja('Registro', [16, 24, 90], ['Fecha y hora', 'Quién', 'Qué'],
+      d.registro.map(x => [x.momento, x.quien, textoCambio(S, x)]))
+  ];
+}
+async function descargarCopia() {
+  const r = await llamar('admin_copia', {});
+  if (!r.ok) { aviso(r.error || 'No se pudo armar la copia. Probá de nuevo.'); return; }
+  try { aviso('Copia descargada: ' + bajarPlanilla(planillaCopia(r), 'copia-plataforma-' + S.hoy + '.xlsx') + '.'); }
+  catch (e) { aviso('No pudimos armar la planilla. Probá de nuevo.'); }
+}
+
+/* ---------- Alta de varias personas desde una planilla (Administración, Personas) ---------- */
+
+function planillaModelo() {
+  const negr = t => ({ v: t, e: 'negrita' }), sedes = S.sedes.filter(x => x.activa !== false).map(x => x.nombre), cats = categorias(S).map(k => [k.codigo, k.nombre].filter(Boolean).join(' '));
+  const ayuda = [
+    'Una fila por persona. Si alguien trabaja en más de una sede, va en una fila por sede, con el mismo DNI.',
+    'DNI: solo números. Rol: colaborador, supervisión o administración; si queda vacío, colaborador.',
+    'Sede, Días, Entrada, Salida, Modalidad y Valor son su horario. Si quedan vacíos, la persona se da de alta sin asignación.',
+    'Días: «lunes a viernes», «lun, mié, vie», «sábados y domingos» o «todos».',
+    'Entrada y Salida: la hora, como 07:00. Un turno de noche termina al día siguiente: de 22:00 a 06:00.',
+    'Modalidad: fijo o por hora. Valor: en pesos, sin centavos; si queda vacío, se usa el básico de su categoría o el último valor cargado.',
+    'Desde (opcional): el día en que empieza ese horario. Categoría (opcional): el código o el nombre que figura en Sueldos. Ingreso (opcional): la fecha de ingreso a la empresa.',
+    'Cada persona entra con su DNI y la clave inicial, y elige la suya en el primer ingreso.',
+    sedes.length ? 'Sedes cargadas: ' + sedes.join(', ') + '.' : 'Todavía no hay sedes cargadas: se cargan en Administración, Sedes.',
+    cats.length ? 'Categorías cargadas: ' + cats.join(', ') + '.' : ''
+  ].filter(Boolean);
+  return [
+    { nombre: 'Personas', anchos: [12, 16, 18, 15, 22, 20, 9, 9, 11, 12, 12, 14, 12], fijas: 1, filas: [COLUMNAS_ALTA.map(c => negr(c[1]))] },
+    { nombre: 'Cómo completarla', anchos: [110], filas: [[negr('Cómo completar la hoja Personas')]].concat(ayuda.map(t => [t])) }
+  ];
+}
+async function leerAltaMasiva(archivo) {
+  if (!archivo) return;
+  if (archivo.size > 5 * 1024 * 1024) { S.ui.alta = { nombre: archivo.name, error: 'El archivo es muy grande. Subí una planilla de hasta 5 MB.' }; render(); return; }
+  S.ui.alta = { nombre: archivo.name, leyendo: true };
+  render();
+  try {
+    const filas = await leerFilas(new Uint8Array(await archivo.arrayBuffer()));
+    S.ui.alta = { nombre: archivo.name, R: revisarAlta(S, filas) };
+  } catch (e) {
+    S.ui.alta = { nombre: archivo.name, error: 'No pudimos leer ese archivo. Guardalo como planilla de Excel (.xlsx) o como .csv y probá de nuevo.' };
+  }
+  render();
+}
+function altaMasivaHtml() {
+  const k = S.ui.alta;
+  let h = '';
+  if (k && k.leyendo) h = '<p class="sub" role="status">Leyendo ' + esc(k.nombre) + '…</p>';
+  else if (k && k.error) h = '<p class="nota falta">' + esc(k.error) + '</p>';
+  else if (k && k.R) {
+    const R = k.R, n = R.personas.length;
+    if (R.faltan.length) h = '<p class="nota falta">A la planilla le falta la columna ' + enLista(R.faltan) + '. Usá la planilla modelo: la primera fila lleva los títulos.</p>';
+    else if (!R.filas.length) h = '<p class="nota falta">La planilla no tiene filas con personas debajo de los títulos.</p>';
+    else {
+      const filas = R.filas.map(r => {
+        const a = r.asig;
+        const asig = a ? esc(sedeNombre(S, a.sede)) + '<span class="sub">' + cap(listaDias(a.dias)) + ', de ' + hm(a.ti) + ' a ' + hm(a.tf) + '. ' + (a.modalidad === 'hora' ? 'Por hora' : 'Fijo') + (a.valor > 0 ? ', ' + ARS.format(a.valor) : '') + '</span>' : '<span class="sub">' + (r.conHorario ? 'Hay que revisar el horario' : 'Sin asignación') + '</span>';
+        return '<tr' + (r.errores.length ? ' class="con-error"' : '') + '><td class="num">' + r.n + '</td><td><span class="nombre">' + esc([r.nombre, r.apellido].filter(Boolean).join(' ') || 'Sin nombre') + '</span><span class="sub">DNI ' + esc(r.dni || 'sin escribir') + '</span></td>' +
+          '<td>' + (r.rol ? ROLES[r.rol] : '') + '</td><td>' + asig + '</td>' +
+          '<td>' + (r.errores.length ? '<ul class="errores">' + r.errores.map(e => '<li>' + esc(e) + '.</li>').join('') + '</ul>' : '<span class="pill est-resuelta">Lista</span>') + '</td></tr>';
+      }).join('');
+      const aviso = !S.claveInicial ? '<p class="nota falta">Antes de dar de alta personas, definí la clave inicial, arriba.</p>'
+        : R.errores ? '<p class="nota falta">' + (R.errores === 1 ? 'Hay una fila para corregir' : 'Hay ' + R.errores + ' filas para corregir') + '. Corregí la planilla y volvé a subirla: no se cargó nada todavía.</p>'
+        : '<p class="nota ok">Todo en orden: ' + n + (n === 1 ? ' persona' : ' personas') + (R.asigs.length ? ', con ' + R.asigs.length + (R.asigs.length === 1 ? ' asignación' : ' asignaciones') : '') + ', para dar de alta.' + (R.avisos.length ? ' ' + (R.avisos.length === 1 ? 'Una asignación pasa' : R.avisos.length + ' asignaciones pasan') + ' el tope diario: supervisión va a recibir el aviso.' : '') + '</p>';
+      h = aviso + '<div class="tabla-wrap"><table class="tabla-alta"><caption class="oculto">Filas de ' + esc(k.nombre) + '</caption><thead><tr><th class="num">Fila</th><th>Persona</th><th>Rol</th><th>Asignación</th><th>Estado</th></tr></thead><tbody>' + filas + '</tbody></table></div>' +
+        '<div class="botones izq">' + (!R.errores && n && S.claveInicial ? '<button class="btn primario" type="button" data-a="alta-cargar" id="btn-alta-cargar">Dar de alta a ' + (n === 1 ? 'una persona' : n + ' personas') + '</button>' : '') +
+        '<button class="btn" type="button" data-a="alta-cancelar" id="btn-alta-cancelar">' + (R.errores ? 'Cerrar' : 'Cancelar') + '</button></div>';
+    }
+  }
+  return '<section class="seccion" id="alta-masiva"><h2>Alta de varias personas</h2><p class="bajada">Para cargar al personal de una vez: bajá la planilla modelo, completá una fila por persona y subila. Antes de dar de alta a nadie, te mostramos qué se va a cargar y qué hay que corregir.</p>' +
+    '<div class="panel relleno alta-masiva"><div class="botones izq"><button class="btn" type="button" data-a="alta-modelo" id="btn-alta-modelo">Bajar la planilla modelo</button>' +
+      '<label class="btn primario boton-archivo">Subir la planilla completa<input type="file" id="am-archivo" class="archivo-oculto" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"></label></div>' +
+      (k && k.nombre && !k.leyendo ? '<p class="sub">Archivo: ' + esc(k.nombre) + '</p>' : '') + h + '</div></section>';
+}
+
 /* ---------- Eventos de la versión real ---------- */
 
 const SOLO_DEMO = ['hora', 'mas', 'dia', 'reiniciar'];
@@ -1043,6 +1185,26 @@ function clicReal(b) {
     return true;
   }
   if (a === 'deshacer') { conServidor(async () => { const r = await llamar('sup_deshacer', { p_id: Number(b.dataset.b) }); aviso(r.ok ? 'Resolución deshecha.' : r.error); }); return true; }
+  if ((a === 'admin' || a === 'ir-admin') && b.dataset.tab === 'registro') S.ui.registro = null;
+  if (a === 'registro-mas') { pedirRegistro(true); return true; }
+  if (a === 'copia-bajar') { conServidor(descargarCopia); return true; }
+  if (a === 'alta-modelo') {
+    try { aviso('Planilla modelo descargada: ' + bajarPlanilla(planillaModelo(), 'alta-de-personas.xlsx') + '.'); } catch (e) { aviso('No pudimos armar la planilla. Probá de nuevo.'); }
+    return true;
+  }
+  if (a === 'alta-cancelar') { S.ui.alta = null; render(); return true; }
+  if (a === 'alta-cargar') {
+    const R = S.ui.alta && S.ui.alta.R;
+    if (!R || R.errores || !R.personas.length) return true;
+    conServidor(async () => {
+      const r = await llamar('admin_alta_masiva', { p: { personas: R.personas, asigs: R.asigs, avisos: R.avisos } });
+      if (r.ok) {
+        S.ui.alta = null;
+        aviso('Listo: ' + (r.personas === 1 ? 'una persona dada de alta' : r.personas + ' personas dadas de alta') + (r.asignaciones ? ', con ' + r.asignaciones + (r.asignaciones === 1 ? ' asignación' : ' asignaciones') : '') + '. Cada una entra con su DNI y la clave inicial.');
+      } else S.ui.alta = Object.assign({}, S.ui.alta, { error: r.error || 'No se pudo dar de alta. Probá de nuevo.' });
+    });
+    return true;
+  }
   if (a === 'sup-restablecer') { S.ui.restablecer = id; S.ui.provisoria = null; render(); return true; }
   if (a === 'sup-restablecer-no') { S.ui.restablecer = null; render(); return true; }
   if (a === 'sup-provisoria-ok') { S.ui.provisoria = null; render(); return true; }
@@ -1161,6 +1323,7 @@ function clicReal(b) {
 /* Devuelve true si se hizo cargo del cambio. */
 function cambioReal(t) {
   if (!S) return true;
+  if (t.id === 'am-archivo') { leerAltaMasiva(t.files && t.files[0]); t.value = ''; return true; }
   const ds = t.dataset, valor = t.type === 'checkbox' ? t.checked : t.value;
   let accion = null, exceso = '';
   if (ds.asig) { accion = X => editarAsig(X, ds.asig, ds.campo, valor, ds.dia); exceso = 'La asignación supera el tope diario. Supervisión ya tiene el aviso.'; }

@@ -34,7 +34,7 @@ const LETRA_DIA = { 1: 'L', 2: 'M', 3: 'M', 4: 'J', 5: 'V', 6: 'S', 7: 'D' };
 const LIC_CORTA = { vacaciones: 'Vacac.', licencia: 'Licencia', franco: 'Franco' };
 const nb = t => String(t).replace(/ /g, '&nbsp;');
 const ADMIN_TABS = REAL
-  ? [['cronograma', 'Cronograma'], ['personas', 'Personas'], ['personal', 'Asignaciones'], ['sedes', 'Sedes'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación']]
+  ? [['cronograma', 'Cronograma'], ['personas', 'Personas'], ['personal', 'Asignaciones'], ['sedes', 'Sedes'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación'], ['registro', 'Registro']]
   : [['cronograma', 'Cronograma'], ['personal', 'Personal y asignaciones'], ['licencias', 'Licencias y vacaciones'], ['feriados', 'Feriados'], ['reglas', 'Reglas'], ['sueldos', 'Sueldos'], ['preliquidacion', 'Preliquidación']];
 
 /* ---------- Estado en el navegador ---------- */
@@ -745,7 +745,8 @@ function vistaAdmin() {
   const sinSedes = REAL && !S.sedes.length && (t === 'cronograma' || t === 'personal');
   const cuerpo = sinSedes ? '<p class="panel vacio">Primero cargá una sede en la pestaña Sedes.</p>'
     : t === 'personas' ? adminPersonas() : t === 'sedes' ? adminSedes()
-    : t === 'personal' ? adminPersonal() : t === 'licencias' ? adminLicencias() : t === 'feriados' ? adminFeriados() : t === 'reglas' ? adminReglas() : t === 'sueldos' ? adminSueldos() : t === 'preliquidacion' ? adminLiquidacion() : adminCronograma();
+    : t === 'personal' ? adminPersonal() : t === 'licencias' ? adminLicencias() : t === 'feriados' ? adminFeriados() : t === 'reglas' ? adminReglas() : t === 'sueldos' ? adminSueldos() : t === 'preliquidacion' ? adminLiquidacion()
+    : t === 'registro' ? adminRegistro() : adminCronograma();
   return '<div class="pagina">' +
     '<div class="titulo-pagina"><h1>Administración</h1><p>' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p></div>' +
     (REAL ? alertasPantallasHtml() + primerosPasosHtml() : '') +
@@ -1353,8 +1354,13 @@ function planillaLiquidacion(P) {
 }
 /* Arma la planilla del mes que se está mirando y la baja al equipo. Devuelve el nombre del archivo. */
 function descargarPlanilla() {
-  const P = preliquidacion(S, mesLiq()), p = S.hoy.split('-').map(Number), nombre = 'preliquidacion-' + P.mes + '.xlsx';
-  const bytes = xlsx(planillaLiquidacion(P), { a: p[0], m: p[1], d: p[2], h: Math.floor(S.ahora / 60), mi: S.ahora % 60 });
+  const P = preliquidacion(S, mesLiq());
+  return bajarPlanilla(planillaLiquidacion(P), 'preliquidacion-' + P.mes + '.xlsx');
+}
+/* Arma la planilla con la fecha y hora de ahora y la descarga. Devuelve el nombre del archivo. */
+function bajarPlanilla(hojas, nombre) {
+  const p = S.hoy.split('-').map(Number);
+  const bytes = xlsx(hojas, { a: p[0], m: p[1], d: p[2], h: Math.floor(S.ahora / 60), mi: S.ahora % 60 });
   const url = URL.createObjectURL(new Blob([bytes], { type: TIPO_XLSX }));
   const a = document.createElement('a');
   a.href = url; a.download = nombre; a.hidden = true;
@@ -1389,7 +1395,8 @@ function vistaConfig() {
     ['feriados', 'Feriados', 'Calendario y recargo para el pago por hora'],
     ['sueldos', 'Sueldos', 'Convenio, categorías, antigüedad y presentismo'],
     ['sedes', 'Sedes', 'Ubicación, forma de fichar y pantallas'],
-    ['personas', 'Personas', 'Altas, roles, claves y teléfonos']
+    ['personas', 'Personas', 'Altas, de a una o desde una planilla, roles, claves y teléfonos'],
+    ['registro', 'Registro y copia de los datos', 'Quién cambió qué y cuándo, y una copia de todo en Excel']
   ].filter(d => ADMIN_TABS.some(x => x[0] === d[0]));
   const empresa = REAL && S.yo.rol !== 'admin' ? '' :
     '<section class="seccion"><h2>De la empresa</h2><p class="bajada">Lo que vale para todo el equipo se configura en Administración.</p>' +

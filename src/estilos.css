@@ -319,6 +319,24 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .ficha .renglon{padding-top:10px;padding-bottom:10px}
 .provisoria{display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:360px;padding:12px 14px;background:var(--accion-suave);border-radius:var(--r)}
 .provisoria .botones{justify-content:flex-start}
+/* Registro de cambios: un renglón por cambio, agrupados por día */
+.registro .reg-dia{padding:14px 20px 6px;font-weight:800;border-top:1px solid var(--linea)}
+.registro .reg-dia:first-child{border-top:0}
+.registro .reg{display:grid;grid-template-columns:3.2em minmax(0,1fr);gap:12px;padding:8px 20px}
+.registro .reg:last-child{padding-bottom:16px}
+.reg-hora{font-variant-numeric:tabular-nums;color:var(--tinta-2);font-weight:600}
+.relleno{padding:12px 20px 16px}
+
+/* Alta de varias personas desde una planilla */
+.alta-masiva{display:flex;flex-direction:column;gap:14px}
+.botones.izq{justify-content:flex-start}
+.boton-archivo{position:relative;cursor:pointer}
+.boton-archivo:focus-within{outline:3px solid var(--accion);outline-offset:2px}
+.archivo-oculto{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.tabla-alta td{vertical-align:top}
+.tabla-alta td > .sub{display:block;font-size:13px}
+.tabla-alta tr.con-error{background:var(--rojo-suave)}
+.tabla-alta .errores{margin:0;padding-left:18px;list-style:disc;font-size:14px;color:var(--rojo-texto)}
 .clave-prov{font-family:var(--display);font-size:26px;font-weight:800;letter-spacing:.14em;font-variant-numeric:tabular-nums}
 
 #aviso{position:fixed;left:50%;bottom:24px;z-index:10;width:max-content;max-width:min(540px,calc(100% - 32px));padding:12px 18px;background:var(--tinta);color:var(--superficie);border-radius:12px;font-weight:600;font-size:15px;opacity:0;transform:translate(-50%,16px);transition:opacity .2s,transform .2s;pointer-events:none}

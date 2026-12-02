@@ -1026,6 +1026,225 @@ function estadoNovedad(S, nId, estado) {
   if (n && ESTADOS_NOV[estado]) n.estado = estado;
 }
 
+/* ---------- Registro de cambios ---------- */
+
+/* Lo que hizo cada cambio, en palabras. `x` es una línea del registro: un cambio de administración (fuente 'c', con
+   `que` y `datos`) o una resolución de supervisión (fuente 'b', que ya trae su texto). Los nombres salen del estado:
+   quien ya no figura se nombra como tal. */
+const ROL_TEXTO = { colaborador: 'colaborador', supervisor: 'supervisión', admin: 'administración' };
+const REGLA_TEXTO = { gracia: ['tolerancia de llegada', ' min'], rojo: ['rojo desde', ' min de demora'], margen: ['margen antes de la hora extra', ' min'],
+  topeFijo: ['tope diario fijo', ' h'], topeHora: ['tope diario por hora', ' h'], traslado: ['traslado entre sedes', ' min'],
+  recFeriado: ['recargo en feriado', ' %'], recNoLab: ['recargo en día no laborable', ' %'] };
+function textoCambio(S, x) {
+  if (x.fuente === 'b') return cap(x.texto || '');
+  const d = x.datos || {}, o = [];
+  const quien = id => { const c = colab(S, String(id)); return c ? nombreCompleto(c) : 'una persona que ya no figura'; };
+  const sede = id => sedeNombre(S, String(id)) || 'una sede que ya no figura';
+  const nuevo = id => !/^[0-9]+$/.test(String(id == null ? '' : id));
+  const persona = p => (String((p.nombre || '') + ' ' + (p.apellido || '')).trim() || quien(p.id));
+  const horario = a => hm(a.ti) + ' a ' + hm(a.tf) + ', ' + listaDias(a.dias || []);
+  if (x.que === 'persona') {
+    if (!d.id) return 'Dio de alta a ' + persona(d) + ' (' + (ROL_TEXTO[d.rol] || d.rol) + ')';
+    if (d.activa === false) return 'Dio de baja a ' + persona(d);
+    return 'Cambió los datos de ' + persona(d) + ' (' + (ROL_TEXTO[d.rol] || d.rol) + ')';
+  }
+  if (x.que === 'alta_masiva') {
+    const n = (d.personas || []).length;
+    return 'Dio de alta a ' + n + (n === 1 ? ' persona' : ' personas') + ' desde una planilla' + (d.asignaciones ? ', con ' + d.asignaciones + (d.asignaciones === 1 ? ' asignación' : ' asignaciones') : '') +
+      (n && n <= 5 ? ': ' + enLista(d.personas.map(persona)) : '');
+  }
+  if (x.que === 'restablecer') return 'Restableció la clave de ' + quien(d.persona) + (d.provisoria ? ' con una clave provisoria' : ', que vuelve a la inicial');
+  if (x.que === 'telefono') return (d.accion === 'aceptar' ? 'Aceptó el teléfono nuevo de ' : 'Liberó el teléfono de ') + quien(d.persona);
+  if (x.que === 'clave_inicial') return 'Cambió la clave inicial';
+  if (x.que === 'sede') {
+    if (!d.id) return 'Agregó la sede ' + d.nombre;
+    return (d.activa === false ? 'Dio de baja la sede ' : 'Cambió los datos de la sede ') + (d.nombre || sede(d.id));
+  }
+  if (x.que === 'sede_codigo') return 'Cambió el QR impreso de ' + sede(d.sede);
+  if (x.que === 'aplicar') {
+    for (const a of d.asigs || []) {
+      if (nuevo(a.id)) o.push('Asignó a ' + quien(a.c) + ' en ' + sede(a.sede) + ', de ' + horario(a) + (a.modalidad === 'hora' ? ', por hora' : ', fijo'));
+      else o.push('Cambió la asignación de ' + quien(a.c) + ' en ' + sede(a.sede) + ': de ' + horario(a) + (a.activa === false ? ', inactiva' : ''));
+    }
+    const sedesFr = Array.from(new Set((d.franjas || []).map(f => f.sede)));
+    for (const sd of sedesFr) o.push('Cambió el horario contratado de ' + sede(sd));
+    if ((d.franjasQuitar || []).length) o.push('Quitó ' + (d.franjasQuitar.length === 1 ? 'una franja' : d.franjasQuitar.length + ' franjas') + ' del horario contratado');
+    for (const l of d.licencias || []) o.push('Cargó ' + (TIPOS_LIC[l.tipo] || 'una ausencia').toLowerCase() + ' de ' + quien(l.c) + ' del ' + fechaMedia(l.desde) + ' al ' + fechaMedia(l.hasta));
+    if ((d.licenciasQuitar || []).length) o.push('Quitó ' + (d.licenciasQuitar.length === 1 ? 'una ausencia' : d.licenciasQuitar.length + ' ausencias'));
+    for (const f of d.feriados || []) o.push('Cargó el ' + (f.tipo === 'no_laborable' ? 'día no laborable' : 'feriado') + ' del ' + fechaMedia(f.f) + (f.nombre ? ': ' + f.nombre : ''));
+    for (const f of d.feriadosQuitar || []) o.push('Quitó del calendario el ' + fechaMedia(f));
+    if (d.P) o.push('Cambió las reglas: ' + Object.keys(d.P).filter(k => REGLA_TEXTO[k]).map(k => REGLA_TEXTO[k][0] + ', ' + d.P[k] + REGLA_TEXTO[k][1]).join('; '));
+  }
+  if (x.que === 'sueldos') {
+    if (d.reglas && d.reglas.advertencia != null) o.push('Cambió la advertencia por demoras: ' + d.reglas.advertencia + (d.reglas.advertencia === 1 ? ' día' : ' días') + ' con llegada tarde en la semana');
+    if (d.sueldos) o.push('Cambió los datos del convenio');
+    for (const k of d.categorias || []) o.push((nuevo(k.id) ? 'Agregó la categoría ' : 'Cambió la categoría ') + [k.codigo, k.nombre].filter(Boolean).join(' '));
+    if ((d.categoriasQuitar || []).length) o.push('Quitó ' + (d.categoriasQuitar.length === 1 ? 'una categoría' : d.categoriasQuitar.length + ' categorías'));
+    for (const p of d.personasSueldo || []) o.push('Cambió la categoría o la fecha de ingreso de ' + quien(p.id));
+  }
+  return o.length ? o.join('. ') : 'Cambio en ' + String(x.que || 'la configuración').replace(/_/g, ' ');
+}
+
+/* ---------- Alta de varias personas desde una planilla ---------- */
+
+/* Columnas que se reconocen en la planilla, por su título (sin importar mayúsculas ni acentos). */
+const COLUMNAS_ALTA = [
+  ['dni', 'DNI', ['dni', 'documento', 'nro de documento', 'numero de documento', 'n° de documento']],
+  ['nombre', 'Nombre', ['nombre', 'nombres']],
+  ['apellido', 'Apellido', ['apellido', 'apellidos']],
+  ['rol', 'Rol', ['rol', 'puesto']],
+  ['sede', 'Sede', ['sede', 'lugar']],
+  ['dias', 'Días', ['dias', 'dias de trabajo']],
+  ['entrada', 'Entrada', ['entrada', 'hora de entrada', 'desde las', 'inicio']],
+  ['salida', 'Salida', ['salida', 'hora de salida', 'hasta las', 'fin']],
+  ['modalidad', 'Modalidad', ['modalidad', 'pago', 'forma de pago']],
+  ['valor', 'Valor', ['valor', 'monto', 'valor hora', 'importe']],
+  ['desde', 'Desde', ['desde', 'vigencia desde', 'desde el dia', 'empieza']],
+  ['categoria', 'Categoría', ['categoria']],
+  ['ingreso', 'Ingreso', ['ingreso', 'fecha de ingreso']]
+];
+function sinAcentos(t) { return String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+const DIA_TEXTO = { l: 1, lu: 1, lun: 1, lunes: 1, m: 2, ma: 2, mar: 2, martes: 2, x: 3, mi: 3, mie: 3, miercoles: 3, j: 4, ju: 4, jue: 4, jueves: 4,
+  v: 5, vi: 5, vie: 5, viernes: 5, s: 6, sa: 6, sab: 6, sabado: 6, sabados: 6, d: 7, do: 7, dom: 7, domingo: 7, domingos: 7 };
+/* Días escritos como se escriben: «lunes a viernes», «lun-vie», «L M X J V», «sábados y domingos», «todos». */
+function leerDias(t) {
+  let s = sinAcentos(t).replace(/\./g, '').replace(/^(los|las|de)\s+/, '');
+  if (!s) return null;
+  if (/^todos( los dias)?$|^lunes a domingo$/.test(s)) return SEMANA.slice();
+  const dias = [];
+  for (let parte of s.replace(/\s+y\s+/g, ',').replace(/[;\/+]/g, ',').split(',')) {
+    parte = parte.trim();
+    if (!parte) continue;
+    const r = /^([a-z]+)\s*(?:-|\sa\s|\sal\s)\s*([a-z]+)$/.exec(parte);
+    if (r) {
+      const a = DIA_TEXTO[r[1]], b = DIA_TEXTO[r[2]];
+      if (!a || !b) return null;
+      for (let d = a; ; d = d % 7 + 1) { if (dias.indexOf(d) < 0) dias.push(d); if (d === b) break; }
+      continue;
+    }
+    for (const w of parte.split(' ')) { const d = DIA_TEXTO[w]; if (!d) return null; if (dias.indexOf(d) < 0) dias.push(d); }
+  }
+  return dias.length ? dias.sort((x, y) => x - y) : null;
+}
+/* Una hora como la deja Excel (fracción del día, o fecha y hora) o como se escribe: 7, 7:30, 07.30, 7 h. */
+function leerHora(v) {
+  if (typeof v === 'number') {
+    if (!isFinite(v) || v < 0) return null;
+    if (v >= 20000) return Math.round((v - Math.floor(v)) * 1440) % 1440;
+    if (v < 1) return Math.round(v * 1440) % 1440;
+    if (v > 24) return null;
+    const h = Math.floor(v), mi = Math.round((v - h) * 100);
+    return mi > 59 || (h === 24 && mi) ? null : (h * 60 + mi) % 1440;
+  }
+  const m = /^(\d{1,2})(?:[:.,](\d{2}))?$/.exec(sinAcentos(v).replace(/\s*(h|hs|hrs|horas)$/, ''));
+  if (!m) return null;
+  const h = Number(m[1]), mi = Number(m[2] || 0);
+  return h > 24 || mi > 59 || (h === 24 && mi) ? null : (h * 60 + mi) % 1440;
+}
+/* Una fecha como la deja Excel (número de serie) o escrita como 31/12/2026 o 2026-12-31. */
+function leerFecha(v) {
+  if (typeof v === 'number') return v >= 20000 && v < 80000 ? isoDe(new Date(Math.round((Math.floor(v) - 25569) * 86400000))) : null;
+  const s = String(v == null ? '' : v).trim();
+  if (esFecha(s)) return s;
+  const m = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})$/.exec(s);
+  if (!m) return null;
+  const iso = (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) + '-' + pad(Number(m[2])) + '-' + pad(Number(m[1]));
+  return esFecha(iso) ? iso : null;
+}
+function leerRol(v) {
+  const s = sinAcentos(v);
+  if (!s || /^(colaborador|colaboradora|personal|operario|operaria|limpieza)$/.test(s)) return 'colaborador';
+  if (/^(supervisor|supervisora|supervision)$/.test(s)) return 'supervisor';
+  if (/^(admin|administrador|administradora|administracion)$/.test(s)) return 'admin';
+  return null;
+}
+function leerModalidad(v) {
+  const s = sinAcentos(v);
+  if (/^(fijo|fija|mensual|sueldo|sueldo fijo)$/.test(s)) return 'fijo';
+  if (/^(hora|horas|por hora|x hora|por horas)$/.test(s)) return 'hora';
+  return null;
+}
+/* Revisa las filas de una planilla de alta (la primera con algo escrito son los títulos) sin cargar nada. Cada fila es una
+   persona; una persona que trabaja en dos sedes va en dos filas con el mismo DNI. Las asignaciones pasan por las mismas
+   reglas que al cargarlas a mano, sobre una copia del estado. Devuelve las filas con sus errores, lo que hay que mandar
+   al servidor (personas, asigs y avisos de tope) y las columnas obligatorias que faltan. */
+function revisarAlta(S, filas) {
+  const o = { filas: [], personas: [], asigs: [], avisos: [], errores: 0, faltan: [], vacia: false };
+  const texto = v => String(v == null ? '' : v).trim();
+  const i0 = (filas || []).findIndex(f => f && f.some(v => texto(v) !== ''));
+  if (i0 < 0) { o.vacia = true; return o; }
+  const cols = {};
+  filas[i0].forEach((v, k) => {
+    const t = sinAcentos(v);
+    for (const c of COLUMNAS_ALTA) if (cols[c[0]] == null && c[2].indexOf(t) >= 0) cols[c[0]] = k;
+  });
+  for (const c of ['dni', 'nombre']) if (cols[c] == null) o.faltan.push(COLUMNAS_ALTA.find(x => x[0] === c)[1]);
+  if (o.faltan.length) return o;
+  const X = JSON.parse(JSON.stringify({ hoy: S.hoy, ahora: S.ahora, sig: S.sig || 1, P: S.P, ref: S.ref, colabs: S.colabs, asigs: S.asigs, sedes: S.sedes,
+    licencias: S.licencias || [], avisos: [], categorias: S.categorias || [], jornadas: [] }));
+  const porDni = {}, topesAntes = alertas(X).filter(x => x.tipo === 'tope').map(x => x.texto);
+  for (let i = i0 + 1; i < filas.length; i++) {
+    const f = filas[i] || [], val = c => (cols[c] == null ? '' : f[cols[c]]);
+    if (!COLUMNAS_ALTA.some(c => cols[c[0]] != null && texto(val(c[0])) !== '')) continue;
+    const r = { n: i + 1, errores: [], dni: texto(val('dni')).replace(/[.\s-]/g, ''), nombre: texto(val('nombre')), apellido: texto(val('apellido')), rol: leerRol(val('rol')), asig: null, cat: null, ingreso: null };
+    if (typeof val('dni') === 'number') r.dni = String(Math.round(val('dni')));
+    if (!/^[0-9]{6,9}$/.test(r.dni)) r.errores.push('DNI: escribilo solo con números, sin puntos');
+    const ya = S.colabs.find(c => c.dni && c.dni === r.dni);
+    if (ya) r.errores.push('Ya está cargado ese DNI, con ' + nombreCompleto(ya));
+    let p = porDni[r.dni];
+    if (p && !ya) {
+      if ((r.nombre && sinAcentos(r.nombre) !== sinAcentos(p.nombre)) || (r.apellido && sinAcentos(r.apellido) !== sinAcentos(p.apellido))) r.errores.push('El mismo DNI figura con otro nombre en la fila ' + p.n);
+      r.nombre = p.nombre; r.apellido = p.apellido; r.rol = p.rol;
+    } else if (!ya) {
+      if (!r.nombre) r.errores.push('Falta el nombre');
+      if (r.nombre.length > 30 || r.apellido.length > 40) r.errores.push('El nombre es demasiado largo');
+      if (!r.rol) r.errores.push('Rol: escribí colaborador, supervisión o administración');
+      if (texto(val('categoria'))) {
+        const k = categorias(X).find(x => sinAcentos(x.codigo) === sinAcentos(val('categoria')) || sinAcentos(x.nombre) === sinAcentos(val('categoria')));
+        if (k) r.cat = k.id; else r.errores.push('No hay una categoría «' + texto(val('categoria')) + '» en Sueldos');
+      }
+      if (texto(val('ingreso'))) { r.ingreso = leerFecha(val('ingreso')); if (!r.ingreso) r.errores.push('Ingreso: escribí la fecha como 31/12/2024'); }
+    }
+    const conHorario = r.conHorario = ['sede', 'dias', 'entrada', 'salida', 'modalidad', 'valor', 'desde'].some(c => texto(val(c)) !== '');
+    if (conHorario) {
+      const sd = X.sedes.find(x => x.activa !== false && sinAcentos(x.nombre) === sinAcentos(val('sede')));
+      const dias = leerDias(val('dias')), ti = leerHora(val('entrada')), tf = leerHora(val('salida')), mod = leerModalidad(val('modalidad'));
+      const desde = texto(val('desde')) ? leerFecha(val('desde')) : null;
+      if (!sd) r.errores.push(texto(val('sede')) ? 'No hay una sede «' + texto(val('sede')) + '»' : 'Falta la sede');
+      if (!dias) r.errores.push(texto(val('dias')) ? 'Días: escribilos como «lunes a viernes» o «lun, mié, vie»' : 'Faltan los días');
+      if (ti == null) r.errores.push('Entrada: escribí la hora como 07:00');
+      if (tf == null) r.errores.push('Salida: escribí la hora como 15:00');
+      if (ti != null && tf != null && ti === tf) r.errores.push('La entrada y la salida no pueden ser iguales');
+      if (!mod) r.errores.push('Modalidad: escribí fijo o por hora');
+      if (texto(val('desde')) && !desde) r.errores.push('Desde: escribí la fecha como 31/12/2026');
+      if (!r.errores.length) {
+        const cId = 'nuevo-' + r.dni;
+        if (!colab(X, cId)) X.colabs.push({ id: cId, nombre: r.nombre, apellido: r.apellido, rol: r.rol, activa: true, dni: r.dni, cat: p ? p.cat : r.cat });
+        let valor = typeof val('valor') === 'number' ? Math.round(val('valor')) : leerPesos(val('valor'));
+        if (!texto(val('valor'))) valor = valorSugerido(X, mod, null, cId);
+        r.asig = { c: cId, sede: sd.id, dias: dias, ti: ti, tf: finRel(ti, tf), modalidad: mod, valor: valor, activa: true, desde: desde, hasta: null };
+        if (!(valor > 0)) r.errores.push(texto(val('valor')) ? 'Valor: escribí el monto en pesos, sin centavos' : 'Falta el valor');
+        else {
+          const err = validarAsig(X, r.asig, null);
+          if (err) r.errores.push(err); else X.asigs.push(Object.assign({ id: 'n' + i }, r.asig));
+        }
+      }
+    }
+    if (!p && !ya && !r.errores.length) porDni[r.dni] = p = { n: r.n, nombre: r.nombre, apellido: r.apellido, rol: r.rol, cat: r.cat, ingreso: r.ingreso };
+    else if (!p && !ya && !porDni[r.dni]) porDni[r.dni] = { n: r.n, nombre: r.nombre, apellido: r.apellido, rol: r.rol, cat: r.cat, ingreso: r.ingreso, mal: true };
+    o.filas.push(r);
+    if (r.errores.length) o.errores++;
+  }
+  for (const dni of Object.keys(porDni)) {
+    const p = porDni[dni];
+    if (!p.mal) o.personas.push({ dni: dni, nombre: p.nombre, apellido: p.apellido, rol: p.rol, cat: p.cat || null, ingreso: p.ingreso || null });
+  }
+  for (const r of o.filas) if (r.asig && !r.errores.length) o.asigs.push({ dni: r.dni, sede: r.asig.sede, dias: r.asig.dias, ti: r.asig.ti, tf: r.asig.tf, modalidad: r.asig.modalidad, valor: r.asig.valor, desde: r.asig.desde });
+  /* Como al cargar una asignación a mano: supervisión recibe un aviso por cada tope diario que se pasa. */
+  o.avisos = alertas(X).filter(x => x.tipo === 'tope' && topesAntes.indexOf(x.texto) < 0).map(x => 'Asignación por encima del tope. ' + x.texto);
+  return o;
+}
+
 /* ---------- Acciones de administración ---------- */
 
 function partirNombre(t) { const p = String(t).trim().split(/\s+/); return { nombre: p.shift() || '', apellido: p.join(' ') }; }
