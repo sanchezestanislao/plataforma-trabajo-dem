@@ -1,7 +1,7 @@
 /* Service worker del sitio: guarda la aplicación para que abra sin conexión y trae la versión nueva cuando hay red. */
-const VERSION = '2c1ee5db9918';
+const VERSION = '9df065988b3f';
 const CACHE = 'plataforma-' + VERSION;
-const BASE = ["./", "app.d0bdede43b4d.js", "qr.18ae399f8118.js", "tema.ecdb59919648.js", "manifest.webmanifest", "tipografia/overpass-latin-wght-normal.woff2", "iconos/icono-192.png", "iconos/icono-512.png", "iconos/icono-adaptable-512.png", "iconos/apple-touch-icon.png"];
+const BASE = ["./", "app.dbb34d9ff852.js", "qr.18ae399f8118.js", "tema.ecdb59919648.js", "manifest.webmanifest", "tipografia/overpass-latin-wght-normal.woff2", "iconos/icono-192.png", "iconos/icono-512.png", "iconos/icono-adaptable-512.png", "iconos/apple-touch-icon.png"];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).then(() => self.skipWaiting()));

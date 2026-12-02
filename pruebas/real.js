@@ -185,6 +185,8 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     contiene(await filaP('Marta Giménez').textContent(), 'Sin primer ingreso', 'quien no entró todavía figura sin primer ingreso');
     contiene(await filaP('Estela Funes').textContent(), 'Sos vos', 'la lista marca la cuenta propia');
     igual(await filaP('Estela Funes').locator('button', { hasText: 'Dar de baja' }).count(), 0, 'nadie se da de baja a sí mismo');
+    igual([persona('Estela').superadmin, await filaP('Estela Funes').locator('td').nth(2).textContent()], [true, 'Superadministrador'], 'la cuenta de la primera configuración queda como superadministrador');
+    contiene(await txt(adm, '.bajada >> nth=-1'), 'La cuenta de superadministrador no se puede dar de baja ni cambiar de rol', 'y la lista explica qué significa');
     const idLucia = String(persona('Lucia').id);
     await adm.click('#pe-e-' + idLucia);
     await adm.fill('#pe-nombre-' + idLucia, 'Lucía');
@@ -713,9 +715,11 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual(await errorAcceso(marta), 'Tu acceso no está habilitado. Hablá con administración.', 'y ya no puede ingresar');
     const estela = String(persona('Estela').id);
     await adm.click('#pe-e-' + estela);
-    await adm.selectOption('#pe-rol-' + estela, 'supervisor');
-    igual(await pulsar(adm, '#pe-g-' + estela), 'Tiene que quedar al menos una persona activa con rol de administración.', 'la única cuenta de administración no puede quitarse el rol');
+    igual([await adm.locator('#pe-rol-' + estela).count(), await adm.locator('#pe-nombre-' + estela).count(), await txt(adm, '.tabla-personas tr:has(#pe-nombre-' + estela + ') td >> nth=2')],
+      [0, 1, 'Superadministrador'], 'el superadministrador corrige sus datos, pero el rol no se le ofrece');
     await adm.click('#pe-c-' + estela);
+    igual(await adm.evaluate(x => llamar('admin_persona', { p: { id: x.id, dni: x.dni, nombre: 'Estela', apellido: 'Funes', rol: 'supervisor' } }).then(r => r.error), { id: estela, dni: persona('Estela').dni }),
+      'Tiene que quedar al menos una persona activa con rol de administración.', 'la única cuenta de administración no puede quitarse el rol, ni pidiéndoselo al servidor');
 
     /* ---------- Administración: códigos, QR impreso y pantallas ---------- */
     await adm.click('#adm-sedes');
@@ -878,7 +882,8 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual([await txt(adm, '.config h1'), await txt(adm, '#config-volver'), await adm.getAttribute('#btn-configuracion', 'aria-current'), await adm.locator('#nav-roles a[aria-current="page"]').count()],
       ['Configuración', 'Volver a Administración', 'page', 0], 'abre la pantalla de Configuración y sabe a dónde volver');
     igual(await titulos(adm), ['Apariencia', 'Tu cuenta', 'Instalación', 'De la empresa'], 'administración ve la apariencia, su cuenta, la instalación y lo de la empresa');
-    igual(await adm.locator('.config .seccion', { hasText: 'Tu cuenta' }).locator('.panel p').innerText().then(t => t.replace(/\s+/g, ' ').trim()), 'Estela Funes Administración', 'la cuenta dice quién es y con qué rol');
+    igual(await adm.locator('.config .seccion', { hasText: 'Tu cuenta' }).locator('.panel p').innerText().then(t => t.replace(/\s+/g, ' ').trim()), 'Estela Funes Superadministrador', 'la cuenta dice quién es y con qué rol');
+    contiene(await txt(adm, '#nota-superadmin'), 'Nadie más puede darte de baja ni cambiar tu rol, tus datos o tu clave.', 'y al superadministrador le aclara que su cuenta está protegida');
     igual(await adm.$$eval('.lista-ir b', l => l.map(e => e.textContent)), ['Reglas', 'Feriados', 'Sueldos', 'Sedes', 'Personas'], 'lo de la empresa lleva a las pestañas de Administración');
     igual([await adm.$$eval('.temas input', l => l.map(i => i.value + (i.checked ? ' elegido' : ''))), await adm.$$eval('.tema-muestra', l => l.map(e => getComputedStyle(e).backgroundColor))],
       [['claro elegido', 'oscuro', 'telefono'], [CLARO, OSCURO, CLARO, OSCURO]], 'tres apariencias, cada una con su muestra');
@@ -958,6 +963,59 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual((await marta2.$$eval('.sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label')))).slice(0, 2), ['Lunes 7: por venir', 'Martes 8: por venir'], 'la semana que viene sale de su asignación');
     igual(await sinDesborde(marta2), true, 'el cronograma entra en el teléfono');
     await cap(marta2, '29-cronograma', { fullPage: true });
+
+    /* ---------- Superadministrador: otra cuenta de administración no lo puede tocar ---------- */
+    const titular = await abrir('superadministrador', { viewport: { width: 1280, height: 900 } });
+    await titular.goto(srv.url, { waitUntil: 'load' });
+    await titular.waitForSelector('form[data-form="ingreso"]');
+    await ingresar(titular, '20111222', CLAVE_ADMIN);
+    await titular.waitForSelector('.titulo-pagina h1');
+    await titular.click('#adm-personas');
+    await titular.fill('#pa-dni', '36888999');
+    await titular.fill('#pa-nombre', 'Inés');
+    await titular.fill('#pa-apellido', 'Vidal');
+    await titular.selectOption('#pa-rol', 'admin');
+    contiene(await pulsar(titular, '#btn-persona-alta'), 'Alta lista.', 'el superadministrador da de alta a otra persona de administración');
+    const ines = await abrir('otra administración', { viewport: { width: 1280, height: 900 } });
+    await ines.goto(srv.url, { waitUntil: 'load' });
+    await ines.waitForSelector('form[data-form="ingreso"]');
+    await ingresar(ines, '36888999', CLAVE_INICIAL);
+    await elegirClave(ines, 'ines-2026-x');
+    await ines.waitForSelector('.titulo-pagina h1');
+    await ines.click('#adm-personas');
+    const filaI = n => ines.locator('.tabla-personas tbody tr', { hasText: n });
+    igual([await filaI('Estela Funes').locator('button').count(), await txt(ines, '#pe-protegida-' + estela), await filaI('Estela Funes').locator('td').nth(2).textContent()],
+      [0, 'Se cambia solo desde su propia cuenta', 'Superadministrador'], 'otra cuenta de administración no tiene cómo editar, dar de baja ni restablecer la clave del superadministrador');
+    igual(await filaI('Carla Sosa').locator('button', { hasText: 'Reactivar' }).count(), 1, 'con el resto de las personas sigue pudiendo todo');
+    await cap(ines, '30-superadministrador-visto-por-otra', { fullPage: true });
+    const comoInes = (fn, args) => ines.evaluate(x => llamar(x.fn, x.args).then(r => r.error || 'sin error'), { fn: fn, args: args });
+    const datosEstela = { id: estela, dni: persona('Estela').dni, nombre: 'Estela', apellido: 'Funes', rol: 'admin' };
+    igual([
+      await comoInes('admin_persona', { p: Object.assign({}, datosEstela, { activa: false }) }),
+      await comoInes('admin_persona', { p: Object.assign({}, datosEstela, { rol: 'colaborador' }) }),
+      await comoInes('admin_persona', { p: Object.assign({}, datosEstela, { dni: '20999888' }) }),
+      await comoInes('admin_restablecer', { p_persona: Number(estela) }),
+      await comoInes('admin_telefono', { p_persona: Number(estela), p_accion: 'liberar' })
+    ], [
+      'Los datos del superadministrador se cambian solo desde su propia cuenta.',
+      'Los datos del superadministrador se cambian solo desde su propia cuenta.',
+      'Los datos del superadministrador se cambian solo desde su propia cuenta.',
+      'La clave del superadministrador se cambia solo desde su propia cuenta.',
+      'El teléfono del superadministrador se cambia solo desde su propia cuenta.'
+    ], 'y el servidor se lo niega aunque lo pida: baja, rol, DNI, clave y teléfono');
+    const sa = persona('Estela'), cuentaSa = srv.M.usuarios.find(u => u.id === sa.auth_id);
+    igual([sa.activa, sa.rol, sa.dni, sa.debe_cambiar_clave, cuentaSa.clave, cuentaSa.email], [true, 'admin', '20111222', false, CLAVE_ADMIN, '20111222@dni.invalid'], 'el superadministrador sigue igual');
+    /* Aunque figurara con la clave inicial pendiente, la clave inicial nueva no le llega. */
+    sa.debe_cambiar_clave = true;
+    await ines.click('#btn-clave-inicial-cambiar');
+    await ines.fill('#ci-clave', 'otra-inicial-1');
+    igual(await pulsar(ines, '#btn-clave-inicial'), 'Clave inicial guardada.', 'otra cuenta de administración cambia la clave inicial');
+    sa.debe_cambiar_clave = false;
+    igual(cuentaSa.clave, CLAVE_ADMIN, 'y eso no toca la clave del superadministrador');
+    const filaT = n => titular.locator('.tabla-personas tbody tr', { hasText: n });
+    contiene(await pulsar(titular, filaT('Inés Vidal').locator('button', { hasText: 'Dar de baja' })), 'Persona dada de baja', 'el superadministrador sí puede dar de baja a otra cuenta de administración');
+    igual(persona('Inés').activa, false, 'que queda de baja');
+    await cap(titular, '31-superadministrador', { fullPage: true });
 
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   } finally {

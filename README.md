@@ -53,7 +53,7 @@ node pruebas/servidor-falso.js
 Muestra la dirección para abrir y un código de primera configuración de prueba.
 
 La base tiene su propia prueba, `supabase/pruebas/base.sql`: un solo bloque que crea datos, recorre los casos y
-deshace todo al terminar.
+deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql` y `superadmin.sql` sirven con la base en uso.
 
 ## Cómo se publica
 
@@ -68,7 +68,8 @@ no deja usar la cámara ni la ubicación, ni instalar la aplicación.
 ## Cómo se pone en marcha
 
 1. Quien administra el sistema genera un **código de primera configuración**, que sirve una sola vez.
-2. Con ese código, el dueño abre el sitio y crea la cuenta de administración con su DNI y una clave.
+2. Con ese código, el dueño abre el sitio y crea la cuenta de administración con su DNI y una clave. Esa cuenta es
+   el superadministrador: nadie más la puede dar de baja ni cambiarle el rol, los datos o la clave.
 3. En Administración: carga las sedes con su ubicación (se pega el enlace que da Google Maps al tocar Compartir),
    define la clave inicial, da de alta a las personas y carga las asignaciones.
 4. En cada sede que use pantalla: Administración pide un código de vinculación, y en la tablet o computadora de la

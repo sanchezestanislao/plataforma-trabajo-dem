@@ -374,7 +374,7 @@ igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 
 /* --- Piezas de la versión real que no necesitan navegador (src/real.js) --- */
 const real = donde => {
   const c = vm.createContext({ console, CONFIG: { url: 'https://datos.ejemplo.com.ar', clave: 'sb_publishable_ejemplo', qr: 'qr.js' }, location: Object.assign({ origin: 'https://app.ejemplo.com.ar', pathname: '/', hash: '', search: '' }, donde) });
-  vm.runInContext(codigo + '\n' + fs.readFileSync(path.join(__dirname, '..', 'src', 'real.js'), 'utf8') + '\nthis.__real = { API, leerUbicacion, leerCodigoQR, cambiosAdmin, distanciaTexto, evidenciaTexto, respaldoCorto, enlaceQR, clonar, esDireccionPantalla, enlaceVinculo, CLAVES_SUELDOS };', c);
+  vm.runInContext(codigo + '\n' + fs.readFileSync(path.join(__dirname, '..', 'src', 'real.js'), 'utf8') + '\nthis.__real = { API, leerUbicacion, leerCodigoQR, cambiosAdmin, distanciaTexto, evidenciaTexto, respaldoCorto, enlaceQR, clonar, esDireccionPantalla, enlaceVinculo, CLAVES_SUELDOS, permisosPersona };', c);
   return c.__real;
 };
 const R = real({ hostname: 'app.ejemplo.com.ar' });
@@ -438,6 +438,17 @@ igual([Object.keys(difS).sort(), difS.reglas, difS.sueldos.presMonto, difS.categ
   'los cambios de sueldos y de la regla de la advertencia van aparte, para admin_sueldos: quien tenía la categoría quitada queda sin categoría');
 igual([R.esDireccionPantalla('#pantalla'), R.esDireccionPantalla('pantalla=12345678'), R.esDireccionPantalla('#pantalla=123'), R.esDireccionPantalla('#colaborador'), R.enlaceVinculo('12345678')],
   [true, true, false, false, 'https://app.ejemplo.com.ar/#pantalla=12345678'], 'la pantalla de la sede se abre con su dirección, también con el código de vinculación del QR');
+{
+  const todo = { editar: true, rol: true, baja: true, clave: true, telefono: true };
+  const yoSuper = { id: '1', rol: 'admin', superadmin: true }, yoOtro = { id: '4', rol: 'admin' };
+  const superadmin = { id: '1', rol: 'admin', superadmin: true }, otraAdmin = { id: '4', rol: 'admin', superadmin: false }, colab = { id: '7', rol: 'colaborador' };
+  igual(R.permisosPersona(yoOtro, superadmin), { editar: false, rol: false, baja: false, clave: false, telefono: false },
+    'otra cuenta de administración no puede editar, dar de baja, cambiar el rol, restablecer la clave ni tocar el teléfono del superadministrador');
+  igual(R.permisosPersona(yoSuper, superadmin), { editar: true, rol: false, baja: false, clave: false, telefono: true },
+    'el superadministrador corrige sus datos, pero no se da de baja ni se cambia el rol, y su clave la cambia desde Configuración');
+  igual([R.permisosPersona(yoSuper, otraAdmin), R.permisosPersona(yoOtro, colab)], [todo, todo], 'con el resto de las personas, administración puede todo');
+  igual(R.permisosPersona(yoOtro, otraAdmin), { editar: true, rol: true, baja: false, clave: false, telefono: true }, 'nadie se da de baja ni restablece su propia clave desde Personas');
+}
 
 /* --- La planilla de Excel que se arma en el navegador (src/planilla.js) --- */
 const { leerPlanilla } = require('./planilla-leer.js');

@@ -143,7 +143,7 @@ function crear(opciones) {
 
   /* ---------- Estado según el rol ---------- */
   const sinNulos = x => { const r = {}; for (const k of Object.keys(x)) if (x[k] != null) r[k] = x[k]; return r; };
-  const yoJson = r => ({ id: String(r.id), nombre: r.nombre, apellido: r.apellido, rol: r.rol, debeCambiarClave: r.debe_cambiar_clave, colab: M.asignaciones.some(a => a.persona_id === r.id && a.activa) });
+  const yoJson = r => ({ id: String(r.id), nombre: r.nombre, apellido: r.apellido, rol: r.rol, debeCambiarClave: r.debe_cambiar_clave, superadmin: !!r.superadmin, colab: M.asignaciones.some(a => a.persona_id === r.id && a.activa) });
   function estadoDe(r) {
     const t = ahora(), h = hoy(), staff = r.rol !== 'colaborador', admin = r.rol === 'admin';
     const mes = h.slice(0, 7) + '-01';
@@ -169,7 +169,7 @@ function crear(opciones) {
         const tel = M.dispositivos.filter(d => d.persona_id === p.id && d.estado === 'registrado').sort((a, b) => a.alta - b.alta)[0];
         return Object.assign(base, { dni: p.dni, acceso: p.debe_cambiar_clave ? 'pendiente' : 'activo', uso: p.ultimo_uso == null ? null : fechaDe(p.ultimo_uso),
           tel: tel ? { nombre: tel.nombre, desde: fechaDe(tel.alta) } : null, telOtros: M.dispositivos.filter(d => d.persona_id === p.id && d.estado === 'otro').length,
-          cat: p.categoria_id == null ? null : String(p.categoria_id), ingreso: p.ingreso || null });
+          cat: p.categoria_id == null ? null : String(p.categoria_id), ingreso: p.ingreso || null, superadmin: !!p.superadmin });
       });
     e.asigs = M.asignaciones.filter(a => staff || a.persona_id === r.id).map(a => ({ id: String(a.id), c: String(a.persona_id), sede: String(a.sede_id), dias: a.dias.slice(), ti: a.ti, tf: a.tf,
       modalidad: a.modalidad, valor: admin ? a.valor : 0, activa: a.activa, desde: a.desde, hasta: a.hasta }));
@@ -226,7 +226,7 @@ function crear(opciones) {
     if (!/^[0-9]{6,9}$/.test(dni)) error('Escribí tu DNI solo con números, sin puntos.');
     if (!nombre || nombre.length > 30 || apellido.length > 40) error('Revisá tu nombre y apellido.');
     if (texto(a.p_clave).length < 8 || a.p_clave.length > 72) error('La clave tiene que tener al menos 8 caracteres.');
-    M.personas.push({ id: nuevoId(), auth_id: crearAcceso(dni, a.p_clave), dni: dni, nombre: nombre, apellido: apellido, rol: 'admin', activa: true, debe_cambiar_clave: false, clave_cambiada: Date.now(), ultimo_uso: null, creada: Date.now() });
+    M.personas.push({ id: nuevoId(), auth_id: crearAcceso(dni, a.p_clave), dni: dni, nombre: nombre, apellido: apellido, rol: 'admin', activa: true, debe_cambiar_clave: false, clave_cambiada: Date.now(), ultimo_uso: null, creada: Date.now(), superadmin: true });
     c.instalacion_hash = null; c.instalacion_vence = 0; c.generado_hasta = L.sumarDias(hoy(), -1);
     return { ok: true };
   };
@@ -566,8 +566,10 @@ function crear(opciones) {
     if (entero(p.id) != null) {
       const q = persona(entero(p.id));
       if (!q) error('No se encontró la persona.');
+      if (q.superadmin && q.id !== r.id) error('Los datos del superadministrador se cambian solo desde su propia cuenta.');
       if (M.personas.some(x => x.dni === dni && x.id !== q.id)) error('Ya hay otra persona con ese DNI.');
       if (q.rol === 'admin' && (rol !== 'admin' || !activa) && !M.personas.some(x => x.rol === 'admin' && x.activa && x.id !== q.id)) error('Tiene que quedar al menos una persona activa con rol de administración.');
+      if (q.superadmin && (rol !== 'admin' || !activa)) error('El superadministrador no se puede dar de baja ni cambiar de rol.');
       const antes = { dni: q.dni, activa: q.activa };
       Object.assign(q, { dni: dni, nombre: nombre, apellido: apellido, rol: rol, activa: activa });
       const u = M.usuarios.find(x => x.id === q.auth_id);
@@ -576,7 +578,7 @@ function crear(opciones) {
     } else {
       if (M.config.clave_inicial == null) error('Antes de dar de alta personas, definí la clave inicial.');
       if (M.personas.some(x => x.dni === dni)) error('Ya hay una persona con ese DNI.');
-      M.personas.push({ id: nuevoId(), auth_id: crearAcceso(dni, M.config.clave_inicial), dni: dni, nombre: nombre, apellido: apellido, rol: rol, activa: true, debe_cambiar_clave: true, clave_cambiada: null, ultimo_uso: null, creada: ahora() });
+      M.personas.push({ id: nuevoId(), auth_id: crearAcceso(dni, M.config.clave_inicial), dni: dni, nombre: nombre, apellido: apellido, rol: rol, activa: true, debe_cambiar_clave: true, clave_cambiada: null, ultimo_uso: null, creada: ahora(), superadmin: false });
     }
     cambio(r, 'persona', p);
     asegurar(true);
@@ -585,7 +587,8 @@ function crear(opciones) {
   F.admin_restablecer = (uid, a) => {
     const r = exigir(uid, 'admin'), q = persona(Number(a.p_persona));
     if (!q) error('No se encontró la persona.');
-    if (q.id === r.id) error('Tu propia clave se cambia desde tu menú, con Cambiar clave.');
+    if (q.id === r.id) error('Tu propia clave se cambia desde Configuración, con Cambiar clave.');
+    if (q.superadmin) error('La clave del superadministrador se cambia solo desde su propia cuenta.');
     if (M.config.clave_inicial == null) error('Primero definí la clave inicial.');
     ponerClave(q.auth_id, M.config.clave_inicial);
     q.debe_cambiar_clave = true;
@@ -594,6 +597,7 @@ function crear(opciones) {
   };
   F.admin_telefono = (uid, a) => {
     const r = exigir(uid, 'admin'), id = Number(a.p_persona);
+    if (M.personas.some(p => p.id === id && p.superadmin && p.id !== r.id)) error('El teléfono del superadministrador se cambia solo desde su propia cuenta.');
     if (a.p_accion === 'liberar') M.dispositivos = M.dispositivos.filter(d => d.persona_id !== id);
     else if (a.p_accion === 'aceptar') {
       const n = M.dispositivos.filter(d => d.persona_id === id && d.estado === 'otro').sort((x, y) => y.visto - x.visto)[0];
@@ -608,7 +612,7 @@ function crear(opciones) {
     const r = exigir(uid, 'admin'), c = a.p_clave;
     if (typeof c !== 'string' || c.length < 6 || c.length > 40 || c !== c.trim()) error('La clave inicial tiene que tener entre 6 y 40 caracteres, sin espacios al principio ni al final.');
     M.config.clave_inicial = c;
-    for (const q of M.personas) if (q.debe_cambiar_clave && q.auth_id) ponerClave(q.auth_id, c);
+    for (const q of M.personas) if (q.debe_cambiar_clave && q.auth_id && !q.superadmin) ponerClave(q.auth_id, c);
     cambio(r, 'clave_inicial', null);
     return conEstado(r);
   };

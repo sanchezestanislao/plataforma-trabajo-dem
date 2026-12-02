@@ -17,8 +17,9 @@ que usa la aplicación, no por el código.
 - Instalación, arranque sin conexión y cabeceras del hosting: `node pruebas/sitio.js`
 - Base de datos: `supabase/pruebas/base.sql` es un solo bloque que se corre con el conector de Supabase y deshace todo
   lo que hizo; el resultado llega en el mensaje de error final. Está escrito para una base vacía: con la base en uso
-  falla desde la primera configuración. `supabase/pruebas/sueldos.sql` (sueldos y la regla de la advertencia) sí sirve
-  con la base en uso: crea sus personas de prueba dentro de la misma transacción.
+  falla desde la primera configuración. `supabase/pruebas/sueldos.sql` (sueldos y la regla de la advertencia) y
+  `supabase/pruebas/superadmin.sql` (resguardos del superadministrador) sí sirven con la base en uso: crean sus
+  personas de prueba dentro de la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
@@ -53,6 +54,15 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - Sueldos en la base: `dem.config.sueldos` (convenio, antigüedad y presentismo), `dem.categorias` (una categoría quitada
   queda con `activa` en falso, no se borra) y `categoria_id` e `ingreso` en `dem.personas`. Solo administración los
   recibe en el estado. La regla de la advertencia vive en `dem.config.p`, pero la guarda `admin_sueldos`.
+- Superadministrador: `dem.personas.superadmin`. Hay uno solo (índice único) y la base no lo deja de baja ni con otro
+  rol (restricción). Lo recibe la cuenta que crea `instalar`. `admin_persona`, `admin_restablecer` y `admin_telefono`
+  rechazan los cambios de otra cuenta sobre él, y `admin_clave_inicial` no le cambia la clave. En la pantalla,
+  `permisosPersona` (`src/real.js`) decide qué botones tiene cada fila de Personas. La marca se pasa solo desde la base,
+  en dos pasos dentro de una transacción: `update dem.personas set superadmin = false where superadmin;` y después
+  `update dem.personas set superadmin = true where id = <nuevo>;`. Si el superadministrador se olvida la clave, nadie se
+  la puede restablecer desde la aplicación: desde la base, `select dem.poner_clave(auth_id, '<provisoria>') from
+  dem.personas where superadmin;` y `update dem.personas set debe_cambiar_clave = true where superadmin;`, y la
+  provisoria se le pasa a él.
 - `supabase/config.json`: dirección del proyecto y llave pública. Ahí nunca va una llave privada.
 - `pruebas/servidor-falso.js`: copia de trabajo de las funciones de la base, con los datos en memoria. Si cambia una
   función en `supabase/migraciones/`, se cambia también ahí.
@@ -77,6 +87,8 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - Cierre de jornada con mensaje alentador y confirmación de horas por el propio colaborador.
 - Ingreso con DNI y clave. Administración da de alta a cada persona con una clave inicial común, que la persona
   tiene que cambiar en su primer ingreso. Roles: colaborador, supervisión y administración.
+- La cuenta de la primera configuración (la del dueño) es el superadministrador: nadie más puede darla de baja ni
+  cambiarle el rol, los datos, la clave o el teléfono, y ella tampoco puede darse de baja ni cambiarse el rol.
 - Fichaje verificado. Cada sede elige cómo: un código que cambia cada 30 segundos en una pantalla de la sede (lo
   recomendado), un QR impreso fijo o solo la ubicación. Siempre se guardan la hora del servidor, la ubicación y el
   teléfono. Fichar lejos de la sede, desde otro teléfono o desde el teléfono de otra persona no bloquea: queda en

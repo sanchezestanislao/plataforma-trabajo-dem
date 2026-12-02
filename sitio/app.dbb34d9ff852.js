@@ -1511,6 +1511,13 @@ const CLAVE_TELEFONO = 'plataforma-telefono';
 const CLAVE_PANTALLA = 'plataforma-pantalla';
 const CLAVE_PANTALLA_DATOS = 'plataforma-pantalla-datos';
 const ROLES = { colaborador: 'Colaborador', supervisor: 'Supervisión', admin: 'Administración' };
+const SUPERADMIN = 'Superadministrador';
+/* Qué puede hacer administración con cada persona en Personas. Al superadministrador lo cambia solo su propia cuenta,
+   y ni él puede darse de baja o cambiarse el rol. La propia clave se cambia desde Configuración. */
+function permisosPersona(yo, c) {
+  const propia = c.id === yo.id, ajena = !!c.superadmin && !propia;
+  return { editar: !ajena, rol: !c.superadmin, baja: !propia && !c.superadmin, clave: !propia && !c.superadmin, telefono: !ajena };
+}
 const VERIFICACION = { pantalla: 'QR que cambia, en una pantalla de la sede', impreso: 'QR impreso, siempre el mismo', ubicacion: 'Solo la ubicación del teléfono' };
 
 let sesion = null;
@@ -1899,8 +1906,9 @@ function dibujarCabecera() {
 
 function cuentaConfigHtml() {
   return '<section class="seccion"><h2>Tu cuenta</h2><div class="panel relleno linea-flex">' +
-    '<p><span class="nombre">' + esc(nombreCompleto(S.yo)) + '</span><br><span class="sub">' + ROLES[S.yo.rol] + '</span></p>' +
-    '<div class="botones"><button class="btn" type="button" data-a="cambiar-clave" id="btn-cambiar-clave">Cambiar clave</button></div></div></section>';
+    '<p><span class="nombre">' + esc(nombreCompleto(S.yo)) + '</span><br><span class="sub">' + (S.yo.superadmin ? SUPERADMIN : ROLES[S.yo.rol]) + '</span></p>' +
+    '<div class="botones"><button class="btn" type="button" data-a="cambiar-clave" id="btn-cambiar-clave">Cambiar clave</button></div></div>' +
+    (S.yo.superadmin ? '<p class="nota info" id="nota-superadmin">Nadie más puede darte de baja ni cambiar tu rol, tus datos o tu clave.</p>' : '') + '</section>';
 }
 /* Qué puede hacer este equipo con la instalación lo sabe src/sitio.js. */
 function instalarConfigHtml() {
@@ -2201,23 +2209,25 @@ function adminPersonas() {
         '<p class="ayuda">Entre 6 y 40 caracteres. La conoce todo el equipo: por eso cada persona tiene que cambiarla en su primer ingreso, y acá ves quién todavía no lo hizo.</p>' +
         '<p class="error" role="alert">' + esc(S.ui.errores.claveInicial || '') + '</p></form>';
   const filas = S.colabs.map(c => {
-    const yo = c.id === S.yo.id, ed = S.ui.editar === c.id;
+    const yo = c.id === S.yo.id, pm = permisosPersona(S.yo, c), ed = S.ui.editar === c.id && pm.editar;
+    const rol = c.superadmin ? SUPERADMIN : ROLES[c.rol];
     const acceso = c.activa === false ? '<span class="pill">De baja</span>'
       : c.acceso === 'pendiente' ? '<span class="pill crit-media">Sin primer ingreso</span>'
       : '<span class="pill est-resuelta">Activa</span>' + (c.uso ? '<span class="sub">Usó la plataforma el ' + fechaMedia(c.uso) + '</span>' : '');
     const tel = (c.tel ? esc(c.tel.nombre || 'Teléfono registrado') + '<span class="sub">desde el ' + fechaMedia(c.tel.desde) + '</span>' : 'Sin registrar') +
-      (c.telOtros ? '<span class="sub">Fichó desde otro teléfono</span><button class="btn chico" type="button" data-a="persona-telefono" data-id="' + c.id + '" data-que="aceptar" id="pe-acep-' + c.id + '">Aceptar el nuevo</button>' : '');
+      (c.telOtros ? '<span class="sub">Fichó desde otro teléfono</span>' + (pm.telefono ? '<button class="btn chico" type="button" data-a="persona-telefono" data-id="' + c.id + '" data-que="aceptar" id="pe-acep-' + c.id + '">Aceptar el nuevo</button>' : '') : '');
     const datos = ed
       ? '<td><span class="par"><input type="text" id="pe-nombre-' + c.id + '" value="' + esc(c.nombre) + '" maxlength="30" aria-label="Nombre"><input type="text" id="pe-apellido-' + c.id + '" value="' + esc(c.apellido) + '" maxlength="40" aria-label="Apellido"></span></td>' +
         '<td><input type="text" id="pe-dni-' + c.id + '" value="' + esc(c.dni) + '" inputmode="numeric" maxlength="12" aria-label="DNI"></td>' +
-        '<td><select id="pe-rol-' + c.id + '" aria-label="Rol">' + rolOp(c.rol) + '</select></td>'
-      : '<td><span class="nombre">' + esc(nombreCompleto(c)) + '</span>' + (yo ? '<span class="sub">Sos vos</span>' : '') + '</td><td>' + esc(c.dni) + '</td><td>' + ROLES[c.rol] + '</td>';
+        '<td>' + (pm.rol ? '<select id="pe-rol-' + c.id + '" aria-label="Rol">' + rolOp(c.rol) + '</select>' : rol) + '</td>'
+      : '<td><span class="nombre">' + esc(nombreCompleto(c)) + '</span>' + (yo ? '<span class="sub">Sos vos</span>' : '') + '</td><td>' + esc(c.dni) + '</td><td>' + rol + '</td>';
     const acciones = ed
       ? '<button class="btn chico primario" type="button" data-a="persona-guardar" data-id="' + c.id + '" id="pe-g-' + c.id + '">Guardar</button><button class="btn chico" type="button" data-a="persona-editar" data-id="" id="pe-c-' + c.id + '">Cancelar</button>'
+      : !pm.editar ? '<span class="sub" id="pe-protegida-' + c.id + '">Se cambia solo desde su propia cuenta</span>'
       : '<button class="btn chico" type="button" data-a="persona-editar" data-id="' + c.id + '" id="pe-e-' + c.id + '">Editar</button>' +
-        (yo ? '' : '<button class="btn chico" type="button" data-a="persona-restablecer" data-id="' + c.id + '" id="pe-r-' + c.id + '">Restablecer clave</button>') +
-        (c.tel || c.telOtros ? '<button class="btn chico" type="button" data-a="persona-telefono" data-id="' + c.id + '" data-que="liberar" id="pe-t-' + c.id + '">Liberar teléfono</button>' : '') +
-        (yo ? '' : '<button class="btn chico" type="button" data-a="persona-baja" data-id="' + c.id + '" id="pe-b-' + c.id + '">' + (c.activa === false ? 'Reactivar' : 'Dar de baja') + '</button>');
+        (pm.clave ? '<button class="btn chico" type="button" data-a="persona-restablecer" data-id="' + c.id + '" id="pe-r-' + c.id + '">Restablecer clave</button>' : '') +
+        (pm.telefono && (c.tel || c.telOtros) ? '<button class="btn chico" type="button" data-a="persona-telefono" data-id="' + c.id + '" data-que="liberar" id="pe-t-' + c.id + '">Liberar teléfono</button>' : '') +
+        (pm.baja ? '<button class="btn chico" type="button" data-a="persona-baja" data-id="' + c.id + '" id="pe-b-' + c.id + '">' + (c.activa === false ? 'Reactivar' : 'Dar de baja') + '</button>' : '');
     return '<tr' + (c.activa === false ? ' class="baja"' : '') + '>' + datos + '<td>' + acceso + '</td><td>' + tel + '</td><td class="num"><span class="botones">' + acciones + '</span></td></tr>';
   }).join('');
   const alta = '<form class="form-alta" data-form="persona-alta" novalidate>' +
@@ -2228,7 +2238,8 @@ function adminPersonas() {
     '<button class="btn primario" type="submit" id="btn-persona-alta">Dar de alta</button>' +
     '<p class="error" role="alert">' + esc(S.ui.errores.persona || '') + '</p></form>';
   return '<section class="seccion"><h2>Clave inicial</h2><div class="panel relleno">' + clave + '</div></section>' +
-    '<section class="seccion"><h2>Personas</h2><p class="bajada">Cada persona ingresa con su DNI. Colaborador ficha y carga novedades; Supervisión además resuelve el día a día del equipo; Administración configura todo. Quien se va no se borra: se da de baja y su historia queda.</p>' +
+    '<section class="seccion"><h2>Personas</h2><p class="bajada">Cada persona ingresa con su DNI. Colaborador ficha y carga novedades; Supervisión además resuelve el día a día del equipo; Administración configura todo. Quien se va no se borra: se da de baja y su historia queda.' +
+      (S.colabs.some(c => c.superadmin) ? ' La cuenta de superadministrador no se puede dar de baja ni cambiar de rol, y sus datos y su clave se cambian solo desde esa cuenta.' : '') + '</p>' +
     '<div class="panel"><div class="tabla-wrap"><table class="tabla-personas"><thead><tr><th>Persona</th><th>DNI</th><th>Rol</th><th>Acceso</th><th>Teléfono para fichar</th><th class="num">Acciones</th></tr></thead><tbody>' + filas + '</tbody></table></div>' + alta + '</div></section>';
 }
 /* Códigos plus de Google Maps (Open Location Code): "47VH4563+XX" o, acortado, "4563+XX Mendoza". */
@@ -2492,7 +2503,7 @@ function clicReal(b) {
   if (a === 'persona-guardar') {
     const c = colab(S, id), val = k => { const el = document.getElementById('pe-' + k + '-' + id); return el ? el.value : ''; };
     conServidor(async () => {
-      const r = await llamar('admin_persona', { p: { id: id, dni: val('dni'), nombre: val('nombre'), apellido: val('apellido'), rol: val('rol'), activa: c ? c.activa !== false : true } });
+      const r = await llamar('admin_persona', { p: { id: id, dni: val('dni'), nombre: val('nombre'), apellido: val('apellido'), rol: document.getElementById('pe-rol-' + id) ? val('rol') : c.rol, activa: c ? c.activa !== false : true } });
       if (r.ok) { S.ui.editar = null; aviso('Datos guardados.'); } else aviso(r.error);
     });
     return true;
