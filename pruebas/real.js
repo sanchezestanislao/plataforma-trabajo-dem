@@ -585,6 +585,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual([turnoDe('Marta').metodo_out, turnoDe('Marta').decl.tipo, turnoDe('Marta').decl.texto, turnoDe('Marta').conf], ['codigo', 'extra', 'Terminé de encerar el hall.', false], 'el servidor guarda lo que declaró');
     await marta2.click('#tab-jornadas');
     contiene(await txt(marta2, '.lista-jornadas'), 'En revisión: 40 min de más', 'en Mis jornadas el turno figura en revisión');
+    igual(await marta2.$$eval('.lista-jornadas .sede-mini', l => [...new Set(l.map(e => e.textContent))]), ['Sede Centro'], 'y cada turno dice su sede, aunque trabaje en una sola');
 
     /* ---------- Ya me fui de la sede ---------- */
     await aLas('17:10');
@@ -957,7 +958,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual(lucesMarta,
       ['Lunes 30: con falta o demora grande', 'Martes 1: con falta o demora grande', 'Miércoles 2: por venir', 'Jueves 3: por venir', 'Viernes 4: por venir', 'Sábado 5: sin turno', 'Domingo 6: sin turno'],
       'el cronograma muestra la falta del lunes, el turno de hoy todavía sin ingresar y lo que viene en gris');
-    contiene(await txt(marta2, '.lista-semana .fila >> nth=0'), '08:00 a 15:00. Inasistencia', 'con el detalle de cada día');
+    contiene(await txt(marta2, '.lista-semana .fila >> nth=0'), '08:00 a 15:00, Sede Centro. Inasistencia', 'con el detalle de cada día');
     igual([await txt(marta2, '.semana-c b'), await txt(marta2, '.semana-c p span'), await marta2.$$eval('.semana-c button', l => l.map(e => e.id))],
       ['Esta semana', 'Del 30 de noviembre al 6 de diciembre', ['sc-sig']], 'no ofrece semanas de las que el teléfono no tiene todos los turnos');
     await marta2.click('#sc-sig');

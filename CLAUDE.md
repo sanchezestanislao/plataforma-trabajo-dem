@@ -116,6 +116,7 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   sin justificar o demora mayor al límite de rojo (un turno en curso al que llegó tarde ya pinta el día). Con `P.advertencia`
   días con llegada tarde en la semana (2, se cambia en Reglas entre 1 y 7) hay advertencia: la ve la persona en su
   cronograma y supervisión en su vista. Se mira hasta cuatro semanas adelante y hacia atrás hasta donde hay datos.
+  Cada horario dice en qué sede es, aunque la persona trabaje en una sola (en Mis jornadas también).
   Administración ve la misma semana de cada persona en Cronograma, «Por persona» (`cronogramaHtml(c, true)`).
 - Sueldos (pestaña de Administración): convenio, categorías con básico y no remunerativo por mes para la jornada
   completa, regla de antigüedad (porcentaje por año) y de presentismo (monto; se pierde con N faltas sin justificar o

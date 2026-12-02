@@ -728,6 +728,7 @@ function contiene(real, parte, nombre) {
   igual([await txt('#crono-persona .semana-c b'), (await luces())[0]], ['La semana que viene', 'Lunes 30: por venir'], 'puede mirar lo que le toca la semana que viene');
   await page.selectOption('#cp-persona', 'c3');
   igual([await txt('#crono-persona > .sub'), await txt('#crono-persona .semana-c b')], ['Así lo ve Lucía:', 'Esta semana'], 'al cambiar de persona vuelve a la semana actual');
+  contiene(await txt('#crono-persona .lista-semana .fila >> nth=1'), '08:00 a 14:00, Sede ', 'cada horario dice en qué sede es, aunque la persona trabaje en una sola');
   await cap('30-cronograma-por-persona', { fullPage: true });
   await page.click('#cv-sede');
   igual(await page.locator('#grilla-seccion').count(), 1, 'y vuelve a la grilla por sede');

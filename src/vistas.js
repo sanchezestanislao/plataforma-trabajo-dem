@@ -365,9 +365,9 @@ function cronogramaHtml(c, ajeno) {
   } else if (esta && !n && w.dias.some(d => d.estado === 'verde' || d.estado === 'estrella') && !w.dias.some(d => d.estado === 'rojo')) {
     nota = '<p class="nota ok">Hasta ahora, toda la semana a horario. ¡Seguí así!</p>';
   }
-  const varias = asigsDe(S, c.id).length > 1;
+  /* Cada horario dice siempre en qué sede es, aunque la persona trabaje en una sola. */
   const filas = w.dias.map(d => {
-    const ts = d.turnos.map(t => '<p class="det">' + (d.turnos.length > 1 ? chip(t.estado) + ' ' : '') + hm(t.ti) + ' a ' + hm(t.tf) + (varias || d.turnos.length > 1 ? ', ' + esc(sedeNombre(S, t.sede)) : '') + '. ' + esc(t.detalle) + '</p>').join('');
+    const ts = d.turnos.map(t => { const sede = sedeNombre(S, t.sede); return '<p class="det">' + (d.turnos.length > 1 ? chip(t.estado) + ' ' : '') + hm(t.ti) + ' a ' + hm(t.tf) + (sede ? ', ' + esc(sede) : '') + '. ' + esc(t.detalle) + '</p>'; }).join('');
     return '<li class="fila"' + (d.f === S.hoy ? ' aria-current="date"' : '') + '><div class="riel">' + (d.estado === 'libre' ? '<span class="luz luz-libre" role="img" aria-label="Sin turno"></span>' : luz(d.estado)) + '</div>' +
       '<div class="cont"><div class="linea1"><span class="dia">' + cap(diaCorto(d.f)) + pillFeriado(d.f) + '</span>' + (d.f === S.hoy ? '<span class="pill hoy">Hoy</span>' : '') + '</div>' +
       (ts || '<p class="det sin-turno">Sin turnos</p>') + '</div></li>';
@@ -412,7 +412,7 @@ function jornadasHtml(c) {
       mas = '<p class="descargo">' + (j.salida == null && !j.decl ? 'Avisá desde Hoy a qué hora terminaste.' : 'Tu supervisor define cómo queda.') + '</p>';
     }
     return '<li class="fila"><div class="riel">' + luz(e.estado) + '</div><div class="cont"><div class="linea1"><span class="dia">' + cap(fechaCorta(j.f)) + pillFeriado(j.f) + '</span><span class="horas">' + horas + '</span></div>' +
-      (varias ? '<p class="sede-mini">' + esc(sedeNombre(S, j.sede)) + '</p>' : '') + '<p class="det">' + esc(e.detalle) + '</p>' + mas + '</div></li>';
+      (sedeNombre(S, j.sede) ? '<p class="sede-mini">' + esc(sedeNombre(S, j.sede)) + '</p>' : '') + '<p class="det">' + esc(e.detalle) + '</p>' + mas + '</div></li>';
   }).join('');
   return '<section class="bloque">' +
     '<h2 class="titulo-tab">Mis jornadas de ' + nombreMes(S.hoy) + '</h2>' +
