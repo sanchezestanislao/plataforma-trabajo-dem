@@ -2,8 +2,10 @@
 # armado con las fuentes de ese mismo cambio. Si algo falla, GitHub lo marca en rojo y deja las capturas para mirar.
 name: Pruebas
 
+# En la rama principal, con cada cambio; en las otras, a través de su pedido de cambios (así no corre dos veces).
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -14,13 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -54,7 +56,7 @@ jobs:
 
       - name: Capturas de las pruebas
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: capturas
           path: |
