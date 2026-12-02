@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta'];
+const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -475,6 +475,45 @@ igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 
   igual([L.revisarAlta(SA, [['Documento', 'Nombres']]).faltan, L.revisarAlta(SA, [['Nombre', 'Sede'], ['Ana', 'Sede Norte']]).faltan, L.revisarAlta(SA, [[], ['', '']]).vacia], [[], ['DNI'], true], 'reconoce los títulos sin importar cómo se escriban, y avisa si falta uno obligatorio');
   const R3 = L.revisarAlta(SA, [cab, ['40777888', 'Ana', 'Paz', '', 'Sede Norte', 'lunes a viernes', '06:00', '17:00', 'fijo', '900000']]);
   igual([R3.errores, R3.avisos], [0, ['Asignación por encima del tope. Ana Paz suma 11 h en asignaciones fijas de lunes a viernes, por encima del tope de 8 h.']], 'pasar el tope no frena el alta: supervisión recibe el aviso, como a mano');
+}
+
+/* --- El mes de la persona y los pedidos de días --- */
+{
+  const SP = L.sembrar();
+  const m1 = L.mesPersona(SP, 'c1', '2026-11');
+  igual([m1.horas, m1.turnos, m1.faltas, m1.tardes, m1.justificadas, m1.extra, m1.revision, m1.regla, m1.pierde, m1.porFaltas],
+    [7000, 24, ['2026-11-20'], ['2026-11-10', '2026-11-25'], 2, 70, 1, { faltas: 1, tardes: 3 }, true, true], 'el mes de Marta: horas que cuentan, faltas y llegadas tarde por día, y pierde el presentismo por la falta del 20');
+  igual([L.reglaPresentismo(SP, 'c1'), L.reglaPresentismo(Object.assign({}, SP, { yo: { id: 'c1' }, presentismo: null }), 'c1'), L.reglaPresentismo(Object.assign({}, SP, { yo: { id: 'c1' }, presentismo: { faltas: 2, tardes: null } }), 'c1')],
+    [{ faltas: 1, tardes: 3 }, null, { faltas: 2, tardes: null }], 'la regla del presentismo: en la versión real la manda el servidor para quien ingresó');
+  SP.colabs.find(c => c.id === 'c1').cat = null;
+  igual(L.mesPersona(SP, 'c1', '2026-11').regla, null, 'sin categoría no hay presentismo para mostrar');
+
+  igual([
+    L.pedirDias(SP, 'c2', { tipo: 'otro', desde: '2026-12-10' }),
+    L.pedirDias(SP, 'c2', { tipo: 'vacaciones', desde: '2026-12-10', hasta: '2026-12-01' }),
+    L.pedirDias(SP, 'c2', { tipo: 'vacaciones', desde: '2026-10-01' }),
+    L.pedirDias(SP, 'c2', { tipo: 'vacaciones', desde: '2026-12-01', hasta: '2027-02-15' }),
+    L.pedirDias(SP, 'c2', { tipo: 'cambio', desde: '2026-12-10', texto: ' ' })
+  ], ['Elegí qué pedís.', 'El último día no puede ser anterior al primero.', 'Pedí fechas desde hace un mes hasta dentro de un año.', 'Un pedido puede ser de hasta 60 días.', 'Contá qué cambio necesitás.'], 'revisa el pedido antes de mandarlo');
+  igual([L.pedirDias(SP, 'c2', { tipo: 'vacaciones', desde: '2026-12-21', hasta: '2026-12-24', texto: 'Viaje.' }), SP.pedidos[0].estado, SP.pedidos[0].hasta], ['', 'pendiente', '2026-12-24'], 'un pedido de vacaciones queda esperando respuesta');
+  igual(L.pedirDias(SP, 'c2', { tipo: 'franco', desde: '2026-12-18' }), '', 'un día solo, sin fecha de fin');
+  igual([SP.pedidos[0].desde, SP.pedidos[0].hasta], ['2026-12-18', '2026-12-18'], 'termina el mismo día');
+  igual([L.cancelarPedido(SP, 'c3', SP.pedidos[0].id), L.cancelarPedido(SP, 'c2', SP.pedidos[0].id), SP.pedidos[0].estado, L.cancelarPedido(SP, 'c2', SP.pedidos[0].id)],
+    ['Ese pedido ya no se puede cancelar.', '', 'cancelado', 'Ese pedido ya no se puede cancelar.'], 'cada uno cancela solo sus pedidos, mientras esperan respuesta');
+  const vac = SP.pedidos.find(p => p.tipo === 'vacaciones' && p.c === 'c2');
+  igual([L.responderPedido(SP, vac.id, 'aprobar', 'Que lo disfrutes', 'Supervisión'), vac.estado, vac.respuesta, SP.licencias.some(l => l.c === 'c2' && l.tipo === 'vacaciones' && l.desde === '2026-12-21' && l.hasta === '2026-12-24')],
+    ['', 'aprobado', 'Que lo disfrutes', true], 'al aprobar vacaciones queda cargada la ausencia');
+  igual(L.responderPedido(SP, vac.id, 'rechazar'), 'Ese pedido ya fue respondido.', 'un pedido se responde una sola vez');
+  L.pedirDias(SP, 'c2', { tipo: 'licencia', desde: '2026-12-22' });
+  igual(L.responderPedido(SP, SP.pedidos[0].id, 'aprobar'), 'Ya tiene una ausencia cargada en esas fechas.', 'no se aprueba encima de otra ausencia');
+  igual([L.responderPedido(SP, SP.pedidos[0].id, 'rechazar', 'Ya estás de vacaciones esos días'), SP.pedidos[0].estado], ['', 'rechazado'], 'se puede no aprobar, con una respuesta');
+  L.pedirDias(SP, 'c2', { tipo: 'cambio', desde: '2026-12-15', texto: 'El martes por el jueves.' });
+  const antes = SP.licencias.length;
+  igual([L.responderPedido(SP, SP.pedidos[0].id, 'aprobar'), SP.pedidos[0].estado, SP.licencias.length], ['', 'aprobado', antes], 'un cambio de turno aprobado no carga ninguna ausencia');
+  igual(L.responderPedido(Object.assign({}, SP, { yo: { id: 'c3' } }), 'p1', 'aprobar'), 'Un pedido tuyo lo responde otra persona de supervisión o administración.', 'nadie responde un pedido propio');
+  igual([L.textoCambio(SP, { fuente: 'c', que: 'pedido', datos: { persona: 'c2', tipo: 'vacaciones', desde: '2026-12-21', hasta: '2026-12-24', accion: 'aprobar' } }),
+         L.textoCambio(SP, { fuente: 'c', que: 'pedido', datos: { persona: 'c3', tipo: 'franco', desde: '2026-12-11', hasta: '2026-12-11', accion: 'rechazar' } })],
+    ['Aprobó las vacaciones de Diego Rojas del 21 de diciembre al 24 de diciembre', 'No aprobó el franco de Lucía Paredes el viernes 11 de diciembre'], 'y queda en el registro');
 }
 
 /* --- Pantallas de sede que no se conectan --- */

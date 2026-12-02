@@ -308,13 +308,25 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .ficha-vacio{padding:4px 20px 16px}
 .ficha-mes{padding:14px 20px 16px;border-bottom:1px solid var(--linea)}
 .ficha-mes-t{margin-bottom:8px;font-weight:800}
-.ficha-mes dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
-.ficha-mes dl > div{padding:8px 10px;background:var(--fondo);border-radius:10px}
-.ficha-mes dl > div.obs{background:var(--ambar-suave)}
-.ficha-mes dl > div.falta{background:var(--rojo-suave)}
-.ficha-mes dt{font-size:13px;color:var(--tinta-2)}
-.ficha-mes dd{font-family:var(--display);font-weight:800;font-size:18px;line-height:1.3}
-.ficha-mes dd .sub{display:block;font-family:inherit;font-weight:400;font-size:13px}
+/* Datos de un mes en casilleros: la ficha de supervisión y «Tu mes hasta hoy» del colaborador */
+.datos-mes{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
+.datos-mes > div{padding:8px 10px;background:var(--fondo);border-radius:10px}
+.datos-mes > div.obs{background:var(--ambar-suave)}
+.datos-mes > div.falta{background:var(--rojo-suave)}
+.datos-mes dt{font-size:13px;color:var(--tinta-2)}
+.datos-mes dd{font-family:var(--display);font-weight:800;font-size:18px;line-height:1.3}
+.datos-mes dd .sub{display:block;font-family:inherit;font-weight:400;font-size:13px}
+
+/* Pedidos de días */
+.form-pedido{display:flex;flex-direction:column;gap:10px}
+.dos-campos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.dos-campos input{width:100%}
+.pedidos{display:flex;flex-direction:column}
+.pedido{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:12px 0;border-top:1px solid var(--linea)}
+.pedido-estado{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0}
+.pill.est-aprobado{background:var(--verde-suave);border-color:transparent}
+.pill.est-rechazado{background:var(--rojo-suave);border-color:transparent}
+.pill.est-pendiente{background:var(--ambar-suave);border-color:transparent}
 .ficha .pie-tabla{border-top:0}
 .ficha .renglon{padding-top:10px;padding-bottom:10px}
 .provisoria{display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:360px;padding:12px 14px;background:var(--accion-suave);border-radius:var(--r)}

@@ -19,8 +19,9 @@ que usa la aplicación, no por el código.
   lo que hizo; el resultado llega en el mensaje de error final. Está escrito para una base vacía: con la base en uso
   falla desde la primera configuración. `supabase/pruebas/sueldos.sql` (sueldos y la regla de la advertencia),
   `supabase/pruebas/superadmin.sql` (resguardos del superadministrador), `supabase/pruebas/supervision.sql` (horas
-  cargadas a mano, clave provisoria e historial) y `supabase/pruebas/administracion.sql` (registro, copia y alta desde una
-  planilla) sí sirven con la base en uso: crean sus personas de prueba dentro de la misma transacción.
+  cargadas a mano, clave provisoria e historial), `supabase/pruebas/administracion.sql` (registro, copia y alta desde una
+  planilla) y `supabase/pruebas/pedidos.sql` (pedidos de días y regla del presentismo) sí sirven con la base en uso: crean
+  sus personas de prueba dentro de la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
@@ -66,6 +67,11 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   palabras con `textoCambio`); `admin_copia` manda todo para la planilla de la copia, sin claves ni secretos;
   `admin_alta_masiva` da de alta a todas las personas de una planilla o a ninguna, con la clave inicial cifrada una sola
   vez (`dem.crear_acceso_cifrada`), sus asignaciones y los avisos de tope. Ninguna de las tres borra nada.
+- Colaborador (016): `dem.pedidos` guarda lo que pide cada persona (vacaciones, franco, licencia o cambio de turno).
+  `pedido_nuevo` y `pedido_cancelar` son de la persona; `sup_pedido` responde (supervisión y administración, nunca un
+  pedido propio): aprobar vacaciones, franco o licencia carga la ausencia en `dem.licencias` (si no se pisa con otra) y
+  queda en `dem.cambios`; un cambio de turno aprobado no carga nada. `dem.estado_mas` suma `pedidos` (los propios y, para
+  supervisión y administración, los del equipo) y `presentismo` (la regla, solo para quien tiene categoría).
 - Sueldos en la base: `dem.config.sueldos` (convenio, antigüedad y presentismo), `dem.categorias` (una categoría quitada
   queda con `activa` en falso, no se borra) y `categoria_id` e `ingreso` en `dem.personas`. Solo administración los
   recibe en el estado. La regla de la advertencia vive en `dem.config.p`, pero la guarda `admin_sueldos`.
@@ -162,6 +168,14 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   Lo no remunerativo se guarda pero todavía no se suma. La planilla trae la hoja Por persona, con fórmulas que toman
   lo de cada asignación de la hoja Preliquidación. Una asignación fija nueva propone el básico de la categoría.
   En uso hasta que el dueño pase el convenio (CCT 144/90, SOTELSYM Mendoza) y se ajusten las reglas.
+- Tu mes (Mis jornadas del colaborador): horas que cuentan para la liquidación, turnos, faltas y llegadas tarde (en
+  días), ausencias justificadas, hora extra y lo que espera revisión. Con categoría y regla de presentismo, si lo conserva
+  o lo perdió. Se calcula con `mesPersona`.
+- Pedir días (Cronograma del colaborador): vacaciones, franco, licencia o cambio de turno (este pide el detalle), desde
+  hace un mes hasta dentro de un año, de hasta 60 días y con hasta 10 esperando respuesta. La persona puede cancelarlo
+  mientras espera. Supervisión los ve arriba de su vista y aprueba o no, con una respuesta opcional que la persona ve con
+  quién respondió. Al aprobarse, vacaciones, franco y licencia quedan cargados como ausencia; un cambio de turno se carga
+  después en Asignaciones.
 - Configuración está en la barra de arriba, para todos los roles: apariencia, la cuenta (ahí está Cambiar clave), la
   instalación en el equipo y, para administración, accesos a Reglas, Feriados, Sueldos, Sedes, Personas y Registro.
 - Apariencia: la aplicación se ve en claro aunque el equipo esté en modo oscuro. Cada persona puede elegir Claro,

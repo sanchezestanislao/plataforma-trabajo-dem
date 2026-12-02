@@ -53,8 +53,8 @@ node pruebas/servidor-falso.js
 Muestra la dirección para abrir y un código de primera configuración de prueba.
 
 La base tiene su propia prueba, `supabase/pruebas/base.sql`: un solo bloque que crea datos, recorre los casos y
-deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql`, `supervision.sql` y
-`administracion.sql` sirven con la base en uso.
+deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql`, `supervision.sql`,
+`administracion.sql` y `pedidos.sql` sirven con la base en uso.
 
 ## Cómo se publica
 
@@ -118,6 +118,13 @@ en horas, sin importe, hasta que se defina su valor.
 La pestaña Cronograma muestra la semana de cada persona: los turnos que ya pasaron con su luz del semáforo y los que
 vienen en gris, según sus asignaciones. Si en la semana llegó tarde dos días (se cambia en Reglas), ve una advertencia,
 y supervisión también la ve en su pantalla.
+
+Debajo de la semana, **Pedir días**: vacaciones, un franco, una licencia o un cambio de turno. Supervisión los ve arriba
+de su pantalla y aprueba o no, con una respuesta. Al aprobarse, vacaciones, franco y licencia quedan cargados como
+ausencia; un cambio de turno se carga después en Asignaciones.
+
+En Mis jornadas, **Tu mes hasta hoy**: horas que cuentan para la liquidación, turnos, faltas y llegadas tarde. Si la
+persona tiene categoría y hay regla de presentismo, ve si lo conserva o lo perdió.
 
 ## Supervisión: horas a mano, historial y claves
 

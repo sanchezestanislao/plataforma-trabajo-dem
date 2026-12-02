@@ -698,17 +698,82 @@ function aniosEntre(desde, hasta) {
   return Math.max(0, n);
 }
 /* El presentismo de una persona en el mes: los días con falta sin justificar y con llegada tarde, y si con eso se pierde. */
-function presentismoDe(S, cId, mes) {
-  const s = sueldosDe(S), faltas = [], tardes = [];
+/* Los días del mes con falta sin justificar y con llegada tarde de una persona. */
+function diasFaltaYTarde(S, cId, mes) {
+  const faltas = [], tardes = [];
   for (const j of S.jornadas) {
     if (j.c !== cId || mesDe(j.f) !== mes || j.justif) continue;
     const e = ev(S, j);
     if (e.inasistencia) { if (faltas.indexOf(j.f) < 0) faltas.push(j.f); }
     else if (llegoTarde(j, e, S.P) && tardes.indexOf(j.f) < 0) tardes.push(j.f);
   }
-  faltas.sort(); tardes.sort();
+  return { faltas: faltas.sort(), tardes: tardes.sort() };
+}
+function presentismoDe(S, cId, mes) {
+  const s = sueldosDe(S), d = diasFaltaYTarde(S, cId, mes), faltas = d.faltas, tardes = d.tardes;
   const porFaltas = s.presFaltas != null && faltas.length >= s.presFaltas, porTardes = s.presTardes != null && tardes.length >= s.presTardes;
   return { regla: s.presMonto != null, monto: s.presMonto || 0, faltas: faltas, tardes: tardes, porFaltas: porFaltas, porTardes: porTardes, pierde: porFaltas || porTardes };
+}
+/* La regla del presentismo que le toca a una persona, sin el monto: solo si tiene categoría y el convenio tiene monto.
+   En la versión real, la de quien ingresó la manda el servidor ya resuelta (S.presentismo). */
+function reglaPresentismo(S, cId) {
+  if (S.presentismo !== undefined && S.yo && S.yo.id === cId) return S.presentismo || null;
+  const c = colab(S, cId), s = sueldosDe(S);
+  return c && categoria(S, c.cat) && s.presMonto != null ? { faltas: s.presFaltas, tardes: s.presTardes } : null;
+}
+/* El mes de una persona, para su teléfono: las horas que cuentan (como en la preliquidación), los turnos cerrados, la hora
+   extra verificada, lo que espera revisión, las ausencias justificadas, los días con falta y con llegada tarde y, si le
+   toca, si conserva el presentismo. */
+function mesPersona(S, cId, mes) {
+  const r = resumenMes(S, cId, mes), d = diasFaltaYTarde(S, cId, mes), regla = reglaPresentismo(S, cId);
+  const porFaltas = !!regla && regla.faltas != null && d.faltas.length >= regla.faltas, porTardes = !!regla && regla.tardes != null && d.tardes.length >= regla.tardes;
+  return { horas: r.acreditados, turnos: r.jornadas, extra: r.extra, revision: r.revision, justificadas: r.justificada, faltas: d.faltas, tardes: d.tardes,
+    regla: regla, porFaltas: porFaltas, porTardes: porTardes, pierde: porFaltas || porTardes };
+}
+
+/* ---------- Pedidos de días: vacaciones, franco, licencia o cambio de turno ---------- */
+
+const TIPOS_PEDIDO = { vacaciones: 'Vacaciones', franco: 'Franco', licencia: 'Licencia', cambio: 'Cambio de turno' };
+const ESTADOS_PEDIDO = { pendiente: 'Esperando respuesta', aprobado: 'Aprobado', rechazado: 'No aprobado', cancelado: 'Cancelado' };
+function pedidos(S) { return S.pedidos || []; }
+function fechasPedido(p) { return p.desde === p.hasta ? 'el ' + fechaLarga(p.desde) : 'del ' + fechaMedia(p.desde) + ' al ' + fechaMedia(p.hasta); }
+/* La persona pide días. Vacaciones, franco y licencia, al aprobarse, quedan cargados como ausencia; un cambio de turno lo
+   carga después administración en Asignaciones. Se puede pedir desde hace un mes (una licencia que ya pasó) hasta dentro
+   de un año, de hasta 60 días. */
+function pedirDias(S, cId, d) {
+  const hasta = d.hasta || d.desde, texto = String(d.texto || '').trim();
+  if (!TIPOS_PEDIDO[d.tipo]) return 'Elegí qué pedís.';
+  if (!esFecha(d.desde) || !esFecha(hasta)) return 'Elegí las fechas.';
+  if (hasta < d.desde) return 'El último día no puede ser anterior al primero.';
+  if (d.desde < sumarDias(S.hoy, -30) || hasta > sumarDias(S.hoy, 365)) return 'Pedí fechas desde hace un mes hasta dentro de un año.';
+  if (diasEntre(d.desde, hasta) > 60) return 'Un pedido puede ser de hasta 60 días.';
+  if (d.tipo === 'cambio' && !texto) return 'Contá qué cambio necesitás.';
+  if (texto.length > 280) return 'El detalle es demasiado largo.';
+  if (pedidos(S).filter(p => p.c === cId && p.estado === 'pendiente').length >= 10) return 'Ya tenés 10 pedidos esperando respuesta.';
+  S.pedidos = pedidos(S);
+  S.pedidos.unshift({ id: 'p' + (S.sig++), c: cId, tipo: d.tipo, desde: d.desde, hasta: hasta, texto: texto, estado: 'pendiente', f: S.hoy, respuesta: '', quien: '' });
+  return '';
+}
+function cancelarPedido(S, cId, id) {
+  const p = pedidos(S).find(x => x.id === id);
+  if (!p || p.c !== cId || p.estado !== 'pendiente') return 'Ese pedido ya no se puede cancelar.';
+  p.estado = 'cancelado';
+  return '';
+}
+/* Supervisión o administración responde. Nadie responde un pedido propio. */
+function responderPedido(S, id, accion, respuesta, quien) {
+  const p = pedidos(S).find(x => x.id === id);
+  if (!p || p.estado !== 'pendiente') return 'Ese pedido ya fue respondido.';
+  if (accion !== 'aprobar' && accion !== 'rechazar') return 'Elegí qué hacer con el pedido.';
+  if (S.yo && S.yo.id === p.c) return 'Un pedido tuyo lo responde otra persona de supervisión o administración.';
+  if (accion === 'aprobar' && p.tipo !== 'cambio') {
+    const err = agregarLicencia(S, { colab: p.c, tipo: p.tipo, desde: p.desde, hasta: p.hasta });
+    if (err) return err;
+  }
+  p.estado = accion === 'aprobar' ? 'aprobado' : 'rechazado';
+  p.respuesta = String(respuesta || '').trim().slice(0, 200);
+  p.quien = quien || '';
+  return '';
 }
 /* Lo que el convenio suma a una persona en el mes, además de sus asignaciones. Solo para quien tiene categoría.
    Antigüedad: el porcentaje por cada año cumplido al último día del mes, sobre lo cumplido de sus asignaciones (el mes que
@@ -1062,6 +1127,10 @@ function textoCambio(S, x) {
     return (d.activa === false ? 'Dio de baja la sede ' : 'Cambió los datos de la sede ') + (d.nombre || sede(d.id));
   }
   if (x.que === 'sede_codigo') return 'Cambió el QR impreso de ' + sede(d.sede);
+  if (x.que === 'pedido') {
+    const que = { vacaciones: 'las vacaciones', franco: 'el franco', licencia: 'la licencia', cambio: 'el cambio de turno' }[d.tipo] || 'el pedido';
+    return (d.accion === 'aprobar' ? 'Aprobó ' : 'No aprobó ') + que + ' de ' + quien(d.persona) + ' ' + fechasPedido(d);
+  }
   if (x.que === 'aplicar') {
     for (const a of d.asigs || []) {
       if (nuevo(a.id)) o.push('Asignó a ' + quien(a.c) + ' en ' + sede(a.sede) + ', de ' + horario(a) + (a.modalidad === 'hora' ? ', por hora' : ', fijo'));
@@ -1656,6 +1725,9 @@ function sembrar() {
     { id: 'n3', c: 'c4', sede: 'parque', tipo: 'equipo', crit: 'media', texto: 'La aspiradora industrial no enciende. Probé con otro enchufe.', foto: '', f: '2026-11-25', m: 965, estado: 'abierta' },
     { id: 'n4', c: 'c1', sede: 'centro', tipo: 'otra', crit: 'baja', texto: 'Pido un carro adicional para el tercer piso.', foto: '', f: '2026-11-19', m: 750, estado: 'resuelta' }
   ];
+  S.pedidos = [
+    { id: 'p1', c: 'c3', tipo: 'franco', desde: '2026-12-11', hasta: '2026-12-11', texto: 'Tengo turno con el médico a la mañana.', estado: 'pendiente', f: '2026-11-26', respuesta: '', quien: '' }
+  ];
   const jm = S.jornadas.find(j => j.a === 'a1' && j.f === '2026-11-26');
   if (jm) S.bitacora.push({ id: 'b0', f: '2026-11-27', m: 500, tipo: 'rev', j: jm.id, texto: textoResolucion(S, jm) });
   return S;
@@ -2083,6 +2155,7 @@ function adoptar(o) {
     jornadas: (o.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)),
     novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: o.marcas || [],
     sueldos: o.sueldos || {}, categorias: o.categorias || [],
+    pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined,
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
@@ -3141,6 +3214,18 @@ function clicReal(b) {
     });
     return true;
   }
+  if (a === 'pedido-cancelar') {
+    conServidor(async () => { const r = await llamar('pedido_cancelar', { p_id: Number(id) }); aviso(r.ok ? 'Pedido cancelado.' : r.error); });
+    return true;
+  }
+  if (a === 'pedido-aprobar' || a === 'pedido-rechazar') {
+    const el = document.getElementById('pr-' + id), aprobar = a === 'pedido-aprobar';
+    conServidor(async () => {
+      const r = await llamar('sup_pedido', { p_id: Number(id), p_accion: aprobar ? 'aprobar' : 'rechazar', p_respuesta: el ? el.value : '' });
+      aviso(r.ok ? (aprobar ? 'Pedido aprobado.' + (S.pedidos.some(p => p.id === id && p.tipo === 'cambio') ? ' El cambio de turno se carga en Asignaciones.' : ' La ausencia ya quedó cargada.') : 'Pedido respondido: no aprobado.') : r.error);
+    });
+    return true;
+  }
   if (a === 'sup-restablecer') { S.ui.restablecer = id; S.ui.provisoria = null; render(); return true; }
   if (a === 'sup-restablecer-no') { S.ui.restablecer = null; render(); return true; }
   if (a === 'sup-provisoria-ok') { S.ui.provisoria = null; render(); return true; }
@@ -3359,6 +3444,17 @@ function envioReal(f) {
     conServidor(async () => {
       const r = await llamar('sup_resolver', { p_jornada: Number(id), p_tipo: que, p_hora: que === 'ok' ? null : aRel(j, hora) });
       if (r.ok) { delete S.ui.casos[id]; aviso('Resuelto. ' + cap(S.bitacora[0].texto) + '.'); } else S.ui.casos[id] = { que: que, hora: aRel(j, hora), error: r.error };
+    });
+    return true;
+  }
+  if (tipo === 'pedido') {
+    const p = { tipo: val('pd-tipo'), desde: val('pd-desde'), hasta: val('pd-hasta') || val('pd-desde'), texto: val('pd-texto') };
+    const err = pedirDias(clonar(S), S.yo.id, p);
+    S.ui.errores.pedido = err;
+    if (err) { render(); return true; }
+    conServidor(async () => {
+      const r = await llamar('pedido_nuevo', { p: p });
+      if (r.ok) { limpiar(['pdTipo', 'pdDesde', 'pdHasta', 'pdTexto']); aviso('Pedido enviado. La respuesta te llega acá.'); } else S.ui.errores.pedido = r.error;
     });
     return true;
   }
@@ -3791,7 +3887,7 @@ function vistaColab() {
   const c = colabSel(S);
   if (!c) return '<div class="pagina"><p class="vacio">' + (REAL ? 'Todavía no tenés turnos asignados. Cuando administración cargue tu asignación, tu turno aparece acá.' : 'No hay colaboradores con asignaciones activas. Agregá una desde Administración.') + '</p></div>';
   const tabs = [['hoy', 'Hoy'], ['cronograma', 'Cronograma'], ['jornadas', 'Mis jornadas'], ['novedades', 'Novedades'], ['capacitacion', 'Capacitación']];
-  const cuerpo = S.ui.tab === 'cronograma' ? cronogramaHtml(c) : S.ui.tab === 'jornadas' ? jornadasHtml(c) : S.ui.tab === 'novedades' ? novedadesColabHtml(c) : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : hoyHtml(c);
+  const cuerpo = S.ui.tab === 'cronograma' ? cronogramaHtml(c) + pedidosColabHtml(c) : S.ui.tab === 'jornadas' ? mesHtml(c) + jornadasHtml(c) : S.ui.tab === 'novedades' ? novedadesColabHtml(c) : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : hoyHtml(c);
   return '<div class="' + (REAL ? 'app-colab' : 'demo-colab') + '">' +
     '<div class="telefono">' +
       '<div class="cabecera-app"><p class="fecha-app">' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p><h1>Hola, ' + esc(c.nombre) + '</h1></div>' +
@@ -4035,6 +4131,53 @@ function cronogramaHtml(c, ajeno) {
     nota +
     '<ul class="lista-jornadas lista-semana">' + filas + '</ul>' +
   '</section>';
+}
+
+/* Tu mes hasta hoy: las horas que cuentan, las faltas, las llegadas tarde y, si le toca, el presentismo. */
+function mesHtml(c) {
+  const m = mesPersona(S, c.id, mesDe(S.hoy));
+  const dato = (t, v, cls) => '<div' + (cls ? ' class="' + cls + '"' : '') + '><dt>' + t + '</dt><dd>' + v + '</dd></div>';
+  let pres = '';
+  if (m.regla) {
+    const regla = [m.regla.faltas != null ? cuantos(m.regla.faltas, 'falta sin justificar', 'faltas sin justificar') : '', m.regla.tardes != null ? cuantos(m.regla.tardes, 'día con llegada tarde', 'días con llegada tarde') : ''].filter(Boolean).join(' o con ');
+    if (m.pierde) pres = '<p class="nota falta">Este mes perdiste el presentismo, por ' + (m.porFaltas ? cuantos(m.faltas.length, 'falta sin justificar', 'faltas sin justificar') : cuantos(m.tardes.length, 'día con llegada tarde', 'días con llegada tarde')) + '.</p>';
+    else if (regla) pres = '<p class="nota ok">Por ahora conservás el presentismo. Se pierde con ' + regla + ' en el mes.</p>';
+  }
+  return '<section class="bloque" id="mi-mes"><h2 class="titulo-tab">Tu mes hasta hoy</h2>' +
+    '<dl class="datos-mes">' + dato('Horas', dur(m.horas)) + dato('Turnos', m.turnos) + dato('Faltas', m.faltas.length, m.faltas.length ? 'falta' : '') + dato('Llegadas tarde', m.tardes.length, m.tardes.length ? 'obs' : '') +
+      (m.justificadas ? dato('Ausencias', m.justificadas) : '') + (m.extra ? dato('Hora extra', dur(m.extra)) : '') + '</dl>' +
+    '<p class="ayuda">Horas que cuentan para tu liquidación, de los turnos ya cerrados. Faltas y llegadas tarde, en días.' +
+      (m.revision ? ' ' + (m.revision === 1 ? 'Un turno espera' : m.revision + ' turnos esperan') + ' la revisión de tu supervisor: todavía no ' + (m.revision === 1 ? 'suma' : 'suman') + '.' : '') + '</p>' +
+    pres + '</section>';
+}
+/* Pedir días: vacaciones, franco, licencia o un cambio de turno, y cómo está cada pedido. */
+function pedidosColabHtml(c) {
+  const d = S.ui.drafts, mios = pedidos(S).filter(p => p.c === c.id && (p.estado === 'pendiente' || p.f >= sumarDias(S.hoy, -90)));
+  const lista = mios.map(p => '<li class="pedido"><div><p class="nombre">' + TIPOS_PEDIDO[p.tipo] + ', ' + fechasPedido(p) + '</p>' + (p.texto ? '<p class="sub">' + esc(p.texto) + '</p>' : '') +
+      (p.respuesta ? '<p class="sub">Respuesta' + (p.quien ? ' de ' + esc(p.quien) : '') + ': ' + esc(p.respuesta) + '</p>' : '') + '</div>' +
+    '<div class="pedido-estado"><span class="pill est-' + p.estado + '">' + ESTADOS_PEDIDO[p.estado] + '</span>' +
+      (p.estado === 'pendiente' ? '<button class="enlace" type="button" data-a="pedido-cancelar" data-id="' + p.id + '" id="pc-' + p.id + '">Cancelar</button>' : '') + '</div></li>').join('');
+  return '<section class="bloque" id="pedidos"><h2 class="titulo-tab">Pedir días</h2><p class="ayuda">Vacaciones, un franco, una licencia o un cambio de turno. La respuesta llega acá; si te lo aprueban, queda en tu semana.</p>' +
+    '<form class="form-pedido" data-form="pedido" novalidate>' +
+      '<label class="campo" for="pd-tipo">Qué pedís<select id="pd-tipo" data-draft="pdTipo">' + Object.keys(TIPOS_PEDIDO).map(k => '<option value="' + k + '"' + (k === (d.pdTipo || 'vacaciones') ? ' selected' : '') + '>' + TIPOS_PEDIDO[k] + '</option>').join('') + '</select></label>' +
+      '<div class="dos-campos"><label class="campo" for="pd-desde">Desde<input type="date" id="pd-desde" data-draft="pdDesde" value="' + esc(d.pdDesde || '') + '"></label>' +
+        '<label class="campo" for="pd-hasta">Hasta<input type="date" id="pd-hasta" data-draft="pdHasta" value="' + esc(d.pdHasta || '') + '"></label></div>' +
+      '<label class="campo" for="pd-texto">Detalle<textarea id="pd-texto" data-draft="pdTexto" rows="2" maxlength="280" placeholder="Si es un cambio de turno, contá cuál">' + esc(d.pdTexto || '') + '</textarea></label>' +
+      '<p class="error" role="alert">' + esc(S.ui.errores.pedido || '') + '</p>' +
+      '<button class="btn primario ancho" type="submit" id="btn-pedido">Enviar el pedido</button></form>' +
+    (lista ? '<ul class="pedidos" id="mis-pedidos">' + lista + '</ul>' : '') + '</section>';
+}
+/* Lo que pidió el equipo y todavía espera respuesta. Nadie responde un pedido propio. */
+function pedidosEquipoHtml() {
+  const pend = pedidos(S).filter(p => p.estado === 'pendiente').sort((a, b) => (a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : 0));
+  if (!pend.length) return '';
+  return '<section class="seccion" id="pedidos-equipo"><h2>Pedidos de días</h2><p class="bajada">Al aprobar vacaciones, un franco o una licencia, queda cargada la ausencia. Un cambio de turno se carga después en Asignaciones.</p><ul class="panel">' +
+    pend.map(p => '<li class="renglon"><span class="pill">' + TIPOS_PEDIDO[p.tipo] + '</span><div><p class="nombre">' + esc(nombreCompleto(colab(S, p.c))) + '</p><p class="sub">' + cap(fechasPedido(p)) + '. Lo pidió el ' + fechaMedia(p.f) + '.' + (p.texto ? ' «' + esc(p.texto) + '»' : '') + '</p></div>' +
+      (S.yo && S.yo.id === p.c ? '<p class="sub renglon-accion">Lo responde otra persona</p>'
+        : '<div class="renglon-accion"><label class="oculto" for="pr-' + p.id + '">Respuesta para ' + esc(colab(S, p.c) ? colab(S, p.c).nombre : '') + '</label><input type="text" id="pr-' + p.id + '" maxlength="200" placeholder="Respuesta, si querés">' +
+          '<button class="btn chico primario" type="button" data-a="pedido-aprobar" data-id="' + p.id + '" id="pa-' + p.id + '">Aprobar</button>' +
+          '<button class="btn chico" type="button" data-a="pedido-rechazar" data-id="' + p.id + '" id="pn-' + p.id + '">No aprobar</button></div>') + '</li>').join('') +
+    '</ul></section>';
 }
 
 function jornadasHtml(c) {
@@ -4317,7 +4460,7 @@ function vistaSupervisor() {
       '<li><b>' + novAb + '</b><span>' + (novAb === 1 ? 'novedad abierta' : 'novedades abiertas') + '</span></li>' +
     '</ul>' +
     (avisos ? '<section class="seccion"><h2>Avisos de administración</h2><p class="bajada">Cambios de tope y asignaciones que lo superan. Quedan acá hasta que los marques como vistos.</p><ul class="panel">' + avisos + '</ul></section>' : '') +
-    (REAL ? marcasHtml() : '') + advertenciasHtml() +
+    pedidosEquipoHtml() + (REAL ? marcasHtml() : '') + advertenciasHtml() +
     '<section class="seccion"><h2>Control excedente de horas</h2><p class="bajada">Cada turno con tiempo de más o sin salida espera acá. Hasta que lo resuelvas no suma horas a la liquidación. En una misma sede, el tiempo de más siempre es hora extra.</p>' +
       '<ul class="panel">' + (pend.length ? pend.map(casoHtml).join('') : '<li class="vacio">No hay turnos para resolver. Todo el tiempo trabajado está validado.</li>') + '</ul></section>' +
     '<section class="seccion"><h2>Equipo de hoy</h2><div class="panel tabla-wrap"><table><thead><tr><th>Colaborador</th><th>Sede</th><th>Turno</th><th>Entrada</th><th>Salida</th><th>Estado</th><th class="num">Fichaje asistido</th></tr></thead><tbody>' +
@@ -4368,7 +4511,7 @@ function fichaHtml(c) {
   const asigs = asigsDe(S, c.id).filter(a => a.activa !== false);
   const turnos = asigs.map(a => esc(sedeNombre(S, a.sede)) + ' de ' + hm(a.ti) + ' a ' + hm(a.tf) + ', ' + listaDias(a.dias)).join('; ');
   const dato = (t, v, cls) => '<div' + (cls ? ' class="' + cls + '"' : '') + '><dt>' + t + '</dt><dd>' + v + '</dd></div>';
-  const filas = meses.map(m => '<div class="ficha-mes"><p class="ficha-mes-t">' + cap(nombreMes(m.mes + '-01')) + (m.mes === mesHoy ? ', en curso' : '') + '</p><dl>' +
+  const filas = meses.map(m => '<div class="ficha-mes"><p class="ficha-mes-t">' + cap(nombreMes(m.mes + '-01')) + (m.mes === mesHoy ? ', en curso' : '') + '</p><dl class="datos-mes">' +
     dato('Turnos', m.turnos) + dato('Completos', m.completos) +
     dato('Llegadas tarde', m.tardes.length + (m.tardes.length ? ' <span class="sub">(' + dur(m.demora) + ')</span>' : ''), m.tardes.length ? 'obs' : '') +
     dato('Faltas', m.faltas, m.faltas ? 'falta' : '') + dato('Justificadas', m.justificadas) +
@@ -5159,6 +5302,12 @@ document.addEventListener('click', ev0 => {
     if (que) aviso(cap(S.bitacora[0].texto) + '.');
   }
   else if (a === 'detalle') S.ui.detalle = S.ui.detalle === b.dataset.j ? null : b.dataset.j;
+  else if (a === 'pedido-cancelar') { const err = cancelarPedido(S, c ? c.id : '', b.dataset.id); aviso(err || 'Pedido cancelado.'); }
+  else if (a === 'pedido-aprobar' || a === 'pedido-rechazar') {
+    const el = document.getElementById('pr-' + b.dataset.id);
+    const err = responderPedido(S, b.dataset.id, a === 'pedido-aprobar' ? 'aprobar' : 'rechazar', el ? el.value : '', 'Supervisión');
+    aviso(err || (a === 'pedido-aprobar' ? 'Pedido aprobado. La ausencia ya quedó cargada.' : 'Pedido respondido: no aprobado.'));
+  }
   else if (a === 'horas-abrir') S.ui.horas = { j: b.dataset.j, donde: b.dataset.donde, motivo: 'telefono', error: '' };
   else if (a === 'horas-cerrar') S.ui.horas = null;
   else if (a === 'deshacer') { deshacer(S, b.dataset.b); aviso('Resolución deshecha.'); }
@@ -5290,6 +5439,11 @@ document.addEventListener('submit', ev0 => {
   else if (tipo === 'justificar') {
     const err = justificar(S, f.dataset.j, val('mot-' + f.dataset.j));
     aviso(err || cap(S.bitacora[0].texto) + '.');
+  }
+  else if (tipo === 'pedido') {
+    const err = pedirDias(S, c.id, { tipo: val('pd-tipo'), desde: val('pd-desde'), hasta: val('pd-hasta'), texto: val('pd-texto') });
+    S.ui.errores.pedido = err;
+    if (!err) { limpiar(['pdTipo', 'pdDesde', 'pdHasta', 'pdTexto']); aviso('Pedido enviado. La respuesta te llega acá.'); }
   }
   else if (tipo === 'horas') {
     const h = leerHoras(f), err = cargarHoras(S, f.dataset.j, h);

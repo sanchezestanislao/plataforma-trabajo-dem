@@ -35,7 +35,7 @@ function crear(opciones) {
     usuarios: [], llaves: {}, renovables: {},
     personas: [], sedes: [], pantallas: [], vinculos: [], asignaciones: [], franjas: [], licencias: [], categorias: [],
     feriados: L.CALENDARIO.map(x => ({ f: x.f, nombre: x.nombre, tipo: x.tipo, nota: x.nota || '', propio: false })),
-    jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], bitacora: [], avisos: [], cambios: [],
+    jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], bitacora: [], avisos: [], cambios: [], pedidos: [],
     sig: 0
   };
   const nuevoId = () => ++M.sig;
@@ -195,6 +195,13 @@ function crear(opciones) {
         .map(m => Object.assign({ id: String(m.id), j: String(m.jornada_id), c: String(m.persona_id), sede: String(jornada(m.jornada_id).sede_id), tipo: m.tipo, geo: m.geo,
           dist: m.distancia_m == null ? null : Math.round(m.distancia_m), tel: m.dispositivo, con: m.comparte_con == null ? null : String(m.comparte_con) }, cuando(m.momento)));
     } else { e.bitacora = []; e.avisos = []; e.marcas = []; }
+    /* Lo que suma dem.estado_mas: la regla del presentismo que le toca, sin el monto, y los pedidos de días. */
+    const su = M.config.sueldos || {};
+    e.presentismo = r.categoria_id != null && su.presMonto != null ? { faltas: su.presFaltas == null ? null : su.presFaltas, tardes: su.presTardes == null ? null : su.presTardes } : null;
+    e.pedidos = M.pedidos.filter(x => (x.persona_id === r.id && (x.estado === 'pendiente' || x.creado >= t - 90 * 86400000)) || (staff && (x.estado === 'pendiente' || (x.resuelto != null && x.resuelto >= t - 30 * 86400000))))
+      .sort((a, b) => b.creado - a.creado || b.id - a.id)
+      .map(x => { const q = x.resuelto_por != null && x.resuelto_por !== x.persona_id ? persona(x.resuelto_por) : null;
+        return { id: String(x.id), c: String(x.persona_id), tipo: x.tipo, desde: x.desde, hasta: x.hasta, texto: x.texto, estado: x.estado, f: fechaDe(x.creado), respuesta: x.respuesta, quien: q ? (q.nombre + ' ' + q.apellido).trim() : '' }; });
     if (admin) {
       e.claveInicial = M.config.clave_inicial != null;
       e.sueldos = M.config.sueldos;
@@ -441,6 +448,42 @@ function crear(opciones) {
     if (sal != null) { j.salida = instante(j.f, sal); j.metodo_out = 'supervisor'; j.cerrada = true; j.conf = false; j.decl = null; j.rev = null; j.salida_val = null; marca('salida', sal); }
     const que = edIn && sal != null ? 'horas cargadas a mano, de ' + L.hm(ent) + ' a ' + L.hm(sal) : edIn ? 'entrada cargada a mano, a las ' + L.hm(ent) : 'salida cargada a mano, a las ' + L.hm(sal);
     M.bitacora.push({ id: nuevoId(), creada: ahora(), tipo: 'asistido', jornada_id: j.id, autor_id: r.id, texto: quienDonde(j) + ': ' + que + ' (' + motivo + ')', antes: antes });
+    return conEstado(r);
+  };
+  F.pedido_nuevo = (uid, a) => {
+    const r = yo(uid), p = a.p || {}, h = hoy(), tipo = p.tipo, texto0 = texto(p.texto).trim();
+    if (['vacaciones', 'franco', 'licencia', 'cambio'].indexOf(tipo) < 0) error('Elegí qué pedís.');
+    const desde = texto(p.desde), hasta = texto(p.hasta) || desde;
+    if (!fechaValida(desde) || !fechaValida(hasta)) error('Elegí las fechas.');
+    if (hasta < desde) error('El último día no puede ser anterior al primero.');
+    if (desde < L.sumarDias(h, -30) || hasta > L.sumarDias(h, 365)) error('Pedí fechas desde hace un mes hasta dentro de un año.');
+    if ((Date.parse(hasta) - Date.parse(desde)) / 86400000 > 60) error('Un pedido puede ser de hasta 60 días.');
+    if (tipo === 'cambio' && !texto0) error('Contá qué cambio necesitás.');
+    if (texto0.length > 280) error('El detalle es demasiado largo.');
+    if (M.pedidos.filter(x => x.persona_id === r.id && x.estado === 'pendiente').length >= 10) error('Ya tenés 10 pedidos esperando respuesta.');
+    M.pedidos.push({ id: nuevoId(), persona_id: r.id, tipo: tipo, desde: desde, hasta: hasta, texto: texto0, estado: 'pendiente', creado: ahora(), resuelto: null, resuelto_por: null, respuesta: '', licencia_id: null });
+    return conEstado(r);
+  };
+  F.pedido_cancelar = (uid, a) => {
+    const r = yo(uid), x = M.pedidos.find(q => q.id === Number(a.p_id));
+    if (!x || x.persona_id !== r.id || x.estado !== 'pendiente') error('Ese pedido ya no se puede cancelar.');
+    Object.assign(x, { estado: 'cancelado', resuelto: ahora(), resuelto_por: r.id });
+    return conEstado(r);
+  };
+  F.sup_pedido = (uid, a) => {
+    const r = exigir(uid, 'supervisor', 'admin'), x = M.pedidos.find(q => q.id === Number(a.p_id));
+    if (!x || x.estado !== 'pendiente') error('Ese pedido ya fue respondido.');
+    if (a.p_accion !== 'aprobar' && a.p_accion !== 'rechazar') error('Elegí qué hacer con el pedido.');
+    if (x.persona_id === r.id) error('Un pedido tuyo lo responde otra persona de supervisión o administración.');
+    let lic = null;
+    if (a.p_accion === 'aprobar' && x.tipo !== 'cambio') {
+      if (M.licencias.some(l => l.persona_id === x.persona_id && l.desde <= x.hasta && x.desde <= l.hasta)) error('Ya tiene una ausencia cargada en esas fechas.');
+      lic = { id: nuevoId(), persona_id: x.persona_id, tipo: x.tipo, desde: x.desde, hasta: x.hasta };
+      M.licencias.push(lic);
+    }
+    Object.assign(x, { estado: a.p_accion === 'aprobar' ? 'aprobado' : 'rechazado', resuelto: ahora(), resuelto_por: r.id, respuesta: texto(a.p_respuesta).trim().slice(0, 200), licencia_id: lic ? lic.id : null });
+    cambio(r, 'pedido', { persona: x.persona_id, tipo: x.tipo, desde: x.desde, hasta: x.hasta, accion: a.p_accion });
+    asegurar(true);
     return conEstado(r);
   };
   F.sup_restablecer = (uid, a) => {

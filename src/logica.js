@@ -697,17 +697,82 @@ function aniosEntre(desde, hasta) {
   return Math.max(0, n);
 }
 /* El presentismo de una persona en el mes: los días con falta sin justificar y con llegada tarde, y si con eso se pierde. */
-function presentismoDe(S, cId, mes) {
-  const s = sueldosDe(S), faltas = [], tardes = [];
+/* Los días del mes con falta sin justificar y con llegada tarde de una persona. */
+function diasFaltaYTarde(S, cId, mes) {
+  const faltas = [], tardes = [];
   for (const j of S.jornadas) {
     if (j.c !== cId || mesDe(j.f) !== mes || j.justif) continue;
     const e = ev(S, j);
     if (e.inasistencia) { if (faltas.indexOf(j.f) < 0) faltas.push(j.f); }
     else if (llegoTarde(j, e, S.P) && tardes.indexOf(j.f) < 0) tardes.push(j.f);
   }
-  faltas.sort(); tardes.sort();
+  return { faltas: faltas.sort(), tardes: tardes.sort() };
+}
+function presentismoDe(S, cId, mes) {
+  const s = sueldosDe(S), d = diasFaltaYTarde(S, cId, mes), faltas = d.faltas, tardes = d.tardes;
   const porFaltas = s.presFaltas != null && faltas.length >= s.presFaltas, porTardes = s.presTardes != null && tardes.length >= s.presTardes;
   return { regla: s.presMonto != null, monto: s.presMonto || 0, faltas: faltas, tardes: tardes, porFaltas: porFaltas, porTardes: porTardes, pierde: porFaltas || porTardes };
+}
+/* La regla del presentismo que le toca a una persona, sin el monto: solo si tiene categoría y el convenio tiene monto.
+   En la versión real, la de quien ingresó la manda el servidor ya resuelta (S.presentismo). */
+function reglaPresentismo(S, cId) {
+  if (S.presentismo !== undefined && S.yo && S.yo.id === cId) return S.presentismo || null;
+  const c = colab(S, cId), s = sueldosDe(S);
+  return c && categoria(S, c.cat) && s.presMonto != null ? { faltas: s.presFaltas, tardes: s.presTardes } : null;
+}
+/* El mes de una persona, para su teléfono: las horas que cuentan (como en la preliquidación), los turnos cerrados, la hora
+   extra verificada, lo que espera revisión, las ausencias justificadas, los días con falta y con llegada tarde y, si le
+   toca, si conserva el presentismo. */
+function mesPersona(S, cId, mes) {
+  const r = resumenMes(S, cId, mes), d = diasFaltaYTarde(S, cId, mes), regla = reglaPresentismo(S, cId);
+  const porFaltas = !!regla && regla.faltas != null && d.faltas.length >= regla.faltas, porTardes = !!regla && regla.tardes != null && d.tardes.length >= regla.tardes;
+  return { horas: r.acreditados, turnos: r.jornadas, extra: r.extra, revision: r.revision, justificadas: r.justificada, faltas: d.faltas, tardes: d.tardes,
+    regla: regla, porFaltas: porFaltas, porTardes: porTardes, pierde: porFaltas || porTardes };
+}
+
+/* ---------- Pedidos de días: vacaciones, franco, licencia o cambio de turno ---------- */
+
+const TIPOS_PEDIDO = { vacaciones: 'Vacaciones', franco: 'Franco', licencia: 'Licencia', cambio: 'Cambio de turno' };
+const ESTADOS_PEDIDO = { pendiente: 'Esperando respuesta', aprobado: 'Aprobado', rechazado: 'No aprobado', cancelado: 'Cancelado' };
+function pedidos(S) { return S.pedidos || []; }
+function fechasPedido(p) { return p.desde === p.hasta ? 'el ' + fechaLarga(p.desde) : 'del ' + fechaMedia(p.desde) + ' al ' + fechaMedia(p.hasta); }
+/* La persona pide días. Vacaciones, franco y licencia, al aprobarse, quedan cargados como ausencia; un cambio de turno lo
+   carga después administración en Asignaciones. Se puede pedir desde hace un mes (una licencia que ya pasó) hasta dentro
+   de un año, de hasta 60 días. */
+function pedirDias(S, cId, d) {
+  const hasta = d.hasta || d.desde, texto = String(d.texto || '').trim();
+  if (!TIPOS_PEDIDO[d.tipo]) return 'Elegí qué pedís.';
+  if (!esFecha(d.desde) || !esFecha(hasta)) return 'Elegí las fechas.';
+  if (hasta < d.desde) return 'El último día no puede ser anterior al primero.';
+  if (d.desde < sumarDias(S.hoy, -30) || hasta > sumarDias(S.hoy, 365)) return 'Pedí fechas desde hace un mes hasta dentro de un año.';
+  if (diasEntre(d.desde, hasta) > 60) return 'Un pedido puede ser de hasta 60 días.';
+  if (d.tipo === 'cambio' && !texto) return 'Contá qué cambio necesitás.';
+  if (texto.length > 280) return 'El detalle es demasiado largo.';
+  if (pedidos(S).filter(p => p.c === cId && p.estado === 'pendiente').length >= 10) return 'Ya tenés 10 pedidos esperando respuesta.';
+  S.pedidos = pedidos(S);
+  S.pedidos.unshift({ id: 'p' + (S.sig++), c: cId, tipo: d.tipo, desde: d.desde, hasta: hasta, texto: texto, estado: 'pendiente', f: S.hoy, respuesta: '', quien: '' });
+  return '';
+}
+function cancelarPedido(S, cId, id) {
+  const p = pedidos(S).find(x => x.id === id);
+  if (!p || p.c !== cId || p.estado !== 'pendiente') return 'Ese pedido ya no se puede cancelar.';
+  p.estado = 'cancelado';
+  return '';
+}
+/* Supervisión o administración responde. Nadie responde un pedido propio. */
+function responderPedido(S, id, accion, respuesta, quien) {
+  const p = pedidos(S).find(x => x.id === id);
+  if (!p || p.estado !== 'pendiente') return 'Ese pedido ya fue respondido.';
+  if (accion !== 'aprobar' && accion !== 'rechazar') return 'Elegí qué hacer con el pedido.';
+  if (S.yo && S.yo.id === p.c) return 'Un pedido tuyo lo responde otra persona de supervisión o administración.';
+  if (accion === 'aprobar' && p.tipo !== 'cambio') {
+    const err = agregarLicencia(S, { colab: p.c, tipo: p.tipo, desde: p.desde, hasta: p.hasta });
+    if (err) return err;
+  }
+  p.estado = accion === 'aprobar' ? 'aprobado' : 'rechazado';
+  p.respuesta = String(respuesta || '').trim().slice(0, 200);
+  p.quien = quien || '';
+  return '';
 }
 /* Lo que el convenio suma a una persona en el mes, además de sus asignaciones. Solo para quien tiene categoría.
    Antigüedad: el porcentaje por cada año cumplido al último día del mes, sobre lo cumplido de sus asignaciones (el mes que
@@ -1061,6 +1126,10 @@ function textoCambio(S, x) {
     return (d.activa === false ? 'Dio de baja la sede ' : 'Cambió los datos de la sede ') + (d.nombre || sede(d.id));
   }
   if (x.que === 'sede_codigo') return 'Cambió el QR impreso de ' + sede(d.sede);
+  if (x.que === 'pedido') {
+    const que = { vacaciones: 'las vacaciones', franco: 'el franco', licencia: 'la licencia', cambio: 'el cambio de turno' }[d.tipo] || 'el pedido';
+    return (d.accion === 'aprobar' ? 'Aprobó ' : 'No aprobó ') + que + ' de ' + quien(d.persona) + ' ' + fechasPedido(d);
+  }
   if (x.que === 'aplicar') {
     for (const a of d.asigs || []) {
       if (nuevo(a.id)) o.push('Asignó a ' + quien(a.c) + ' en ' + sede(a.sede) + ', de ' + horario(a) + (a.modalidad === 'hora' ? ', por hora' : ', fijo'));
@@ -1654,6 +1723,9 @@ function sembrar() {
     { id: 'n2', c: 'c2', sede: 'norte', tipo: 'insumos', crit: 'media', texto: 'Quedan dos bidones de lavandina y faltan bolsas de residuos de 80 litros.', foto: '', f: '2026-11-26', m: 675, estado: 'abierta' },
     { id: 'n3', c: 'c4', sede: 'parque', tipo: 'equipo', crit: 'media', texto: 'La aspiradora industrial no enciende. Probé con otro enchufe.', foto: '', f: '2026-11-25', m: 965, estado: 'abierta' },
     { id: 'n4', c: 'c1', sede: 'centro', tipo: 'otra', crit: 'baja', texto: 'Pido un carro adicional para el tercer piso.', foto: '', f: '2026-11-19', m: 750, estado: 'resuelta' }
+  ];
+  S.pedidos = [
+    { id: 'p1', c: 'c3', tipo: 'franco', desde: '2026-12-11', hasta: '2026-12-11', texto: 'Tengo turno con el médico a la mañana.', estado: 'pendiente', f: '2026-11-26', respuesta: '', quien: '' }
   ];
   const jm = S.jornadas.find(j => j.a === 'a1' && j.f === '2026-11-26');
   if (jm) S.bitacora.push({ id: 'b0', f: '2026-11-27', m: 500, tipo: 'rev', j: jm.id, texto: textoResolucion(S, jm) });

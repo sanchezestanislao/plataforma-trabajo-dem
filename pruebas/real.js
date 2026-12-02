@@ -924,6 +924,10 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual([hojaPer.celdas.A2, hojaPer.celdas.D2, hojaPer.celdas.G2, hojaPer.celdas.J2, hojaPer.celdas.N2], ['Marta Giménez', 7, 3430, 'Se pierde: 1 falta sin justificar (lunes 30)', 52430], 'y la planilla trae el total por persona');
     igual(await marta2.evaluate(() => llamar('admin_sueldos', { p: { sueldos: { convenio: 'x' } } }).then(r => r.error)), 'No tenés permiso para hacer esto.', 'solo administración cambia los datos de sueldos');
     igual(await marta2.evaluate(() => [S.sueldos, S.categorias, 'cat' in S.colabs[0]]), [{}, [], false], 'y quien no es de administración no los recibe');
+    await marta2.evaluate(() => refrescar(true));
+    await marta2.click('#tab-jornadas');
+    igual(await marta2.evaluate(() => S.presentismo), { faltas: 1, tardes: null }, 'a Marta le llega solo la regla de su presentismo, sin el monto');
+    contiene(await txt(marta2, '#mi-mes'), 'Por ahora conservás el presentismo. Se pierde con 1 falta sin justificar en el mes.', 'y en su teléfono ve que por ahora lo conserva');
     await adm.click('#adm-sueldos');
     await adm.click('#ca-q-' + catL1.id);
     contiene(await txt(adm, '.tabla-cat tbody tr'), '1 persona queda sin categoría.', 'quitar una categoría en uso pide confirmar');
@@ -1147,6 +1151,38 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await ingresar(noraTel, '41000111', 'otra-inicial-1');
     await noraTel.waitForSelector('#cl-nueva');
     contiene(await txt(noraTel, '.acceso-caja'), 'Entraste con la clave inicial.', 'Nora entra con su DNI y la clave inicial, y elige la suya');
+
+    /* ---------- Pedir días: Marta pide un franco y administración lo aprueba ---------- */
+    await marta2.evaluate(() => refrescar(true));
+    await marta2.click('#tab-cronograma');
+    await marta2.waitForSelector('form[data-form="pedido"]');
+    await marta2.selectOption('#pd-tipo', 'franco');
+    await marta2.fill('#pd-desde', '2026-12-30');
+    await marta2.fill('#pd-hasta', '2026-12-29');
+    await marta2.click('#btn-pedido');
+    igual(await errorEn(marta2, 'form[data-form="pedido"] .error', 'anterior'), 'El último día no puede ser anterior al primero.', 'revisa las fechas antes de mandar el pedido');
+    await marta2.fill('#pd-desde', '2026-12-11');
+    await marta2.fill('#pd-hasta', '');
+    await marta2.fill('#pd-texto', 'Trámite en el banco.');
+    igual(await pulsar(marta2, '#btn-pedido'), 'Pedido enviado. La respuesta te llega acá.', 'Marta pide un franco desde su cronograma');
+    const pedido = srv.M.pedidos[srv.M.pedidos.length - 1];
+    igual([pedido.persona_id === persona('Marta').id, pedido.tipo, pedido.desde, pedido.hasta, pedido.estado], [true, 'franco', '2026-12-11', '2026-12-11', 'pendiente'], 'el pedido queda en el servidor, esperando respuesta');
+    contiene(await txt(marta2, '#mis-pedidos'), 'Franco, el viernes 11 de diciembreTrámite en el banco.Esperando respuesta', 'y lo ve en su lista');
+    igual(await sinDesborde(marta2), true, 'el formulario entra en el teléfono');
+    await cap(marta2, '35-pedir-dias', { fullPage: true });
+    igual(await marta2.evaluate(id => llamar('sup_pedido', { p_id: id, p_accion: 'aprobar' }).then(r => r.error), pedido.id), 'No tenés permiso para hacer esto.', 'un colaborador no se aprueba nada');
+    await titular.goto(srv.url + '#supervisor', { waitUntil: 'load' });
+    await titular.evaluate(() => refrescar(true));
+    await titular.waitForSelector('#pedidos-equipo');
+    contiene(await txt(titular, '#pedidos-equipo'), 'Marta GiménezEl viernes 11 de diciembre. Lo pidió el 1 de diciembre. «Trámite en el banco.»', 'supervisión y administración ven el pedido arriba de todo');
+    await titular.fill('#pr-' + pedido.id, 'Dale, avisale a tu compañera.');
+    igual(await pulsar(titular, '#pa-' + pedido.id), 'Pedido aprobado. La ausencia ya quedó cargada.', 'lo aprueba con una respuesta');
+    igual([pedido.estado, pedido.respuesta, srv.M.licencias.some(l => l.persona_id === persona('Marta').id && l.tipo === 'franco' && l.desde === '2026-12-11' && l.hasta === '2026-12-11')],
+      ['aprobado', 'Dale, avisale a tu compañera.', true], 'y queda cargado el franco');
+    igual(await titular.locator('#pedidos-equipo').count(), 0, 'sin pedidos esperando, la sección no se muestra');
+    await marta2.evaluate(() => refrescar(true));
+    contiene(await txt(marta2, '#mis-pedidos'), 'Respuesta de Estela Funes: Dale, avisale a tu compañera.Aprobado', 'Marta ve que se lo aprobaron');
+    igual((await marta2.$$eval('.sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label'))))[4], 'Viernes 11: justificado', 'y su cronograma, que muestra la semana que viene, marca el franco');
 
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   } finally {

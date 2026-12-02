@@ -147,6 +147,7 @@ function adoptar(o) {
     jornadas: (o.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)),
     novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: o.marcas || [],
     sueldos: o.sueldos || {}, categorias: o.categorias || [],
+    pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined,
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
@@ -1205,6 +1206,18 @@ function clicReal(b) {
     });
     return true;
   }
+  if (a === 'pedido-cancelar') {
+    conServidor(async () => { const r = await llamar('pedido_cancelar', { p_id: Number(id) }); aviso(r.ok ? 'Pedido cancelado.' : r.error); });
+    return true;
+  }
+  if (a === 'pedido-aprobar' || a === 'pedido-rechazar') {
+    const el = document.getElementById('pr-' + id), aprobar = a === 'pedido-aprobar';
+    conServidor(async () => {
+      const r = await llamar('sup_pedido', { p_id: Number(id), p_accion: aprobar ? 'aprobar' : 'rechazar', p_respuesta: el ? el.value : '' });
+      aviso(r.ok ? (aprobar ? 'Pedido aprobado.' + (S.pedidos.some(p => p.id === id && p.tipo === 'cambio') ? ' El cambio de turno se carga en Asignaciones.' : ' La ausencia ya quedó cargada.') : 'Pedido respondido: no aprobado.') : r.error);
+    });
+    return true;
+  }
   if (a === 'sup-restablecer') { S.ui.restablecer = id; S.ui.provisoria = null; render(); return true; }
   if (a === 'sup-restablecer-no') { S.ui.restablecer = null; render(); return true; }
   if (a === 'sup-provisoria-ok') { S.ui.provisoria = null; render(); return true; }
@@ -1423,6 +1436,17 @@ function envioReal(f) {
     conServidor(async () => {
       const r = await llamar('sup_resolver', { p_jornada: Number(id), p_tipo: que, p_hora: que === 'ok' ? null : aRel(j, hora) });
       if (r.ok) { delete S.ui.casos[id]; aviso('Resuelto. ' + cap(S.bitacora[0].texto) + '.'); } else S.ui.casos[id] = { que: que, hora: aRel(j, hora), error: r.error };
+    });
+    return true;
+  }
+  if (tipo === 'pedido') {
+    const p = { tipo: val('pd-tipo'), desde: val('pd-desde'), hasta: val('pd-hasta') || val('pd-desde'), texto: val('pd-texto') };
+    const err = pedirDias(clonar(S), S.yo.id, p);
+    S.ui.errores.pedido = err;
+    if (err) { render(); return true; }
+    conServidor(async () => {
+      const r = await llamar('pedido_nuevo', { p: p });
+      if (r.ok) { limpiar(['pdTipo', 'pdDesde', 'pdHasta', 'pdTexto']); aviso('Pedido enviado. La respuesta te llega acá.'); } else S.ui.errores.pedido = r.error;
     });
     return true;
   }

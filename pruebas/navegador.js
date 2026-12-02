@@ -73,6 +73,8 @@ function contiene(real, parte, nombre) {
   await cap('03-cierre-del-dia', telefono);
 
   await page.click('#tab-jornadas');
+  igual(await page.$$eval('#mi-mes dd', l => l.map(e => e.textContent)), ['125 h 40 min', '26', '1', '2', '2', '1 h 10 min'], 'su mes hasta hoy: horas que cuentan, turnos, faltas y llegadas tarde por día, ausencias y hora extra');
+  contiene(await txt('#mi-mes .nota'), 'Este mes perdiste el presentismo, por 1 falta sin justificar.', 'y si perdió el presentismo');
   igual(await page.locator('.lista-jornadas .fila').count(), 28, 'turnos de noviembre, con el feriado del 23 trabajado');
   contiene(await txt('.lista-jornadas .fila >> nth=0'), 'Sede Parque', 'cada turno nombra su sede');
   igual(await page.locator('.lista-jornadas .pill.fer').count(), 1, 'el turno del lunes 23 lleva la marca de feriado');
@@ -93,6 +95,16 @@ function contiene(real, parte, nombre) {
   contiene(await txt('.lista-nov'), 'Falta papel en los baños', 'novedad enviada');
   await page.click('#tab-capacitacion');
   contiene(await txt('.logros'), 'turnos cerrados por vos', 'pestaña de capacitación');
+  await page.click('#tab-cronograma');
+  await page.selectOption('#pd-tipo', 'vacaciones');
+  await page.fill('#pd-desde', '2027-01-11');
+  await page.fill('#pd-hasta', '2027-01-15');
+  await page.click('#btn-pedido');
+  contiene(await txt('#aviso'), 'Pedido enviado', 'pide vacaciones desde su cronograma');
+  contiene(await txt('#mis-pedidos'), 'Vacaciones, del 11 de enero al 15 de eneroEsperando respuesta', 'y las ve esperando respuesta');
+  await page.click('#mis-pedidos [data-a="pedido-cancelar"]');
+  contiene(await txt('#mis-pedidos'), 'Cancelado', 'puede cancelarlo mientras espera');
+  await cap('04b-pedir-dias', telefono);
 
   // Supervisor
   await page.goto(archivo + '#supervisor');
@@ -139,6 +151,10 @@ function contiene(real, parte, nombre) {
   igual(await inasD.count(), antesInas, 'y deshacerla la devuelve');
   await page.locator('form[data-form="justificar"] button').first().click();
   contiene(await txt('#aviso'), 'inasistencia justificada', 'justifica una inasistencia');
+  contiene(await txt('#pedidos-equipo'), 'Lucía ParedesEl viernes 11 de diciembre.', 'supervisión ve el franco que pidió Lucía');
+  await page.click('#pa-p1');
+  contiene(await txt('#aviso'), 'Pedido aprobado. La ausencia ya quedó cargada.', 'lo aprueba');
+  igual(await page.locator('#pedidos-equipo').count(), 0, 'y no queda nada esperando');
   await page.locator('button[data-a="deshacer"]').first().click();
   contiene(await txt('#aviso'), 'deshecha', 'deshace una resolución');
   await page.selectOption('#est-n2', 'resuelta');
@@ -235,7 +251,7 @@ function contiene(real, parte, nombre) {
 
   // Administración: licencias
   await page.click('#adm-licencias');
-  igual(await page.locator('.panel table tbody tr').count(), 4, 'cuatro ausencias de ejemplo');
+  igual(await page.locator('.panel table tbody tr').count(), 5, 'las cuatro ausencias de ejemplo y el franco que aprobó supervisión');
   contiene(await txt('.panel table thead'), 'Días corridos', 'las ausencias se cuentan en días corridos');
   await cap('11-licencias', { fullPage: true });
   await page.selectOption('#li-colab', 'c3');
@@ -245,9 +261,9 @@ function contiene(real, parte, nombre) {
   igual(await txt('form[data-form="licencia"] .error'), 'Ya tiene una ausencia cargada en esas fechas.', 'no superpone ausencias');
   await page.selectOption('#li-colab', 'c6');
   await page.click('#btn-licencia');
-  igual(await page.locator('.panel table tbody tr').count(), 5, 'ausencia cargada');
+  igual(await page.locator('.panel table tbody tr').count(), 6, 'ausencia cargada');
   await page.locator('button[data-a="quitar-licencia"]').last().click();
-  igual(await page.locator('.panel table tbody tr').count(), 4, 'ausencia quitada');
+  igual(await page.locator('.panel table tbody tr').count(), 5, 'ausencia quitada');
 
   // Administración: topes con aviso al supervisor
   await page.click('#adm-reglas');
