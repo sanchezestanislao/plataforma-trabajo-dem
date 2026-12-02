@@ -355,6 +355,8 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await marta.click('#btn-clave');
     await listo(marta);
     igual(await errorAcceso(marta), 'Las dos claves no coinciden.', 'y hay que repetirla igual');
+    await elegirClave(marta, 'password123');
+    igual(await errorAcceso(marta), 'Esa clave apareció en filtraciones de datos de otros sitios: no es segura. Elegí otra.', 'ni una clave que apareció en filtraciones de otros sitios');
     await cap(marta, '09-elegir-clave');
     await elegirClave(marta, 'marta-2026');
     await marta.waitForSelector('.cabecera-app h1');
@@ -664,6 +666,14 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     const antes = srv.M.pedidos.length;
     contiene(await pulsar(diego, equipo('Lucía Paredes', 'Sede Centro').locator('button')), 'Lucía Paredes en Sede Centro: entrada asistida a las 13:05.', 'ficha la entrada de Lucía en su segunda sede, con la sesión vencida');
     igual(srv.M.pedidos.slice(antes).some(x => /refresh_token/.test(x)), true, 'la aplicación renueva la sesión sola, sin pedir la clave');
+    /* La renovación llegó al servidor pero la respuesta se perdió (la señal se cortó en ese momento): el teléfono vuelve a
+       usar la llave anterior y, como en Supabase, recibe la vigente en lugar de quedar afuera. */
+    const vieja = await diego.evaluate(() => sesion.refresh_token);
+    const perdida = await (await fetch(srv.url + 'auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { apikey: 'prueba', 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: vieja }) })).json();
+    srv.vencerLlaves();
+    await diego.evaluate(() => refrescar(true));
+    igual([await diego.isVisible('form[data-form="ingreso"]'), await diego.evaluate(() => sesion && sesion.refresh_token)], [false, perdida.refresh_token],
+      'si la respuesta de una renovación se perdió en el camino, la sesión sigue abierta');
     igual(srv.M.jornadas.find(j => j.persona_id === persona('Lucía').id && j.sede_id === Number(centro)).metodo_in, 'supervisor', 'y la entrada queda como asistida');
 
     /* ---------- Tiempo de más, desde otro teléfono ---------- */

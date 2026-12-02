@@ -43,6 +43,9 @@ node pruebas/sitio.js           # instalación, arranque sin conexión y cabecer
 Las tres últimas usan [Playwright](https://playwright.dev) y Chrome. Si Chrome no está en `/usr/bin/google-chrome`,
 indicar la ruta con la variable `CHROME`.
 
+GitHub corre las cuatro solas con cada cambio que se sube (`.github/workflows/pruebas.yml`) y revisa que `sitio/` esté
+armado con las fuentes de ese cambio. Si algo falla, el cambio queda marcado en rojo y las capturas quedan para mirar.
+
 `pruebas/real.js` no toca la base de verdad: levanta `pruebas/servidor-falso.js`, que contesta igual que el servidor
 real con los datos en memoria. Ese mismo servidor sirve para mirar la versión real en la computadora:
 
@@ -223,6 +226,8 @@ y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerat
   (cabeceras en `sitio/_headers`).
 - `supabase/config.json` lleva la llave pública, que está pensada para ir en la aplicación. Las llaves privadas del
   proyecto no van en este repositorio.
+- Con la protección de claves filtradas de Supabase activada (plan Pro, en Authentication, proveedor Email), nadie puede
+  elegir una clave que apareció en filtraciones de otros sitios: la aplicación lo explica en castellano.
 - Las llaves de los avisos al teléfono las genera el propio servidor y quedan guardadas en su caja fuerte (Vault): la
   que firma los avisos y la que usa la base para llamar a la función que los manda. No las ve nadie.
 

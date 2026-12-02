@@ -33,7 +33,7 @@ function crear(opciones) {
     desfase: 0, caido: false, pedidos: [], enlaces: {}, lectorCerrado: false,
     config: { p: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30, recFeriado: 100, recNoLab: 0, advertencia: 2 }, sueldos: {}, ref: { hora: 0, fijo: 0 }, clave_inicial: null, instalacion_hash: null, instalacion_vence: 0, generado_hasta: null, asegurado: null,
       vapid: 'BJ5GHXloe-mp7ZIGms39-oBqY1x-Qh-c2e7Qs586-rlSYqbzQJOK9t37KpnSBhiAICWUt0Rzt06xWLecNHAtudg' },
-    usuarios: [], llaves: {}, renovables: {},
+    usuarios: [], llaves: {}, renovables: {}, renovadas: {},
     personas: [], sedes: [], pantallas: [], vinculos: [], asignaciones: [], franjas: [], licencias: [], categorias: [],
     feriados: L.CALENDARIO.map(x => ({ f: x.f, nombre: x.nombre, tipo: x.tipo, nota: x.nota || '', propio: false })),
     jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], novedadFotos: [], bitacora: [], avisos: [], cambios: [], pedidosDias: [], comunicados: [], comunicadoDestinos: [], suscripciones: [], notificaciones: [],
@@ -73,6 +73,7 @@ function crear(opciones) {
   }
   function cerrarSesiones(uid) {
     for (const k of Object.keys(M.renovables)) if (M.renovables[k] === uid) delete M.renovables[k];
+    for (const k of Object.keys(M.renovadas)) if (M.renovadas[k].uid === uid) delete M.renovadas[k];
     for (const k of Object.keys(M.llaves)) if (M.llaves[k].uid === uid) M.llaves[k].sinSesion = true;
   }
   function ponerClave(uid, clave) {
@@ -80,11 +81,31 @@ function crear(opciones) {
     if (u) u.clave = clave;
     cerrarSesiones(uid);
   }
-  function abrirSesion(u) {
-    const llave = 'll-' + azar(18).toString('hex'), renovable = 'rn-' + azar(12).toString('hex');
+  function abrirSesion(u, renovable) {
+    const llave = 'll-' + azar(18).toString('hex');
+    if (!renovable) { renovable = 'rn-' + azar(12).toString('hex'); M.renovables[renovable] = u.id; }
     M.llaves[llave] = { uid: u.id, vence: Date.now() + 3600000 };
-    M.renovables[renovable] = u.id;
     return { access_token: llave, token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: renovable, user: { id: u.id, email: u.email }, weak_password: null };
+  }
+  /* Como Supabase: cada llave de renovación sirve una vez. Una ya usada vuelve a servir (y devuelve la vigente) dentro de
+     los 10 segundos o si es la anterior a la vigente, porque la respuesta pudo perderse en el camino. Si no, se toma
+     como robada y se cierra la sesión entera. */
+  function renovarSesion(t) {
+    const uid = M.renovables[t];
+    if (uid) {
+      delete M.renovables[t];
+      const nueva = abrirSesion(M.usuarios.find(x => x.id === uid));
+      M.renovadas[t] = { uid: uid, hija: nueva.refresh_token, cuando: Date.now() };
+      return nueva;
+    }
+    const x = M.renovadas[t];
+    if (!x) return { error: 'refresh_token_not_found', msg: 'Invalid Refresh Token: Refresh Token Not Found' };
+    let vigente = x.hija;
+    while (M.renovadas[vigente]) vigente = M.renovadas[vigente].hija;
+    const us = M.renovables[vigente] ? M.usuarios.find(u => u.id === x.uid) : null;
+    if (us && (x.hija === vigente || Date.now() - x.cuando <= 10000)) return abrirSesion(us, vigente);
+    delete M.renovables[vigente];
+    return { error: 'refresh_token_already_used', msg: 'Invalid Refresh Token: Already Used' };
   }
   function yo(uid, pendiente) {
     if (!uid) throw new Dem('DEM02', 'Ingresá de nuevo para seguir.');
@@ -1106,10 +1127,9 @@ function crear(opciones) {
           json(res, 200, abrirSesion(us));
           return;
         }
-        const uid = M.renovables[cuerpo.refresh_token], us = M.usuarios.find(x => x.id === uid);
-        if (!us) { json(res, 400, { code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token: Refresh Token Not Found' }); return; }
-        delete M.renovables[cuerpo.refresh_token];
-        json(res, 200, abrirSesion(us));
+        const nueva = renovarSesion(cuerpo.refresh_token);
+        if (nueva.error) { json(res, 400, { code: 400, error_code: nueva.error, msg: nueva.msg }); return; }
+        json(res, 200, nueva);
         return;
       }
       const s = sesionDe(req);
@@ -1128,6 +1148,11 @@ function crear(opciones) {
         const us = M.usuarios.find(x => x.id === s.uid);
         if (typeof cuerpo.password !== 'string' || cuerpo.password.length < 6) { json(res, 422, { code: 422, error_code: 'weak_password', msg: 'Password should be at least 6 characters.' }); return; }
         if (cuerpo.password === us.clave) { json(res, 422, { code: 422, error_code: 'same_password', msg: 'New password should be different from the old password.' }); return; }
+        /* Como la protección de claves filtradas de Supabase (HaveIBeenPwned): unas pocas claves conocidas. */
+        if (['password123', 'qwerty123', '12345678'].indexOf(cuerpo.password) >= 0) {
+          json(res, 422, { code: 422, error_code: 'weak_password', msg: 'Password is known to be weak and easy to guess, please choose a different one.', weak_password: { reasons: ['pwned'] } });
+          return;
+        }
         us.clave = cuerpo.password;
         json(res, 200, { id: us.id, email: us.email });
         return;

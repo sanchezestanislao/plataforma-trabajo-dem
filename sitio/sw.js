@@ -1,7 +1,7 @@
 /* Service worker del sitio: guarda la aplicación para que abra sin conexión y trae la versión nueva cuando hay red. */
-const VERSION = '437ad5c85432';
+const VERSION = '85e44e8951bc';
 const CACHE = 'plataforma-' + VERSION;
-const BASE = ["./", "app.d35a47f8d769.js", "qr.18ae399f8118.js", "tema.ecdb59919648.js", "manifest.webmanifest", "tipografia/overpass-latin-wght-normal.woff2", "iconos/icono-192.png", "iconos/icono-512.png", "iconos/icono-adaptable-512.png", "iconos/apple-touch-icon.png"];
+const BASE = ["./", "app.adcf3a0d4642.js", "qr.18ae399f8118.js", "tema.ecdb59919648.js", "manifest.webmanifest", "tipografia/overpass-latin-wght-normal.woff2", "iconos/icono-192.png", "iconos/icono-512.png", "iconos/icono-adaptable-512.png", "iconos/apple-touch-icon.png"];
 
 /* Mientras el hosting termina de publicar una versión, un archivo nuevo puede llegar como página (o no llegar).
    Guardarlo así dejaría la aplicación sin funcionar en ese teléfono: solo se guarda lo que llegó bien. */

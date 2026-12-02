@@ -27,7 +27,9 @@ que usa la aplicación, no por el código.
   prueba dentro de la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
-Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
+Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`. GitHub las vuelve a correr solas con cada
+cambio que se sube (`.github/workflows/pruebas.yml`, con el Chrome del equipo de GitHub) y además revisa que `sitio/`
+esté armado con las fuentes de ese cambio: si algo falla, el cambio queda marcado en rojo y deja las capturas.
 
 ## Cómo está hecho
 
@@ -151,8 +153,10 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `pruebas/servidor-falso.js`: copia de trabajo de las funciones de la base, con los datos en memoria. Si cambia una
   función en `supabase/migraciones/`, se cambia también ahí. Ahí `M.pedidos` es el registro de llamadas al servidor; los
   pedidos de días están en `M.pedidosDias`. Los avisos al teléfono no salen de ahí: se guardan en `M.notificaciones`.
-  Su reloj es el de la computadora corrido (`srv.reloj`); para fichar sin señal, las pruebas ponen el del teléfono igual
-  con `page.clock.setSystemTime`, y `srv.codigoEn(sede, momento)` da el código de la pantalla en otro momento.
+  Renueva las sesiones como Supabase: una llave de renovación ya usada vuelve a servir dentro de los 10 segundos o si es
+  la anterior a la vigente (la respuesta pudo perderse); si no, cierra la sesión. Su reloj es el de la computadora
+  corrido (`srv.reloj`); para fichar sin señal, las pruebas ponen el del teléfono igual con `page.clock.setSystemTime`,
+  y `srv.codigoEn(sede, momento)` da el código de la pantalla en otro momento.
 - `sitio/` es salida de `armar.py`: no se edita a mano.
 - Los horarios de los turnos se guardan en minutos desde las 00:00 del día en que empieza el tramo. Un turno de noche
   termina pasado el minuto 1440 y pertenece al día en que empezó. Las marcas reales se guardan como instantes y se
@@ -173,7 +177,9 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   superarlos avisa al supervisor y no bloquea la carga.
 - Cierre de jornada con mensaje alentador y confirmación de horas por el propio colaborador.
 - Ingreso con DNI y clave. Administración da de alta a cada persona con una clave inicial común, que la persona
-  tiene que cambiar en su primer ingreso. Roles: colaborador, supervisión y administración.
+  tiene que cambiar en su primer ingreso. Roles: colaborador, supervisión y administración. Con la protección de claves
+  filtradas de Supabase activada, una clave que apareció en filtraciones de otros sitios no se acepta al cambiarla
+  (`weak_password` con el motivo `pwned`), con el aviso en castellano.
 - Supervisión restablece la clave de un colaborador desde su historial: recibe una clave provisoria de 8 números, que
   se ve una sola vez, y la persona la tiene que cambiar al entrar. Nunca la de supervisión o administración. Si la
   persona tenía la aplicación abierta, vuelve al ingreso con el motivo.
@@ -305,6 +311,8 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   confirmación al dueño cuando el SQL borra algo o cambia filas en masa, y también cuando una función nueva trae un
   DELETE adentro (pasó con 014): avisarle antes, juntar esos cambios en uno y aplicarlo cuando esté para aprobarlo
   (el pedido vence a los 2 minutos).
+- Toda relación nueva (foreign key) lleva su índice: el revisor de rendimiento de Supabase lo marca, y 021 agregó los
+  que faltaban.
 - Desde la API, Supabase rechaza cualquier UPDATE o DELETE sin WHERE. En `dem.config`, que tiene una sola fila, usar
   `where id`.
 - Nunca cargar datos de personas reales para probar. Las pruebas usan el servidor de pruebas o cuentas descartables
@@ -323,4 +331,5 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - Con el convenio de SOTELSYM: cargar la escala, revisar la base de la antigüedad y del presentismo, cómo se suma lo no
   remunerativo y qué pasa con la jornada parcial. Decidir si la plataforma calcula el recibo completo (aportes y
   contribuciones) o prepara las novedades para el estudio contable.
-- Antes de cargar a todo el personal: consulta legal por el uso de DNI y ubicación. Supabase ya está en el plan Pro.
+- Antes de cargar a todo el personal: consulta legal por el uso de DNI y ubicación. Supabase ya está en el plan Pro:
+  falta activar ahí «Prevent use of leaked passwords» (Authentication, proveedor Email), que solo puede hacer el dueño.

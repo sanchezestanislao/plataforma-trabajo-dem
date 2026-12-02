@@ -64,18 +64,22 @@ async function pedir(ruta, cuerpo, token, metodo) {
   try { j = await r.json(); } catch (e) { /* respuesta sin cuerpo */ }
   return { status: r.status, ok: r.ok, j: j };
 }
-/* La llave de la sesión dura una hora: se renueva sola, de a un pedido por vez. */
+/* La llave de la sesión dura una hora: se renueva sola, de a un pedido por vez. Si mientras tanto la persona salió (o la
+   sesión cambió), lo que llega no la vuelve a abrir. */
 function renovar() {
+  if (!sesion) return Promise.resolve(null);
   if (!renovando) {
-    renovando = (async () => {
-      try {
-        if (!sesion) return null;
-        const r = await pedir('/auth/v1/token?grant_type=refresh_token', { refresh_token: sesion.refresh_token });
-        if (r.ok && r.j && r.j.access_token) { guardarSesion(r.j); return sesion.access_token; }
-        if (r.status >= 400 && r.status < 500 && r.status !== 429) { guardarSesion(null); return null; }
-        throw new Error('servidor');
-      } finally { renovando = null; }
+    const vieja = sesion.refresh_token;
+    const p = (async () => {
+      const r = await pedir('/auth/v1/token?grant_type=refresh_token', { refresh_token: vieja });
+      if (!sesion || sesion.refresh_token !== vieja) return sesion ? sesion.access_token : null;
+      if (r.ok && r.j && r.j.access_token) { guardarSesion(r.j); return sesion.access_token; }
+      if (r.status >= 400 && r.status < 500 && r.status !== 429) { guardarSesion(null); return null; }
+      throw new Error('servidor');
     })();
+    renovando = p;
+    const soltar = () => { if (renovando === p) renovando = null; };
+    p.then(soltar, soltar);
   }
   return renovando;
 }
@@ -395,7 +399,12 @@ async function cambiarClave(nueva, repetir) {
     /* En el primer ingreso, "es la misma clave" puede ser un intento anterior que guardó la clave y se cortó antes de avisarle
        al servidor: se sigue adelante, y el servidor igual rechaza la clave inicial. */
     if (c !== 'same_password' || R.claveVoluntaria) {
-      R.error = c === 'same_password' ? 'Elegí una clave distinta de la que tenías.' : c === 'weak_password' ? 'Esa clave es muy fácil de adivinar. Probá con otra.' : 'No se pudo cambiar la clave. Probá de nuevo.';
+      /* Con la protección de claves filtradas de Supabase, una clave que apareció en filtraciones de otros sitios vuelve
+         como weak_password con el motivo «pwned». */
+      const motivos = (r.j && r.j.weak_password && r.j.weak_password.reasons) || [];
+      R.error = c === 'same_password' ? 'Elegí una clave distinta de la que tenías.'
+        : c === 'weak_password' && motivos.indexOf('pwned') >= 0 ? 'Esa clave apareció en filtraciones de datos de otros sitios: no es segura. Elegí otra.'
+        : c === 'weak_password' ? 'Esa clave es muy fácil de adivinar. Probá con otra.' : 'No se pudo cambiar la clave. Probá de nuevo.';
       return;
     }
   }
