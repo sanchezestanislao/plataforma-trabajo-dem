@@ -54,7 +54,7 @@ Muestra la dirección para abrir y un código de primera configuración de prueb
 
 La base tiene su propia prueba, `supabase/pruebas/base.sql`: un solo bloque que crea datos, recorre los casos y
 deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql`, `supervision.sql`,
-`administracion.sql`, `pedidos.sql`, `comunicados.sql` y `avisos.sql` sirven con la base en uso.
+`administracion.sql`, `pedidos.sql`, `comunicados.sql`, `avisos.sql` y `fotos.sql` sirven con la base en uso.
 
 ## Cómo se publica
 
@@ -140,6 +140,14 @@ En Supervisión, Seguimiento, **Comunicados**: un mensaje para todo el personal 
 ahí lo ve arriba de su día, en el teléfono, hasta que toca «Entendido», y lo puede volver a leer en Novedades. Quien lo
 mandó ve quién lo leyó y quién falta. Si hubo un error, se retira: deja de verse para quien no lo leyó.
 
+## Novedades con fotos y lector de QR
+
+- Al mandar una novedad se pueden sumar hasta 3 fotos, sacadas en el momento o elegidas de la galería. El teléfono las
+  achica antes de mandarlas (y les saca los datos que agrega la cámara, como dónde se sacó). Las ven quien mandó la
+  novedad, supervisión y administración, con «Ver la foto».
+- Para fichar, la aplicación lee el QR con la cámara en cualquier teléfono, también en iPhone. Donde el navegador no
+  trae lector propio, la aplicación baja el suyo la primera vez que abre la cámara.
+
 ## Supervisión: horas a mano, historial y claves
 
 - Si a alguien no le anduvo el teléfono, supervisión carga la entrada y la salida a mano, con un motivo, desde
@@ -212,9 +220,7 @@ y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerat
 
 ## Qué falta
 
-- Fotos en las novedades.
 - Fichaje sin conexión: hoy, sin señal, la persona pide el fichaje asistido a su supervisor.
-- Lector de QR propio en iPhone: hoy escribe el código de seis números o usa la cámara del teléfono.
 - Preliquidación de meses anteriores al último cerrado.
 - Definiciones del negocio: liquidación de lo fijo según convenio, valor de la hora extra, descuento por inasistencia
   y pago del traslado entre sedes. Y confirmar las reglas de la preliquidación que hoy están en uso.
@@ -225,3 +231,5 @@ y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerat
 
 - La tipografía Overpass se distribuye bajo SIL Open Font License 1.1 (`src/tipografia/LICENCIA-Overpass.txt`).
 - El generador de QR es `qrcode-generator` de Kazuhiko Arase, bajo licencia MIT (`src/terceros/qrcode-generator.js`).
+- El lector de QR es `jsQR` 1.4.0 de Cosmo Wolfe y Jefff Nelson, bajo Apache License 2.0 (`src/terceros/jsQR.js`, licencia en
+  `src/terceros/LICENCIA-jsQR.txt`, que también se publica en `sitio/terceros/`).

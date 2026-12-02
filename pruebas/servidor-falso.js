@@ -36,7 +36,7 @@ function crear(opciones) {
     usuarios: [], llaves: {}, renovables: {},
     personas: [], sedes: [], pantallas: [], vinculos: [], asignaciones: [], franjas: [], licencias: [], categorias: [],
     feriados: L.CALENDARIO.map(x => ({ f: x.f, nombre: x.nombre, tipo: x.tipo, nota: x.nota || '', propio: false })),
-    jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], bitacora: [], avisos: [], cambios: [], pedidosDias: [], comunicados: [], comunicadoDestinos: [], suscripciones: [], notificaciones: [],
+    jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], novedadFotos: [], bitacora: [], avisos: [], cambios: [], pedidosDias: [], comunicados: [], comunicadoDestinos: [], suscripciones: [], notificaciones: [],
     sig: 0
   };
   const nuevoId = () => ++M.sig;
@@ -384,8 +384,26 @@ function crear(opciones) {
     if (s != null && !sede(s)) s = null;
     if (s != null && r.rol === 'colaborador' && !M.asignaciones.some(x => x.persona_id === r.id && x.sede_id === s)) s = null;
     if (s == null) { const x = M.asignaciones.filter(y => y.persona_id === r.id).sort((y, z) => (z.activa ? 1 : 0) - (y.activa ? 1 : 0) || y.id - z.id)[0]; s = x ? x.sede_id : null; }
-    M.novedades.push({ id: nuevoId(), persona_id: r.id, sede_id: s, tipo: p.tipo, crit: p.crit, texto: t.slice(0, 400), foto: texto(p.foto).slice(0, 200), creada: ahora(), estado: 'abierta' });
+    /* Fotos (019): hasta 3, JPEG en base64, hasta 30 por persona en un día. Se guardan con la novedad o ninguna. */
+    const fotos = Array.isArray(p.fotos) ? p.fotos : [];
+    if (fotos.length > 3) error('Podés mandar hasta 3 fotos por novedad.');
+    const hoyFotos = M.novedadFotos.filter(f => f.persona_id === r.id && f.creada > Date.now() - 86400000).length;
+    if (fotos.length && hoyFotos + fotos.length > 30) error('Llegaste al límite de fotos por hoy. Mandá la novedad sin foto y contá lo que pasó.');
+    const datos = fotos.map(f => {
+      const b = typeof f === 'string' && /^[A-Za-z0-9+/=\s]*$/.test(f) ? Buffer.from(f, 'base64') : null;
+      if (!b || b.length < 100 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) error('No pudimos leer una de las fotos. Sacala de nuevo.');
+      if (b.length > 700000) error('Una de las fotos es muy pesada. Sacala de nuevo.');
+      return b;
+    });
+    const n = { id: nuevoId(), persona_id: r.id, sede_id: s, tipo: p.tipo, crit: p.crit, texto: t.slice(0, 400), foto: datos.length ? String(datos.length) : '', creada: ahora(), estado: 'abierta' };
+    M.novedades.push(n);
+    datos.forEach((b, i) => M.novedadFotos.push({ id: nuevoId(), novedad_id: n.id, persona_id: r.id, orden: i + 1, datos: b, creada: Date.now() }));
     return conEstado(r);
+  };
+  F.novedad_fotos = (uid, a) => {
+    const r = yo(uid), n = M.novedades.find(x => x.id === Number(a.p_novedad));
+    if (!n || (n.persona_id !== r.id && ['supervisor', 'admin'].indexOf(r.rol) < 0)) error('No encontramos esa novedad.');
+    return { ok: true, fotos: M.novedadFotos.filter(f => f.novedad_id === n.id).sort((x, y) => x.orden - y.orden).map(f => f.datos.toString('base64')) };
   };
 
   F.sup_resolver = (uid, a) => {

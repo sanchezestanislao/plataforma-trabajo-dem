@@ -22,6 +22,17 @@ function contiene(real, parte, nombre) {
   else { mal++; console.log('FALLA  ' + nombre + '\n   debía contener ' + JSON.stringify(parte) + '\n   real           ' + JSON.stringify(String(real).slice(0, 500))); }
 }
 
+/* Ancho y alto de un JPEG, leídos de su encabezado (el marcador SOF). */
+function medidasJpeg(b) {
+  let i = 2;
+  while (i + 9 < b.length && b[i] === 0xff) {
+    const m = b[i + 1];
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [b.readUInt16BE(i + 7), b.readUInt16BE(i + 5)];
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return null;
+}
+
 const CENTRO = { latitude: -32.8895, longitude: -68.8458, accuracy: 12 };
 const PARQUE = { latitude: -32.8908, longitude: -68.8872, accuracy: 15 };
 const DEPOSITO = { latitude: -32.9261, longitude: -68.8017, accuracy: 20 };
@@ -388,10 +399,43 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await marta.waitForSelector('#btn-abrir-cierre');
     contiene(await txt(marta, '#pantalla'), 'Llevás', 'al volver a abrir la aplicación sigue adentro, con su jornada en curso');
     await marta.click('#tab-novedades');
-    igual(await marta.locator('#nov-foto').count(), 0, 'la novedad todavía no ofrece adjuntar una foto');
     await marta.fill('#nov-texto', 'Falta lavandina en el depósito del primer piso.');
-    igual(await pulsar(marta, '#btn-nov'), 'Novedad enviada. Gracias por avisar.', 'carga una novedad');
-    igual([srv.M.novedades.length, srv.M.novedades[0].sede_id], [1, Number(centro)], 'que llega al servidor con su sede');
+    /* Fotos como las de un teléfono: la aplicación las achica antes de mandarlas. */
+    const imagen = (ancho, alto) => marta.evaluate(m => {
+      const c = document.createElement('canvas');
+      c.width = m[0]; c.height = m[1];
+      const x = c.getContext('2d');
+      x.fillStyle = '#2b6'; x.fillRect(0, 0, m[0], m[1]);
+      for (let i = 0; i < 300; i++) { x.fillStyle = 'hsl(' + (i * 37 % 360) + ',60%,45%)'; x.fillRect((i * 97) % m[0], (i * 53) % m[1], 50, 30); }
+      return c.toDataURL('image/png').split(',')[1];
+    }, [ancho, alto]).then(b => Buffer.from(b, 'base64'));
+    await marta.setInputFiles('#nov-foto', { name: 'rotura.png', mimeType: 'image/png', buffer: await imagen(2400, 1600) });
+    await marta.waitForSelector('.miniaturas img');
+    igual([await marta.locator('.miniaturas img').count(), await txt(marta, '#nov-foto-boton')], [1, 'Sumar otra foto'], 'suma una foto a la novedad y puede sumar otra');
+    const tres = await Promise.all([[800, 600], [640, 480], [320, 240]].map(async (m, i) => ({ name: 'foto-' + i + '.png', mimeType: 'image/png', buffer: await imagen(m[0], m[1]) })));
+    await marta.setInputFiles('#nov-foto', tres);
+    await cuando(marta, () => document.querySelectorAll('.miniaturas img').length === 3 && !/Preparando/.test(document.querySelector('.fotos-nov').textContent));
+    igual([await marta.locator('.miniaturas img').count(), await marta.locator('#nov-foto').count()], [3, 0], 'hasta 3 fotos por novedad: de las que eligió, entran las que caben');
+    await cap(marta, '08b-novedad-con-fotos');
+    await marta.click('#nov-foto-quitar-2');
+    igual(await marta.locator('.miniaturas img').count(), 2, 'puede quitar una antes de mandar');
+    igual(await pulsar(marta, '#btn-nov'), 'Novedad enviada con las 2 fotos. Gracias por avisar.', 'carga una novedad con sus fotos');
+    const fotosNov = srv.M.novedadFotos.filter(f => f.novedad_id === srv.M.novedades[0].id);
+    igual([srv.M.novedades.length, srv.M.novedades[0].sede_id, srv.M.novedades[0].foto, fotosNov.length], [1, Number(centro), '2', 2], 'que llega al servidor con su sede y sus fotos');
+    igual(fotosNov.map(f => [f.datos[0], f.datos[1], medidasJpeg(f.datos), f.datos.length < 450000]), [[0xff, 0xd8, [1280, 853], true], [0xff, 0xd8, [800, 600], true]],
+      'cada foto llega como JPEG, achicada a 1280 px de lado si era más grande');
+    igual(await marta.locator('.miniaturas img').count(), 0, 'y el formulario queda listo para la próxima');
+    const novConFotos = String(srv.M.novedades[0].id);
+    igual(await txt(marta, '#nov-ver-' + novConFotos), 'Ver las 2 fotos', 'en sus novedades figura que tiene fotos');
+    await marta.click('#nov-ver-' + novConFotos);
+    await cuando(marta, () => { const i = document.querySelectorAll('.lista-nov .fotos-novedad img'); return i.length === 2 && Array.from(i).every(x => x.complete && x.naturalWidth > 0); });
+    igual(await txt(marta, '#nov-ocultar-' + novConFotos), 'Ocultar las fotos', 'y las puede volver a ver');
+    await marta.click('#nov-ocultar-' + novConFotos);
+    igual(await marta.evaluate(() => Promise.all([
+      llamar('novedad', { p: { tipo: 'otra', crit: 'baja', texto: 'x', fotos: ['a', 'b', 'c', 'd'] } }),
+      llamar('novedad', { p: { tipo: 'otra', crit: 'baja', texto: 'x', fotos: [btoa('GIF89a' + 'x'.repeat(200))] } })
+    ]).then(rs => rs.map(r => r.error))), ['Podés mandar hasta 3 fotos por novedad.', 'No pudimos leer una de las fotos. Sacala de nuevo.'], 'el servidor acepta hasta 3 fotos, y solo JPEG');
+    igual(srv.M.novedades.length, 1, 'y si una no sirve, no guarda la novedad');
 
     /* ---------- Otro en el mismo teléfono, leyendo el QR con la cámara ---------- */
     await aLas('07:48');
@@ -432,6 +476,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     m = srv.M.marcas[srv.M.marcas.length - 1];
     igual([m.via, m.geo, m.distancia_m < 5, m.dispositivo, m.comparte_con], ['qr', 'ok', true, 'compartido', persona('Marta').id], 'el servidor anota la ubicación, dentro de la sede, y con quién se comparte el teléfono');
     igual(await marta.evaluate(() => !!cam.stream), false, 'y la cámara queda apagada');
+    igual(await marta.evaluate(() => typeof jsQR), 'undefined', 'con el lector de QR del navegador no hace falta bajar el propio');
     await pulsar(marta, '#btn-salir');
     await marta.waitForSelector('form[data-form="ingreso"]');
 
@@ -444,6 +489,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await elegirClave(lucia, 'lucia-2026');
     await lucia.waitForSelector('.cabecera-app h1');
     contiene(await txt(lucia, '#pantalla'), 'vas a leer el QR que está pegado en la sede', 'en una sede con QR impreso, lo explica');
+    igual(await lucia.evaluate(id => llamar('novedad_fotos', { p_novedad: Number(id) }).then(r => [r.ok, r.error]), novConFotos), [false, 'No encontramos esa novedad.'], 'las fotos de una novedad no las ve otro colaborador');
     igual(await lucia.locator('.turnos-hoy li').count(), 0, 'con un solo turno no hace falta la lista de turnos');
     await lucia.click('#btn-entrada');
     await cuando(lucia, () => /Abrí la cámara de tu teléfono/.test(document.querySelector('.fichaje').textContent));
@@ -456,6 +502,44 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual(await lucia.evaluate(() => location.hash), '#colaborador', 'y el código no queda en la dirección');
     m = srv.M.marcas[srv.M.marcas.length - 1];
     igual([m.via, m.geo, Math.round(m.distancia_m / 100) / 10], ['impreso', 'lejos', 6.7], 'el servidor guarda a qué distancia de la sede se hizo');
+
+    /* ---------- Lector de QR propio: iPhone y navegadores sin lector ---------- */
+    /* Una cámara de mentira que filma un QR de verdad: lo lee jsQR, que la aplicación baja recién al abrir la cámara. */
+    const iphone = await abrir('iPhone');
+    await iphone.goto(srv.url, { waitUntil: 'load' });
+    await iphone.waitForSelector('form[data-form="ingreso"]');
+    const enlaceLeido = srv.url + '#q=' + parque + '.' + sedeDe('Sede Parque').codigo_fijo;
+    igual(await iphone.evaluate(async texto => {
+      const antes = typeof jsQR;
+      await cargarQR();
+      const q = qrcode(0, 'M');
+      q.addData(texto);
+      q.make();
+      const n = q.getModuleCount(), px = 7, borde = 4, lado = (n + borde * 2) * px, c = document.createElement('canvas');
+      c.width = lado; c.height = lado;
+      const x = c.getContext('2d');
+      const pintar = () => {
+        x.fillStyle = '#fff'; x.fillRect(0, 0, lado, lado); x.fillStyle = '#000';
+        for (let f = 0; f < n; f++) for (let k = 0; k < n; k++) if (q.isDark(f, k)) x.fillRect((k + borde) * px, (f + borde) * px, px, px);
+      };
+      pintar();
+      const repintar = setInterval(pintar, 100);
+      delete window.BarcodeDetector;
+      navigator.mediaDevices.getUserMedia = async () => c.captureStream(10);
+      window.alLeerQR = t => { window.__leido = t; };
+      const v = document.createElement('video');
+      v.id = 'fichaje-video'; v.muted = true; v.playsInline = true;
+      document.body.appendChild(v);
+      const abierta = await abrirCamara();
+      engancharVideo();
+      for (let i = 0; i < 60 && !window.__leido; i++) await new Promise(r => setTimeout(r, 100));
+      const r = [antes, abierta, typeof jsQR, window.__leido || null];
+      cerrarCamara();
+      clearInterval(repintar);
+      v.remove();
+      return r;
+    }, enlaceLeido), ['undefined', true, 'function', enlaceLeido], 'donde el navegador no trae lector de QR (iPhone), la aplicación baja el suyo y lee el QR con la cámara');
+    await iphone.context().close();
 
     /* ---------- Sede que verifica solo con la ubicación ---------- */
     await aLas('07:55');
@@ -656,6 +740,14 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     contiene(await revisar().textContent(), 'Marta Giménez', 'queda para revisar el fichaje de Marta desde otro teléfono');
     contiene(await revisar().textContent(), 'desde un teléfono que no es el suyo', 'con su motivo');
     const nov = String(srv.M.novedades[0].id);
+    igual(await txt(diego, '#nov-ver-' + nov), 'Ver las 2 fotos', 'supervisión ve que la novedad de Marta trae fotos');
+    await diego.click('#nov-ver-' + nov);
+    await cuando(diego, () => { const i = document.querySelectorAll('#pl-novedades .fotos-novedad img'); return i.length === 2 && Array.from(i).every(x => x.complete && x.naturalWidth > 0); });
+    igual(await diego.evaluate(() => Array.from(document.querySelectorAll('#pl-novedades .fotos-novedad img')).map(i => [i.naturalWidth, i.naturalHeight])), [[1280, 853], [800, 600]], 'y las abre ahí mismo');
+    igual(await diego.evaluate(() => document.querySelector('#pl-novedades .fotos-novedad img').getBoundingClientRect().width <= 480), true, 'sin que ocupen toda la pantalla');
+    await cap(diego, '16b-novedad-con-fotos', { fullPage: true });
+    await diego.click('#nov-ocultar-' + nov);
+    igual(await diego.locator('#pl-novedades .fotos-novedad img').count(), 0, 'y las vuelve a ocultar');
     await diego.selectOption('#est-' + nov, 'en_curso');
     await listo(diego);
     igual(srv.M.novedades[0].estado, 'en_curso', 'cambia el estado de la novedad de Marta');

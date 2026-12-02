@@ -21,16 +21,18 @@ que usa la aplicación, no por el código.
   `supabase/pruebas/superadmin.sql` (resguardos del superadministrador), `supabase/pruebas/supervision.sql` (horas
   cargadas a mano, clave provisoria e historial), `supabase/pruebas/administracion.sql` (registro, copia y alta desde una
   planilla), `supabase/pruebas/pedidos.sql` (pedidos de días y regla del presentismo), `supabase/pruebas/comunicados.sql`
-  (comunicados y la copia con pedidos y comunicados) y `supabase/pruebas/avisos.sql` (qué avisos al teléfono se preparan,
-  para quién, y cómo queda cada uno) sí sirven con la base en uso: crean sus personas de prueba dentro de la misma
-  transacción.
+  (comunicados y la copia con pedidos y comunicados), `supabase/pruebas/avisos.sql` (qué avisos al teléfono se preparan,
+  para quién, y cómo queda cada uno) y `supabase/pruebas/fotos.sql` (fotos en las novedades: límites y quién las ve) sí
+  sirven con la base en uso: crean sus personas de prueba dentro de la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 
 ## Cómo está hecho
 
-- JavaScript sin framework. La única pieza de terceros es el generador de QR de `src/terceros/`.
+- JavaScript sin framework. Las piezas de terceros están en `src/terceros/`: el generador de QR y el lector de QR (jsQR
+  1.4.0, Apache 2.0, sin tocar). Cada uno se arma como archivo aparte con su huella (`CONFIG.qr` y `CONFIG.lector`) y se
+  baja recién cuando hace falta. El lector no se guarda de antemano en el teléfono: lo baja solo el equipo que no trae uno.
 - `src/logica.js`: reglas, datos de ejemplo y acciones, sin tocar el DOM. Se prueba en Node y es la referencia de las reglas.
 - `src/planilla.js`: arma un archivo de Excel (.xlsx) en el navegador, sin librerías: un zip sin comprimir con las
   partes mínimas. Tampoco toca el DOM. `pruebas/planilla-leer.js` vuelve a leer ese archivo en las pruebas. También lee
@@ -42,8 +44,10 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `src/tema.js`: pone la apariencia elegida (`data-tema` en `<html>`) antes de dibujar. En la demo va dentro de la
   página; en el sitio es un archivo aparte (`tema.<huella>.js`), porque ahí no se admite código dentro de la página.
 - `src/real.js`: solo la versión real. Ingreso con DNI, llamadas al servidor, fichaje (código, QR, ubicación y teléfono),
-  pantalla de la sede (`#pantalla`), personas y sedes. Cada cambio corre primero sobre una copia del estado con las
-  reglas de `logica.js`, después va al servidor, y la pantalla se vuelve a dibujar con el estado que el servidor devuelve.
+  pantalla de la sede (`#pantalla`), personas y sedes. En el fichaje, `abrirCamara` usa el lector de QR del navegador
+  (`BarcodeDetector`) donde existe y si no `lectorPropio` (jsQR, con el cuadro achicado a 640 px). Cada cambio corre
+  primero sobre una copia del estado con las reglas de `logica.js`, después va al servidor, y la pantalla se vuelve a
+  dibujar con el estado que el servidor devuelve.
   `cambiosAdmin` arma lo que cambió y `aplicarAdmin` lo reparte: lo de `CLAVES_SUELDOS` (pestaña Sueldos y la regla
   de la advertencia) va a `admin_sueldos`; lo demás, a `admin_aplicar`. La pantalla se vincula también desde un QR que
   abre `#pantalla=<código>`: el código se saca de la dirección apenas se lee.
@@ -97,6 +101,13 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   desde que corrió el proceso que arma los turnos y si hay avisos que no salen), que el Tablero muestra como alertas.
   En `src/real.js`, `sincronizarAvisos`, `activarAvisos` y `avisosConfigHtml`; `src/sw.js` muestra el aviso y, al
   tocarlo, abre la vista que corresponde.
+- Fotos en las novedades (019): `dem.novedad_fotos` (JPEG en bytea, hasta 3 por novedad y 700 KB cada una, hasta 30 por
+  persona en un día). `novedad` las recibe en base64 junto con la novedad: se guarda todo o nada. En la versión real,
+  `dem.novedades.foto` dice cuántas fotos tiene la novedad (en la demo es el nombre del archivo), así el estado no las
+  trae; `novedad_fotos` las manda cuando alguien toca «Ver la foto»: quien mandó la novedad, supervisión y
+  administración. En `src/real.js`, `achicarFoto` (1280 px de lado, JPEG, sin los datos de la cámara), `R.novFotos` (las
+  elegidas, en memoria y nunca en el teléfono), `fotosFormHtml`, `fotosNovedadHtml` y `verFotos`. La copia en Excel no
+  lleva las fotos: quedan en la base y en sus copias diarias.
 - La vista de supervisión (`vistaSupervisor`): arriba lo urgente por sede (`urgenteHtml`: quién no llegó y los fichajes
   para revisar), después los pedidos de días, el equipo de hoy por sede y «Seguimiento». Las secciones que se pliegan
   salen de `plegable()`: en pantallas de más de 900 px arrancan abiertas y en el teléfono plegadas, y lo que cada persona
@@ -167,6 +178,11 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   recomendado), un QR impreso fijo o solo la ubicación. Siempre se guardan la hora del servidor, la ubicación y el
   teléfono. Fichar lejos de la sede, desde otro teléfono o desde el teléfono de otra persona no bloquea: queda en
   «Fichajes para revisar» para que supervisión lo dé por bueno o lo anule.
+- El QR se lee con la cámara dentro de la aplicación en cualquier teléfono, también en iPhone. Si la cámara no se puede
+  abrir (sin permiso o sin cámara), se escribe el código de la pantalla o se usa la cámara del teléfono, cuyo enlace trae
+  de vuelta a la aplicación con el fichaje listo.
+- Fotos en las novedades: hasta 3 por novedad, sacadas en el momento o elegidas de la galería. Se achican en el teléfono
+  antes de mandarlas y se pueden quitar antes de enviar. Las ven quien mandó la novedad, supervisión y administración.
 - Un turno sin entrada pasa a inasistencia cuando termina. Con entrada y sin salida, el sistema lo cierra solo seis
   horas después del fin del turno y la persona declara a qué hora terminó.
 - El valor de una asignación nueva no trae números de ejemplo: se propone el último cargado para esa modalidad.
@@ -269,8 +285,7 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 
 ## Pendiente
 
-- Fotos en las novedades, fichaje sin conexión, lector de QR propio para iPhone (hoy escribe el código o usa la cámara
-  del teléfono).
+- Fichaje sin conexión.
 - La preliquidación llega hasta el último mes cerrado: el servidor manda los turnos desde el primer día del mes
   anterior. Para ver meses más viejos hace falta pedirlos aparte. La planilla va sin comprimir.
 - Supervisión recibe todos los turnos del mes en cada actualización: cuando haya mucho personal conviene mandar solo

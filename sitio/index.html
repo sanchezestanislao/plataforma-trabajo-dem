@@ -209,6 +209,14 @@ input:disabled{opacity:.6}
 .form-descargo{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:6px}
 .lista-nov li{display:flex;flex-direction:column;gap:4px;padding:12px 0;border-bottom:1px solid var(--linea)}
 .lista-nov li:last-child{border-bottom:0}
+/* Fotos de las novedades: las elegidas antes de mandar y las que se traen para ver */
+.fotos-nov .boton-archivo{align-self:flex-start;font-size:15px}
+.miniaturas{display:flex;flex-wrap:wrap;gap:12px;list-style:none}
+.miniaturas li{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.miniaturas img{display:block;width:96px;height:96px;object-fit:cover;border-radius:9px;border:1px solid var(--linea);background:var(--fondo)}
+.fotos-novedad{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:4px}
+.fotos-novedad img{display:block;width:auto;max-width:min(100%,480px);height:auto;border-radius:9px;border:1px solid var(--linea)}
+.renglon:has(.fotos-novedad img){align-items:start}
 .logros{display:flex;flex-direction:column}
 .logros li{display:flex;align-items:baseline;gap:12px;padding:10px 0;border-bottom:1px solid var(--linea);font-size:15px}
 .logros b{font-family:var(--display);font-weight:800;font-size:22px;min-width:74px}
@@ -763,6 +771,6 @@ body.modo-pantalla .acceso{padding:24px 16px;color:var(--tinta)}
 </section>
 <main id="vista"></main>
 <div id="aviso" role="status" aria-live="polite"></div>
-<script src="app.2932c984dbde.js"></script>
+<script src="app.720c4fa4f09c.js"></script>
 </body>
 </html>

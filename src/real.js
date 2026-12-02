@@ -113,6 +113,8 @@ async function llamar(nombre, args, sinSesion) {
 function alIngreso(mensaje) {
   guardarSesion(null);
   cerrarCamara();
+  /* Las fotos de una novedad sin mandar y las que se trajeron para ver no quedan para quien entre después. */
+  soltarFotos();
   S = null;
   fase = 'ingreso';
   R.error = mensaje || '';
@@ -494,13 +496,53 @@ function ubicacionEnTiempo(ms) {
   const g = geo;
   return Promise.race([g.espera || Promise.resolve(null), new Promise(r => setTimeout(() => r(g.pos), ms))]);
 }
-async function abrirCamara() {
-  if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+/* El QR se lee con el lector del navegador donde lo trae (Chrome en Android). Donde no (iPhone, Firefox, computadoras),
+   con jsQR, que se baja recién al abrir la cámara: CONFIG.lector. */
+let lectorListo = null;
+function cargarLector() {
+  if (!lectorListo) {
+    lectorListo = new Promise((res, rej) => {
+      if (typeof jsQR === 'function') { res(); return; }
+      const s = document.createElement('script');
+      s.src = CONFIG.lector;
+      s.onload = () => { if (typeof jsQR === 'function') res(); else { lectorListo = null; rej(new Error('lector')); } };
+      s.onerror = () => { lectorListo = null; rej(new Error('lector')); };
+      document.head.appendChild(s);
+    });
+  }
+  return lectorListo;
+}
+async function lectorDelNavegador() {
+  if (!('BarcodeDetector' in window)) return null;
   try {
     const formatos = await window.BarcodeDetector.getSupportedFormats();
-    if (formatos.indexOf('qr_code') < 0) return false;
+    return formatos.indexOf('qr_code') >= 0 ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
+  } catch (e) { return null; }
+}
+/* Mismo uso que el del navegador: detect(video) devuelve los QR leídos en el cuadro. Achica el cuadro a 640 px, que
+   alcanza para un QR a la distancia de la mano y no traba a un teléfono modesto. */
+function lectorPropio() {
+  const lienzo = document.createElement('canvas'), ctx = lienzo.getContext('2d', { willReadFrequently: true });
+  return {
+    detect: async v => {
+      const ancho = v.videoWidth, alto = v.videoHeight;
+      if (!ancho || !alto) return [];
+      const k = Math.min(1, 640 / Math.max(ancho, alto)), w = Math.round(ancho * k), h = Math.round(alto * k);
+      if (lienzo.width !== w || lienzo.height !== h) { lienzo.width = w; lienzo.height = h; }
+      ctx.drawImage(v, 0, 0, w, h);
+      const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+      return r && r.data ? [{ rawValue: r.data }] : [];
+    }
+  };
+}
+async function abrirCamara() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+  try {
     cam.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-    cam.detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+    let detector = await lectorDelNavegador();
+    if (!detector) { await cargarLector(); detector = lectorPropio(); }
+    if (!cam.stream) return false;
+    cam.detector = detector;
     cam.lazo = setInterval(leerCuadro, 300);
     return true;
   } catch (e) { cerrarCamara(); return false; }
@@ -1266,6 +1308,121 @@ function avisosConfigHtml() {
     '<div class="panel relleno avisos-config">' + cuerpo + '</div></section>';
 }
 
+/* ---------- Fotos de las novedades ---------- */
+
+/* La foto se achica en el teléfono antes de mandarla: JPEG de hasta 1280 px de lado. Al volver a dibujarla también se
+   le quitan los datos que agrega la cámara, como dónde se sacó. Mientras se arma la novedad, las fotos quedan en
+   memoria (R.novFotos), no en el teléfono: si se cierra la aplicación, se pierden con el borrador. */
+const FOTOS_MAX = 3, FOTO_LADO = 1280;
+R.novFotos = [];
+R.novFotosPreparando = 0;
+R.fotosVistas = {};
+function cuantasFotos(n) { const k = parseInt(n && n.foto, 10); return k > 0 ? k : 0; }
+function imagenDe(archivo) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(archivo), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); res(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('imagen')); };
+    img.src = url;
+  });
+}
+const enBlob = (lienzo, calidad) => new Promise(res => lienzo.toBlob(res, 'image/jpeg', calidad));
+function base64De(blob) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result).split(',')[1] || '');
+    fr.onerror = () => rej(fr.error);
+    fr.readAsDataURL(blob);
+  });
+}
+async function achicarFoto(archivo) {
+  const img = await imagenDe(archivo), ancho = img.naturalWidth, alto = img.naturalHeight;
+  if (!ancho || !alto) throw new Error('imagen');
+  const k = Math.min(1, FOTO_LADO / Math.max(ancho, alto)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(ancho * k));
+  c.height = Math.max(1, Math.round(alto * k));
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff';
+  x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(img, 0, 0, c.width, c.height);
+  let blob = await enBlob(c, 0.72);
+  if (blob && blob.size > 450000) blob = await enBlob(c, 0.5);
+  if (!blob || blob.size > 650000) throw new Error('imagen');
+  return { b64: await base64De(blob), url: URL.createObjectURL(blob) };
+}
+async function sumarFotos(lista) {
+  const lugar = FOTOS_MAX - R.novFotos.length - R.novFotosPreparando;
+  const archivos = Array.from(lista || []).slice(0, Math.max(0, lugar));
+  if (!archivos.length) return;
+  R.novFotosPreparando += archivos.length;
+  S.ui.errores.nov = '';
+  render();
+  const quien = S.yo.id, mismo = () => S && S.yo && S.yo.id === quien;
+  let fallo = false;
+  for (const a of archivos) {
+    let f = null;
+    try { f = await achicarFoto(a); } catch (e) { fallo = true; }
+    R.novFotosPreparando--;
+    /* Si mientras tanto salió y entró otra persona, la foto no es suya. */
+    if (f && mismo()) R.novFotos.push(f); else if (f) URL.revokeObjectURL(f.url);
+  }
+  if (!mismo()) return;
+  if (fallo) S.ui.errores.nov = 'No pudimos abrir una de las fotos. Probá con otra o sacala de nuevo.';
+  if (fase === 'app') render();
+}
+function soltarFotos() {
+  (R.novFotos || []).forEach(f => URL.revokeObjectURL(f.url));
+  R.novFotos = [];
+  const vistas = R.fotosVistas || {};
+  Object.keys(vistas).forEach(id => (vistas[id].urls || []).forEach(u => URL.revokeObjectURL(u)));
+  R.fotosVistas = {};
+}
+/* En el formulario de la novedad: las fotos elegidas, con Quitar, y el botón para sumar otra. */
+function fotosFormHtml() {
+  const fs = R.novFotos, lugar = FOTOS_MAX - fs.length - R.novFotosPreparando;
+  return '<fieldset class="campo fotos-nov"><legend>Fotos, si ayudan a entenderlo (hasta ' + FOTOS_MAX + ')</legend>' +
+    (fs.length ? '<ul class="miniaturas">' + fs.map((f, i) => '<li><img src="' + f.url + '" alt="Foto ' + (i + 1) + '">' +
+      '<button class="btn chico" type="button" data-a="nov-foto-quitar" data-i="' + i + '" id="nov-foto-quitar-' + i + '">Quitar</button></li>').join('') + '</ul>' : '') +
+    (R.novFotosPreparando ? '<p class="ayuda" role="status">Preparando la foto…</p>' : '') +
+    (lugar > 0 ? '<label class="btn boton-archivo" id="nov-foto-boton">' + (fs.length ? 'Sumar otra foto' : 'Sacar o elegir una foto') +
+      '<input type="file" id="nov-foto" class="archivo-oculto" accept="image/*"' + (lugar > 1 ? ' multiple' : '') + '></label>' : '') +
+    '</fieldset>';
+}
+/* Debajo de una novedad con fotos: el botón para verlas y, ya traídas, las fotos. */
+function fotosNovedadHtml(n) {
+  const k = cuantasFotos(n);
+  if (!k) return '';
+  const v = R.fotosVistas[n.id];
+  if (v && v.estado === 'lista') {
+    return '<div class="fotos-novedad">' + v.urls.map((u, i) => '<img src="' + u + '" alt="Foto ' + (i + 1) + ' de la novedad">').join('') +
+      '<button class="enlace" type="button" data-a="nov-fotos-ocultar" data-id="' + n.id + '" id="nov-ocultar-' + n.id + '">Ocultar ' + (k === 1 ? 'la foto' : 'las fotos') + '</button></div>';
+  }
+  const cargando = v && v.estado === 'cargando';
+  return '<div class="fotos-novedad"><button class="enlace" type="button" data-a="nov-fotos-ver" data-id="' + n.id + '" id="nov-ver-' + n.id + '"' + (cargando ? ' disabled' : '') + '>' +
+    (cargando ? 'Trayendo ' + (k === 1 ? 'la foto' : 'las fotos') + '…' : k === 1 ? 'Ver la foto' : 'Ver las ' + k + ' fotos') + '</button>' +
+    (v && v.estado === 'error' ? '<p class="error" role="alert">' + esc(v.error) + '</p>' : '') + '</div>';
+}
+function blobDeBase64(b64) {
+  const s = atob(b64), o = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) o[i] = s.charCodeAt(i);
+  return new Blob([o], { type: 'image/jpeg' });
+}
+async function verFotos(id) {
+  R.fotosVistas[id] = { estado: 'cargando' };
+  render();
+  const r = await llamar('novedad_fotos', { p_novedad: Number(id) });
+  if (!S) return;
+  R.fotosVistas[id] = r.ok ? { estado: 'lista', urls: (r.fotos || []).map(b => URL.createObjectURL(blobDeBase64(b))) }
+    : { estado: 'error', error: r.error || 'No se pudieron traer las fotos. Probá de nuevo.' };
+  render();
+}
+function ocultarFotos(id) {
+  const v = R.fotosVistas[id];
+  if (v && v.urls) v.urls.forEach(u => URL.revokeObjectURL(u));
+  delete R.fotosVistas[id];
+  render();
+}
+
 /* ---------- Eventos de la versión real ---------- */
 
 const SOLO_DEMO = ['hora', 'mas', 'dia', 'reiniciar'];
@@ -1332,6 +1489,9 @@ function clicReal(b) {
     });
     return true;
   }
+  if (a === 'nov-foto-quitar') { const f = R.novFotos.splice(Number(b.dataset.i), 1)[0]; if (f) URL.revokeObjectURL(f.url); render(); return true; }
+  if (a === 'nov-fotos-ver') { verFotos(id); return true; }
+  if (a === 'nov-fotos-ocultar') { ocultarFotos(id); return true; }
   if (a === 'avisos-activar') { conServidor(activarAvisos); return true; }
   if (a === 'avisos-desactivar') {
     conServidor(async () => { const ok = await quitarAvisosDeEsteEquipo(); R.push = { estado: 'inactivo', sincronizado: false }; aviso(ok ? 'Listo: los avisos ya no llegan a este equipo.' : 'No se pudo avisar al servidor. Probá de nuevo.'); await refrescar(true); });
@@ -1470,6 +1630,7 @@ function clicReal(b) {
 function cambioReal(t) {
   if (!S) return true;
   if (t.id === 'am-archivo') { leerAltaMasiva(t.files && t.files[0]); t.value = ''; return true; }
+  if (t.id === 'nov-foto') { sumarFotos(t.files); t.value = ''; return true; }
   const ds = t.dataset, valor = t.type === 'checkbox' ? t.checked : t.value;
   let accion = null, exceso = '';
   if (ds.asig) { accion = X => editarAsig(X, ds.asig, ds.campo, valor, ds.dia); exceso = 'La asignación supera el tope diario. Supervisión ya tiene el aviso.'; }
@@ -1555,10 +1716,20 @@ function envioReal(f) {
   }
   if (tipo === 'novedad') {
     const p = { tipo: d.novTipo || 'insumos', crit: d.novCrit || 'media', texto: d.novTexto, sede: val('nov-sede') || (c ? sedeActual(S, c.id) : '') };
-    const err = agregarNovedad(clonar(S), S.yo.id, p);
+    const err = R.novFotosPreparando ? 'Esperá a que termine de preparar la foto.' : agregarNovedad(clonar(S), S.yo.id, p);
     S.ui.errores.nov = err;
     if (err) { render(); return true; }
-    conServidor(async () => { const r = await llamar('novedad', { p: p }); if (r.ok) { d.novTexto = ''; aviso('Novedad enviada. Gracias por avisar.'); } else S.ui.errores.nov = r.error; });
+    const fotos = R.novFotos.slice();
+    p.fotos = fotos.map(x => x.b64);
+    conServidor(async () => {
+      const r = await llamar('novedad', { p: p });
+      if (r.ok) {
+        d.novTexto = '';
+        fotos.forEach(x => URL.revokeObjectURL(x.url));
+        R.novFotos = R.novFotos.filter(x => fotos.indexOf(x) < 0);
+        aviso(fotos.length ? 'Novedad enviada con ' + (fotos.length === 1 ? 'la foto' : 'las ' + fotos.length + ' fotos') + '. Gracias por avisar.' : 'Novedad enviada. Gracias por avisar.');
+      } else S.ui.errores.nov = r.error;
+    });
     return true;
   }
   if (tipo === 'resolver') {

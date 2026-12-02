@@ -283,6 +283,10 @@ function contiene(real, parte, nombre) {
     contiene(cabeceras, '/sw.js\n  Cache-Control: no-cache', 'el hosting no deja vieja la versión del service worker');
     contiene(cabeceras, '/tema.*\n  Cache-Control: public, max-age=31536000, immutable', 'y el archivo de la apariencia se guarda como los demás que llevan huella');
     igual(fs.readdirSync(carpeta).filter(n => /^tema\.[0-9a-f]{12}\.js$/.test(n)).length, 1, 'un solo archivo de apariencia, con su huella en el nombre');
+    contiene(cabeceras, '/lector.*\n  Cache-Control: public, max-age=31536000, immutable', 'el lector de QR propio también lleva huella y se guarda');
+    igual(fs.readdirSync(carpeta).filter(n => /^lector\.[0-9a-f]{12}\.js$/.test(n)).length, 1, 'un solo lector de QR, con su huella en el nombre');
+    contiene(fs.readFileSync(path.join(carpeta, 'terceros', 'LICENCIA-jsQR.txt'), 'utf8'), 'Apache License', 'y viaja con su licencia');
+    igual(/lector\./.test(fs.readFileSync(path.join(carpeta, 'sw.js'), 'utf8')), false, 'no se guarda de antemano: lo baja solo el equipo que no trae lector');
     contiene(cabeceras, "connect-src 'self' https://", 'la aplicación solo puede hablar con su propio servidor de datos');
     contiene(fs.readFileSync(path.join(carpeta, 'robots.txt'), 'utf8'), 'Disallow: /', 'robots.txt cierra el sitio a buscadores');
     contiene(fs.readFileSync(path.join(carpeta, 'sw.js'), 'utf8'), "const VERSION = '", 'el service worker lleva su versión');

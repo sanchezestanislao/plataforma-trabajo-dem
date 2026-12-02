@@ -97,6 +97,8 @@ CABECERAS = """/*
   Cache-Control: public, max-age=31536000, immutable
 /qr.*
   Cache-Control: public, max-age=31536000, immutable
+/lector.*
+  Cache-Control: public, max-age=31536000, immutable
 /tema.*
   Cache-Control: public, max-age=31536000, immutable
 """
@@ -142,7 +144,7 @@ def armar_sitio():
     servidor = json.loads((raiz / "supabase" / "config.json").read_text(encoding="utf-8"))
     assert servidor["url"].startswith("https://") and servidor["clave"].startswith("sb_publishable_"), "config.json: solo la llave pública"
     (sitio / "iconos").mkdir(parents=True, exist_ok=True)
-    for viejo in list(sitio.glob("app.*.js")) + list(sitio.glob("qr.*.js")) + list(sitio.glob("tema.*.js")):
+    for viejo in list(sitio.glob("app.*.js")) + list(sitio.glob("qr.*.js")) + list(sitio.glob("lector.*.js")) + list(sitio.glob("tema.*.js")):
         viejo.unlink()
 
     # La apariencia elegida se aplica antes de dibujar. Va en un archivo aparte porque el sitio no admite código dentro de la página.
@@ -155,7 +157,15 @@ def armar_sitio():
     nombre_qr = "qr." + huella(qr) + ".js"
     (sitio / nombre_qr).write_text(qr, encoding="utf-8")
 
-    config = {"url": servidor["url"], "clave": servidor["clave"], "qr": nombre_qr}
+    # El lector de QR (jsQR) también va aparte y no se guarda de antemano en el teléfono: lo carga el fichaje solo donde el
+    # navegador no trae uno propio (iPhone, Firefox, computadoras). Su licencia viaja con él.
+    lector = "/*! jsQR 1.4.0, Apache License 2.0: terceros/LICENCIA-jsQR.txt, https://github.com/cozmo/jsQR */\n" + leer("terceros/jsQR.js")
+    nombre_lector = "lector." + huella(lector) + ".js"
+    (sitio / nombre_lector).write_text(lector, encoding="utf-8")
+    (sitio / "terceros").mkdir(exist_ok=True)
+    shutil.copyfile(src / "terceros" / "LICENCIA-jsQR.txt", sitio / "terceros" / "LICENCIA-jsQR.txt")
+
+    config = {"url": servidor["url"], "clave": servidor["clave"], "qr": nombre_qr, "lector": nombre_lector}
     app = "\n".join(["const CONFIG = " + json.dumps(config) + ";", leer("logica.js"), leer("planilla.js"), leer("real.js"), leer("vistas.js"), leer("sitio.js")])
     nombre_app = "app." + huella(app) + ".js"
     (sitio / nombre_app).write_text(app, encoding="utf-8")
