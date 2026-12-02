@@ -132,40 +132,90 @@ function contiene(real, parte, nombre) {
     igual(await page.evaluate(async () => { const c = await caches.open((await caches.keys())[0]); return [!!(await c.match('/app.000000000000.js')), !!(await c.match('/?prueba=1'))]; }), [false, false],
       'el teléfono no guarda una página en lugar de un archivo de la aplicación');
     contiene(fs.readFileSync(path.join(carpeta, 'sw.js'), 'utf8'), "if (!sirve(u, r)) throw new Error", 'al instalarse, si un archivo no llega bien, sigue la versión anterior');
+    /* El reloj del teléfono va con el del servidor de pruebas, como en la realidad. */
+    const alinear = () => page.clock.setSystemTime(new Date(Date.now() + srv.M.desfase));
+    await alinear();
     await page.waitForSelector('form[data-form="ingreso"]');
     await page.fill('#in-dni', '30111222');
     await page.fill('#in-clave', 'marta-2026');
     await page.click('#btn-ingresar');
     await page.waitForSelector('.cabecera-app h1');
     igual((await page.textContent('.cabecera-app h1')).trim(), 'Hola, Marta', 'con conexión, entra a su jornada');
+    igual(await page.evaluate(() => JSON.parse(localStorage.getItem('plataforma-guardado')).o.yo.nombre), 'Marta', 'y el teléfono guarda su día, para poder abrir sin señal');
     await ctx.setOffline(true);
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('#btn-reintentar');
-    igual((await page.textContent('.acceso h1')).trim(), 'Sin conexión', 'sin conexión la aplicación abre igual y explica qué pasa, en lugar de la página de error del navegador');
+    await page.waitForSelector('.cabecera-app h1');
+    igual([(await page.textContent('.cabecera-app h1')).trim(), await page.isVisible('#estado-red')], ['Hola, Marta', true], 'sin conexión la aplicación abre igual, con su día guardado en el teléfono y el cartel de sin conexión');
+    contiene(await page.textContent('#estado-red'), 'Si fichás, queda guardado en el teléfono y se manda solo cuando vuelva la señal.', 'que le explica que puede fichar igual');
     igual(await page.evaluate(() => document.fonts.ready.then(() => document.fonts.check('800 20px Overpass'))), true, 'con su tipografía');
     igual(await page.evaluate(() => !!localStorage.getItem('plataforma-sesion')), true, 'y sin perder la sesión');
     await page.screenshot({ path: path.join(salida, 'sin-conexion.png') });
     await ctx.setOffline(false);
-    await page.waitForSelector('.cabecera-app h1');
+    await page.waitForFunction(() => document.getElementById('estado-red').hidden);
     igual((await page.textContent('.cabecera-app h1')).trim(), 'Hola, Marta', 'cuando el teléfono recupera la señal sigue sola donde estaba, sin pedir la clave');
     srv.M.caido = 503;
     await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.cabecera-app h1');
+    igual(await page.isVisible('#estado-red'), true, 'si el que no responde es el servidor de datos, también abre con lo guardado en lugar de pedir la clave de nuevo');
+    srv.M.caido = false;
+    await page.evaluate(() => refrescar(true));
+    igual(await page.isVisible('#estado-red'), false, 'y apenas responde sigue con los datos del servidor');
+    /* Sin nada guardado (por ejemplo, alguien de supervisión), explica que no hay conexión. */
+    await page.evaluate(() => localStorage.removeItem('plataforma-guardado'));
+    await ctx.setOffline(true);
+    await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('#btn-reintentar');
-    igual((await page.textContent('.acceso h1')).trim(), 'Sin conexión', 'si el que no responde es el servidor de datos, también lo explica en lugar de pedir la clave de nuevo');
+    igual((await page.textContent('.acceso h1')).trim(), 'Sin conexión', 'sin nada guardado en el teléfono, explica qué pasa en lugar de mostrar la página de error del navegador');
+    await ctx.setOffline(false);
+    await page.waitForSelector('.cabecera-app h1');
+    igual((await page.textContent('.cabecera-app h1')).trim(), 'Hola, Marta', 'y al volver la señal sigue sola, sin pedir la clave');
+    await page.evaluate(() => localStorage.removeItem('plataforma-guardado'));
+    srv.M.caido = 503;
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('#btn-reintentar');
+    igual((await page.textContent('.acceso h1')).trim(), 'Sin conexión', 'lo mismo si el que no responde es el servidor de datos');
     srv.M.caido = false;
     await page.click('#btn-reintentar');
     await page.waitForSelector('.cabecera-app h1');
     igual((await page.textContent('.cabecera-app h1')).trim(), 'Hola, Marta', 'y Reintentar la trae de vuelta');
+
+    /* El lunes, sin señal desde que abre: el día se arma en el teléfono, ficha con el código de la pantalla y la entrada
+       se manda sola al volver la señal. */
+    await ctx.setOffline(true);
+    srv.reloj('2026-11-30', '08:03');
+    await alinear();
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('#btn-entrada');
+    contiene(await page.textContent('.cabecera-app'), 'Lunes 30 de noviembre', 'sin señal, el teléfono arma el día de hoy con lo que tenía guardado');
+    await page.click('#btn-entrada');
+    await page.waitForSelector('#fichaje-codigo');
+    await page.fill('#fichaje-codigo', srv.codigo(srv.M.sedes[0].id));
+    await page.click('#btn-codigo');
+    await page.waitForFunction(() => /quedó guardada/.test(document.getElementById('aviso').textContent));
+    igual((await page.textContent('#aviso')).trim(), 'Sin señal: tu entrada de las 08:03 quedó guardada en el teléfono. Se manda sola cuando vuelva la conexión.', 'ficha igual: la entrada queda guardada en el teléfono');
+    const guardada = await page.evaluate(() => JSON.parse(localStorage.getItem('plataforma-fichajes'))[0]);
+    igual([guardada.jornada, guardada.f, guardada.tipo, guardada.via], [null, '2026-11-30', 'entrada', 'codigo'], 'con su día, porque el turno de hoy lo armó el teléfono');
+    contiene(await page.textContent('#fichajes-guardados'), 'Tenés un fichaje guardado en el teléfono.', 'y su día lo dice');
+    await page.screenshot({ path: path.join(salida, 'fichaje-sin-senal.png') });
+    await page.evaluate(() => { const a = document.getElementById('aviso'); a.textContent = ''; a.classList.remove('visible'); });
+    await ctx.setOffline(false);
+    await page.waitForFunction(() => /Volvió la señal/.test(document.getElementById('aviso').textContent));
+    const diferida = srv.M.marcas.find(m => m.diferida);
+    const turnoLunes = srv.M.jornadas.find(j => j.persona_id === marta.id && j.f === '2026-11-30');
+    igual([diferida.tipo, diferida.codigo_ok, Math.abs(diferida.desfase_s) <= 5, diferida.jornada_id === turnoLunes.id, Math.abs(turnoLunes.entrada - diferida.momento) < 1, turnoLunes.metodo_in],
+      ['entrada', true, true, true, true, 'codigo'], 'al volver la señal llega al servidor, que encuentra el turno, comprueba el código de esa hora y guarda la entrada');
+    igual([await page.locator('#fichajes-guardados').count(), await page.evaluate(() => localStorage.getItem('plataforma-fichajes'))], [0, null], 'y en el teléfono ya no queda nada esperando');
+
     const fondo = pg => pg.evaluate(() => getComputedStyle(document.body).backgroundColor);
     await page.click('#btn-configuracion');
     await page.waitForSelector('.config');
     await page.check('#tema-oscuro');
     await ctx.setOffline(true);
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('#btn-reintentar');
+    await page.waitForSelector('.config');
     igual([await fondo(page), await page.evaluate(() => document.documentElement.getAttribute('data-tema'))], ['rgb(14, 19, 29)', 'oscuro'], 'sin conexión abre con la apariencia elegida en el teléfono');
     await ctx.setOffline(false);
-    await page.waitForSelector('.config');
+    await page.waitForFunction(() => document.getElementById('estado-red').hidden);
     igual(await page.isChecked('#tema-oscuro'), true, 'y al volver la señal sigue en Configuración, donde estaba');
     await page.check('#tema-claro');
     igual([await fondo(page), await page.evaluate(() => localStorage.getItem('plataforma-tema'))], ['rgb(238, 241, 246)', null], 'vuelve a claro');

@@ -54,7 +54,7 @@ Muestra la dirección para abrir y un código de primera configuración de prueb
 
 La base tiene su propia prueba, `supabase/pruebas/base.sql`: un solo bloque que crea datos, recorre los casos y
 deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql`, `supervision.sql`,
-`administracion.sql`, `pedidos.sql`, `comunicados.sql`, `avisos.sql` y `fotos.sql` sirven con la base en uso.
+`administracion.sql`, `pedidos.sql`, `comunicados.sql`, `avisos.sql`, `fotos.sql` y `diferido.sql` sirven con la base en uso.
 
 ## Cómo se publica
 
@@ -140,6 +140,14 @@ En Supervisión, Seguimiento, **Comunicados**: un mensaje para todo el personal 
 ahí lo ve arriba de su día, en el teléfono, hasta que toca «Entendido», y lo puede volver a leer en Novedades. Quien lo
 mandó ve quién lo leyó y quién falta. Si hubo un error, se retira: deja de verse para quien no lo leyó.
 
+## Fichar sin señal
+
+En un sótano o una sede sin señal, la aplicación abre igual con el día de la persona (lo último que bajó con conexión) y
+deja fichar con el código o el QR de la sede. La marca queda guardada en el teléfono con su hora y se manda sola cuando
+vuelve la señal. El servidor la comprueba como si fuera en el momento: el código tiene que ser el que mostraba la
+pantalla a esa hora. Lo que no se puede comprobar (un código equivocado, el reloj del teléfono corrido, lejos de la sede)
+no se pierde: va a «Fichajes para revisar» de supervisión, con el motivo. Lo guardado hace más de tres días ya no entra.
+
 ## Novedades con fotos y lector de QR
 
 - Al mandar una novedad se pueden sumar hasta 3 fotos, sacadas en el momento o elegidas de la galería. El teléfono las
@@ -220,7 +228,6 @@ y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerat
 
 ## Qué falta
 
-- Fichaje sin conexión: hoy, sin señal, la persona pide el fichaje asistido a su supervisor.
 - Preliquidación de meses anteriores al último cerrado.
 - Definiciones del negocio: liquidación de lo fijo según convenio, valor de la hora extra, descuento por inasistencia
   y pago del traslado entre sedes. Y confirmar las reglas de la preliquidación que hoy están en uso.

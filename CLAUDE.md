@@ -22,8 +22,9 @@ que usa la aplicación, no por el código.
   cargadas a mano, clave provisoria e historial), `supabase/pruebas/administracion.sql` (registro, copia y alta desde una
   planilla), `supabase/pruebas/pedidos.sql` (pedidos de días y regla del presentismo), `supabase/pruebas/comunicados.sql`
   (comunicados y la copia con pedidos y comunicados), `supabase/pruebas/avisos.sql` (qué avisos al teléfono se preparan,
-  para quién, y cómo queda cada uno) y `supabase/pruebas/fotos.sql` (fotos en las novedades: límites y quién las ve) sí
-  sirven con la base en uso: crean sus personas de prueba dentro de la misma transacción.
+  para quién, y cómo queda cada uno), `supabase/pruebas/fotos.sql` (fotos en las novedades: límites y quién las ve) y
+  `supabase/pruebas/diferido.sql` (fichajes guardados sin señal) sí sirven con la base en uso: crean sus personas de
+  prueba dentro de la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
@@ -71,8 +72,9 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   función genera otras cuando vuelve a arrancar; cada equipo lo nota al entrar (`mismaClaveAvisos`) y la persona vuelve
   a activar los avisos.
 - El estado que recibe cada persona lo arma `dem.estado_de`. Lo que se le suma va en `dem.estado_mas`, que desde 018
-  solo junta funciones: `dem.estado_pedidos_comunicados` (016 y 017) y `dem.estado_avisos` (018). Lo que se agregue de
-  ahora en más va en una función nueva que `dem.estado_mas` sume, sin copiar `dem.estado_de` entera.
+  solo junta funciones: `dem.estado_pedidos_comunicados` (016 y 017), `dem.estado_avisos` (018) y
+  `dem.estado_diferidas` (020). Lo que se agregue de ahora en más va en una función nueva que `dem.estado_mas` sume, sin
+  copiar `dem.estado_de` entera.
 - Supervisión (014): `sup_horas` carga horas a mano y guarda en `dem.bitacora.antes` cómo estaba el turno, para que
   `sup_deshacer` lo devuelva; `sup_restablecer` da una clave provisoria y guarda en `dem.personas.clave_provisoria` cómo
   quedó guardada, así `clave_cambiada` sabe si la persona la cambió; `sup_historial` manda los turnos y novedades de una
@@ -108,6 +110,23 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   administración. En `src/real.js`, `achicarFoto` (1280 px de lado, JPEG, sin los datos de la cámara), `R.novFotos` (las
   elegidas, en memoria y nunca en el teléfono), `fotosFormHtml`, `fotosNovedadHtml` y `verFotos`. La copia en Excel no
   lleva las fotos: quedan en la base y en sus copias diarias.
+- Fichar sin señal (020). En el teléfono: `plataforma-guardado` es lo último que mandó el servidor de la propia persona
+  (`guardarParaSinSenal`, solo sus datos y solo si ficha: colaborador o supervisión y administración con asignación); se
+  borra al salir. Si al abrir no hay conexión, `abrirSinSenal` arranca con eso (`S.sinSenal`, solo la vista del
+  colaborador), `completarSinSenal` agrega los turnos de ayer y hoy que faltan según sus asignaciones (con número
+  `sin-<asignación>-<día>`) y `cerrarVencidas` (`src/logica.js`) los cierra como el servidor. Si al fichar no hay señal (o
+  el servidor no contesta), `guardarSinSenal` deja la marca en `plataforma-fichajes` con un `uid`, la hora del teléfono
+  y, si el teléfono no conocía el turno, su asignación y su día; se ve en el día (`aplicarFichajesGuardados`,
+  `guardadosHtml`) y `mandarFichajesGuardados` la manda en orden al volver la señal, al abrir y en cada latido. Lo que el
+  servidor rechaza queda a la vista en el día (`S.ui.fallasGuardados`). Los fichajes sin mandar sobreviven a salir de la
+  aplicación (son de quien los hizo, `quien`) y duran tres días. En la base: `fichar_diferido` corrige la hora por lo
+  que estaba corrido el reloj del teléfono al mandarla (`enviado`), comprueba el código de esa hora (pantalla), el del QR
+  impreso o la ubicación, vuelve a abrir un turno cerrado como inasistencia y no repite lo que ya estaba (`uid`, o la
+  entrada o salida ya cargadas). `dem.marcas` suma `diferida`, `uid`, `codigo_ok` y `desfase_s`; `dem.telefono_de` es el
+  teléfono, como en `fichar`. A supervisión y administración, `dem.estado_diferidas` les manda en `diferidas` las que hay
+  que revisar (código que no era el de esa hora, reloj corrido más de 2 minutos, lejos u otro teléfono); `unirMarcas` las
+  suma a `S.marcas` y `marcaRenglon` dice por qué. Límite conocido: con QR impreso o solo ubicación, la hora es la del
+  reloj del teléfono, y uno atrasado a propósito y vuelto a poner antes de recuperar la señal no se nota.
 - La vista de supervisión (`vistaSupervisor`): arriba lo urgente por sede (`urgenteHtml`: quién no llegó y los fichajes
   para revisar), después los pedidos de días, el equipo de hoy por sede y «Seguimiento». Las secciones que se pliegan
   salen de `plegable()`: en pantallas de más de 900 px arrancan abiertas y en el teléfono plegadas, y lo que cada persona
@@ -132,6 +151,8 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `pruebas/servidor-falso.js`: copia de trabajo de las funciones de la base, con los datos en memoria. Si cambia una
   función en `supabase/migraciones/`, se cambia también ahí. Ahí `M.pedidos` es el registro de llamadas al servidor; los
   pedidos de días están en `M.pedidosDias`. Los avisos al teléfono no salen de ahí: se guardan en `M.notificaciones`.
+  Su reloj es el de la computadora corrido (`srv.reloj`); para fichar sin señal, las pruebas ponen el del teléfono igual
+  con `page.clock.setSystemTime`, y `srv.codigoEn(sede, momento)` da el código de la pantalla en otro momento.
 - `sitio/` es salida de `armar.py`: no se edita a mano.
 - Los horarios de los turnos se guardan en minutos desde las 00:00 del día en que empieza el tramo. Un turno de noche
   termina pasado el minuto 1440 y pertenece al día en que empezó. Las marcas reales se guardan como instantes y se
@@ -183,6 +204,12 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
   de vuelta a la aplicación con el fichaje listo.
 - Fotos en las novedades: hasta 3 por novedad, sacadas en el momento o elegidas de la galería. Se achican en el teléfono
   antes de mandarlas y se pueden quitar antes de enviar. Las ven quien mandó la novedad, supervisión y administración.
+- Fichar sin señal: sin conexión la aplicación abre igual con el día de la persona y deja fichar con el código o el QR de
+  la sede (o la ubicación, donde ficha así). La marca queda guardada en el teléfono con su hora y se manda sola cuando
+  vuelve la señal; el servidor la comprueba como si fuera en el momento. Lo que no puede comprobar (un código que no era el
+  de esa hora, el reloj del teléfono corrido, lejos de la sede, otro teléfono) va a «Fichajes para revisar», guardado sin
+  señal y con el motivo. Si el turno se había cerrado como inasistencia, la entrada lo vuelve a abrir. Lo guardado hace
+  más de tres días ya no entra: lo carga supervisión.
 - Un turno sin entrada pasa a inasistencia cuando termina. Con entrada y sin salida, el sistema lo cierra solo seis
   horas después del fin del turno y la persona declara a qué hora terminó.
 - El valor de una asignación nueva no trae números de ejemplo: se propone el último cargado para esa modalidad.
@@ -285,7 +312,6 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 
 ## Pendiente
 
-- Fichaje sin conexión.
 - La preliquidación llega hasta el último mes cerrado: el servidor manda los turnos desde el primer día del mes
   anterior. Para ver meses más viejos hace falta pedirlos aparte. La planilla va sin comprimir.
 - Supervisión recibe todos los turnos del mes en cada actualización: cuando haya mucho personal conviene mandar solo

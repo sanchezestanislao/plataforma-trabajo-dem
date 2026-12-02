@@ -1345,6 +1345,95 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     const pest = leerPlanilla(fs.readFileSync(await est.path())), hest = pest.hojas['Novedades del mes'];
     igual([est.suggestedFilename(), Object.values(hest.celdas).indexOf('30111222') >= 0], ['novedades-estudio-' + srv.hoy().slice(0, 7) + '.xlsx', true], 'las novedades para el estudio llevan el DNI de cada persona');
 
+    /* ---------- Fichar sin señal ---------- */
+    /* En el teléfono registrado de Marta, con el reloj del teléfono igual al del servidor de pruebas, como en la realidad. */
+    const alinear = page => page.clock.setSystemTime(new Date(Date.now() + srv.M.desfase));
+    const en = (hhmm, f) => Date.parse(f + 'T' + hhmm + ':00-03:00');
+    /* Minutos desde el comienzo del día, redondeados: el reloj del teléfono y el del servidor de pruebas difieren en milisegundos. */
+    const minutos = (ms, f) => Math.round((ms - en('00:00', f)) / 60000);
+    await aLas('07:58', '2026-12-02');
+    await alinear(marta2);
+    await marta2.reload({ waitUntil: 'load' });
+    await marta2.waitForSelector('#btn-entrada');
+    igual(await marta2.evaluate(() => { const g = JSON.parse(localStorage.getItem('plataforma-guardado')).o; return g.jornadas.length > 0 && g.jornadas.every(j => j.c === S.yo.id) && !('bitacora' in g) && !('marcas' in g); }), true,
+      'el teléfono guarda el día de Marta para poder abrir sin señal, solo con lo suyo');
+    await marta2.context().setOffline(true);
+    await marta2.click('#btn-entrada');
+    await marta2.waitForSelector('#fichaje-codigo');
+    await marta2.fill('#fichaje-codigo', srv.codigo(centro));
+    await borrarAviso(marta2);
+    await marta2.click('#btn-codigo');
+    igual(await aviso(marta2), 'Sin señal: tu entrada de las 07:58 quedó guardada en el teléfono. Se manda sola cuando vuelva la conexión.', 'sin señal, ficha con el código de la pantalla y la entrada queda guardada en el teléfono, con su hora');
+    igual([srv.M.marcas.filter(x => x.diferida).length, await marta2.evaluate(() => JSON.parse(localStorage.getItem('plataforma-fichajes')).length)], [0, 1], 'que todavía no llegó al servidor');
+    contiene(await txt(marta2, '#fichajes-guardados'), 'Tenés un fichaje guardado en el teléfono. Se manda solo cuando vuelva la señal.', 'su día dice que hay un fichaje esperando señal');
+    contiene(await txt(marta2, '#estado-red'), 'Si fichás, queda guardado en el teléfono', 'y el cartel de sin conexión, que puede fichar igual');
+    contiene(await txt(marta2, '#pantalla'), 'Llevás', 'la jornada ya se ve en curso');
+    await cap(marta2, '38-fichaje-sin-senal');
+    await borrarAviso(marta2);
+    await marta2.context().setOffline(false);
+    igual(await aviso(marta2), 'Volvió la señal: se mandó el fichaje que estaba guardado en el teléfono.', 'al volver la señal, se manda solo');
+    let dif = srv.M.marcas[srv.M.marcas.length - 1];
+    igual([dif.diferida, dif.tipo, dif.via, dif.codigo_ok, Math.abs(dif.desfase_s) <= 5, minutos(dif.momento, '2026-12-02'), dif.dispositivo], [true, 'entrada', 'codigo', true, true, 478, 'registrado'],
+      'el servidor la guarda con la hora en que se fichó, comprueba el código de esa hora y que es su teléfono');
+    igual([await marta2.locator('#fichajes-guardados').count(), await marta2.evaluate(() => localStorage.getItem('plataforma-fichajes'))], [0, null], 'y en el teléfono ya no queda nada esperando');
+
+    await aLas('15:02', '2026-12-02');
+    await alinear(marta2);
+    await marta2.context().setOffline(true);
+    await marta2.evaluate(() => { ponerReloj(); render(); });
+    await marta2.click('#btn-abrir-cierre');
+    await marta2.check('#cierre-ok');
+    await marta2.click('#btn-cerrar');
+    await marta2.waitForSelector('#fichaje-codigo');
+    await marta2.fill('#fichaje-codigo', '000000');
+    await borrarAviso(marta2);
+    await marta2.click('#btn-codigo');
+    igual(await aviso(marta2), 'Sin señal: tu salida quedó guardada en el teléfono. Se manda sola cuando vuelva la conexión.', 'la salida también se guarda sin señal, aunque el código no se pueda comprobar en el momento');
+    await marta2.waitForSelector('.cierre-ok');
+    igual(await txt(marta2, '.cierre-ok h2'), 'Muy bien, Marta', 'y el cierre de la jornada se ve como siempre');
+    await borrarAviso(marta2);
+    await marta2.context().setOffline(false);
+    igual(await aviso(marta2), 'Volvió la señal: se mandó el fichaje que estaba guardado en el teléfono.', 'con señal, la salida se manda sola');
+    dif = srv.M.marcas[srv.M.marcas.length - 1];
+    igual([dif.tipo, dif.codigo_ok, turnoDe('Marta', '2026-12-02').cerrada, turnoDe('Marta', '2026-12-02').conf], ['salida', false, true, true], 'el servidor cierra el turno con sus horas confirmadas, pero el código no era el de esa hora');
+    await titular.evaluate(() => { location.hash = '#supervisor'; return refrescar(true); });
+    const sinSenal = titular.locator('.marca-revisar', { hasText: 'guardado sin señal' });
+    await sinSenal.waitFor();
+    igual(await sinSenal.locator('.sub').textContent(), 'Fichaje para revisar. Salida del miércoles 2 de diciembre a las 15:02: guardado sin señal, con un código que no era el de esa hora.', 'supervisión lo ve para revisar, con el motivo');
+    contiene(await sinSenal.textContent(), 'Marta Giménez', 'y de quién es');
+    await cap(titular, '39-revisar-sin-senal');
+    await pulsar(titular, sinSenal.locator('button', { hasText: 'Dar por bueno' }));
+    igual(dif.revisada, true, 'y lo da por bueno');
+
+    /* Lo que el servidor comprueba de un fichaje guardado sin señal. */
+    const diferir = p => marta2.evaluate(x => llamar('fichar_diferido', { p: Object.assign({ uid: crypto.randomUUID(), dispositivo: telefonoId(), equipo: 'Android, Chrome', via: 'codigo', lat: -32.8895, lon: -68.8458, precision: 12, enviado: Date.now() }, x) })
+      .then(r => [r.ok, r.error || '', !!r.repetida, !!r.yaEstaba, !!r.revisar]), p);
+    await aLas('16:00', '2026-12-03');
+    await alinear(marta2);
+    await marta2.evaluate(() => refrescar(true));
+    const jueves = () => turnoDe('Marta', '2026-12-03');
+    igual([jueves().cerrada, jueves().entrada], [true, null], 'el jueves, sin señal durante todo el turno, el servidor lo cierra como inasistencia');
+    igual(await diferir({ jornada: String(jueves().id), tipo: 'entrada', codigo: srv.codigoEn(centro, en('07:59', '2026-12-03')), momento: en('07:59', '2026-12-03') }), [true, '', false, false, false],
+      'al volver la señal llega la entrada guardada, con el código de esa hora');
+    igual(await diferir({ jornada: String(jueves().id), tipo: 'salida', codigo: srv.codigoEn(centro, en('15:01', '2026-12-03')), momento: en('15:01', '2026-12-03'), datos: { conf: true } }), [true, '', false, false, false], 'y la salida');
+    igual([jueves().cerrada, minutos(jueves().entrada, '2026-12-03'), minutos(jueves().salida, '2026-12-03'), jueves().conf], [true, 479, 901, true], 'el turno deja de ser inasistencia y queda con sus horas');
+    igual(await marta2.evaluate(() => ev(S, S.jornadas.find(j => j.f === '2026-12-03' && j.c === S.yo.id)).estado), 'verde', 'y en su día se ve cumplido');
+    const ultima = srv.M.marcas[srv.M.marcas.length - 1];
+    igual(await diferir({ uid: ultima.uid, jornada: String(jueves().id), tipo: 'salida', codigo: '111111', momento: en('15:01', '2026-12-03') }), [true, '', true, false, false], 'si el teléfono manda dos veces el mismo fichaje, queda uno solo');
+    igual(await diferir({ jornada: String(jueves().id), tipo: 'entrada', codigo: '111111', momento: en('08:30', '2026-12-03') }), [true, '', false, true, false], 'y si la entrada ya estaba, no se repite');
+    await aLas('08:05', '2026-12-04');
+    await alinear(marta2);
+    await marta2.evaluate(() => refrescar(true));
+    const adelanta = 10 * 60000;
+    igual(await diferir({ jornada: String(turnoDe('Marta', '2026-12-04').id), tipo: 'entrada', codigo: srv.codigo(centro), momento: srv.ahora() + adelanta, enviado: srv.ahora() + adelanta }),
+      [true, '', false, false, true], 'con el reloj del teléfono adelantado, el fichaje entra pero queda para revisar');
+    dif = srv.M.marcas[srv.M.marcas.length - 1];
+    igual([minutos(dif.momento, '2026-12-04'), Math.abs(dif.desfase_s - 600) <= 2, dif.codigo_ok], [485, true, true], 'el servidor corrige la hora con lo que adelantaba el reloj y comprueba el código de la hora real');
+    await titular.evaluate(() => refrescar(true));
+    contiene(await titular.locator('.marca-revisar', { hasText: 'reloj' }).textContent(), 'guardado sin señal, con el reloj del teléfono corrido 10 min', 'supervisión ve por qué');
+    igual(await diferir({ jornada: String(turnoDe('Marta', '2026-12-04').id), tipo: 'salida', codigo: '123456', momento: srv.ahora() - 4 * 86400000 }),
+      [false, 'Ese fichaje quedó guardado en el teléfono hace más de tres días. Pedile a tu supervisor que cargue las horas.', false, false, false], 'lo guardado hace más de tres días ya no entra: lo carga supervisión');
+
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   } finally {
     await browser.close();

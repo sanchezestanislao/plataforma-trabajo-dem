@@ -195,6 +195,13 @@ function crear(opciones) {
         .sort((a, b) => b.id - a.id)
         .map(m => Object.assign({ id: String(m.id), j: String(m.jornada_id), c: String(m.persona_id), sede: String(jornada(m.jornada_id).sede_id), tipo: m.tipo, geo: m.geo,
           dist: m.distancia_m == null ? null : Math.round(m.distancia_m), tel: m.dispositivo, con: m.comparte_con == null ? null : String(m.comparte_con) }, cuando(m.momento)));
+      /* dem.estado_diferidas (020): las guardadas sin señal que hay que revisar, con lo que no se pudo comprobar. */
+      e.diferidas = M.marcas.filter(m => m.diferida && !m.revisada && !m.anulada && m.momento >= t - 21 * 86400000 &&
+          (m.codigo_ok === false || Math.abs(m.desfase_s || 0) > 120 || m.geo === 'lejos' || m.dispositivo === 'otro' || m.dispositivo === 'compartido'))
+        .sort((a, b) => b.id - a.id)
+        .map(m => Object.assign({ id: String(m.id), j: String(m.jornada_id), c: String(m.persona_id), sede: String(jornada(m.jornada_id).sede_id), tipo: m.tipo, geo: m.geo,
+          dist: m.distancia_m == null ? null : Math.round(m.distancia_m), tel: m.dispositivo, con: m.comparte_con == null ? null : String(m.comparte_con),
+          dif: true, cod: m.codigo_ok, reloj: m.desfase_s }, cuando(m.momento)));
     } else { e.bitacora = []; e.avisos = []; e.marcas = []; }
     /* Lo que suma dem.estado_mas: la regla del presentismo que le toca, sin el monto, y los pedidos de días. */
     const su = M.config.sueldos || {};
@@ -272,6 +279,100 @@ function crear(opciones) {
     return conEstado(r);
   };
 
+  /* El teléfono con el que se ficha (dem.telefono_de): el suyo, otro de la persona o uno que usa otra persona. */
+  function telefonoDe(r, dispositivo, equipo, t) {
+    let tel = 'sin_dato', disp = null, comparte = null;
+    if (typeof dispositivo === 'string' && dispositivo.length >= 16 && dispositivo.length <= 80) {
+      const h = huella(dispositivo);
+      disp = M.dispositivos.find(d => d.persona_id === r.id && d.huella === h) || null;
+      if (disp) {
+        if (disp.estado === 'bloqueado') error('Este teléfono no está habilitado para fichar. Hablá con tu supervisor.');
+        disp.visto = Math.max(disp.visto, t);
+        tel = disp.estado === 'registrado' ? 'registrado' : 'otro';
+      } else {
+        const primero = !M.dispositivos.some(d => d.persona_id === r.id);
+        disp = { id: nuevoId(), persona_id: r.id, huella: h, nombre: texto(equipo).slice(0, 80), estado: primero ? 'registrado' : 'otro', alta: t, visto: t };
+        M.dispositivos.push(disp);
+        tel = primero ? 'nuevo' : 'otro';
+      }
+      const otro = M.dispositivos.filter(d => d.huella === h && d.persona_id !== r.id && d.visto > t - 30 * 86400000).sort((x, y) => y.visto - x.visto)[0];
+      if (otro) { comparte = otro.persona_id; tel = 'compartido'; }
+    }
+    return { tel: tel, disp: disp, comparte: comparte };
+  }
+  /* Datos de la salida (conf y decl), como en fichar. `hasta` es la hora de la salida. */
+  function datosSalida(j, d, hasta) {
+    let conf = false, decl = null;
+    if (d && typeof d === 'object' && !Array.isArray(d)) {
+      conf = d.conf === true;
+      if (d.decl && typeof d.decl === 'object') {
+        if (['extra', 'olvido', 'otras'].indexOf(d.decl.tipo) < 0) error('Elegí qué pasó con tus horas.');
+        let hora = /^[0-9]{1,4}$/.test(texto(d.decl.hora)) ? Number(d.decl.hora) : null;
+        if (d.decl.tipo === 'olvido') { if (hora == null || hora <= rel(j.entrada, j.f) || hora > rel(hasta, j.f)) error('La hora tiene que estar entre tu entrada y la salida.'); } else hora = null;
+        decl = { tipo: d.decl.tipo, hora: hora, texto: texto(d.decl.texto).slice(0, 200) };
+        conf = false;
+      }
+    }
+    return { conf: conf, decl: decl };
+  }
+  /* Fichar sin señal (020): la marca que el teléfono guardó, con su hora corregida por lo que estaba corrido su reloj al
+     mandarla. Lo que no se puede comprobar queda para revisar. */
+  F.fichar_diferido = (uid, a) => {
+    const r = yo(uid), p = a.p || {}, t = ahora(), tipo = p.tipo, cod = texto(p.codigo).replace(/[^0-9A-Za-z]/g, '');
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(texto(p.uid)) || (tipo !== 'entrada' && tipo !== 'salida') ||
+      !/^[0-9]{10,15}$/.test(texto(p.momento)) || !/^[0-9]{10,15}$/.test(texto(p.enviado))) error('No se entendió el pedido.');
+    const id = p.uid.toLowerCase();
+    if (M.marcas.some(m => m.uid === id)) return conEstado(r, { repetida: true });
+    const desfase = Number(p.enviado) - t, momento = Number(p.momento) - desfase;
+    if (momento > t + 60000) error('La hora de ese fichaje es posterior a ahora.');
+    if (momento < t - 3 * 86400000) error('Ese fichaje quedó guardado en el teléfono hace más de tres días. Pedile a tu supervisor que cargue las horas.');
+    asegurar(true);
+    let j = null;
+    if (/^[0-9]{1,18}$/.test(texto(p.jornada))) j = jornada(Number(p.jornada));
+    else if (/^[0-9]{1,9}$/.test(texto(p.asig)) && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(texto(p.f))) j = M.jornadas.find(x => x.asignacion_id === Number(p.asig) && x.f === p.f && x.persona_id === r.id) || null;
+    if (!j || j.persona_id !== r.id) error('No encontramos ese turno.');
+    if (j.justif != null) error('Ese turno figura justificado: no hace falta fichar.');
+    if (tipo === 'entrada' && j.entrada != null) return conEstado(r, { yaEstaba: true });
+    if (tipo === 'salida') {
+      if (j.entrada == null) error('Primero tiene que estar registrada la entrada.');
+      if (j.salida != null || j.decl != null || j.rev != null || j.metodo_out === 'declarada') return conEstado(r, { yaEstaba: true });
+    }
+    if (tipo === 'entrada' && (momento < instante(j.f, j.ti - 180) || momento > instante(j.f, j.tf))) error('Ese fichaje de entrada no corresponde al horario del turno.');
+    if (tipo === 'salida' && (momento <= j.entrada || momento > instante(j.f, j.tf + 360))) error('Ese fichaje de salida no corresponde al horario del turno.');
+    let lat = typeof p.lat === 'number' ? p.lat : null, lon = typeof p.lon === 'number' ? p.lon : null;
+    if (lat == null || lon == null || lat < -90 || lat > 90 || lon < -180 || lon > 180) { lat = null; lon = null; }
+    const precision = typeof p.precision === 'number' && p.precision >= 0 ? p.precision : null;
+    const s = sede(j.sede_id);
+    let via, ok = null, dist = null, geo;
+    if (s.verificacion === 'pantalla') {
+      via = p.via === 'qr' ? 'qr' : 'codigo';
+      const k = Math.floor(momento / 30000);
+      ok = cod !== '' && [-3, -2, -1, 0, 1, 2, 3].some(i => totp(s.secreto, k + i) === cod);
+    } else if (s.verificacion === 'impreso') {
+      via = 'impreso';
+      ok = cod !== '' && cod.toLowerCase() === s.codigo_fijo;
+    } else {
+      via = 'ubicacion';
+      if (lat == null) error('Para fichar en esta sede hace falta la ubicación, y ese fichaje se guardó sin ella. Pedile a tu supervisor que cargue las horas.');
+    }
+    if (s.lat == null) geo = 'sin_sede';
+    else if (lat == null) geo = 'sin_dato';
+    else {
+      dist = distancia(s.lat, s.lon, lat, lon);
+      geo = dist <= s.radio_m + Math.min(precision || 0, 100) ? 'ok' : dist - (precision || 0) > s.radio_m ? 'lejos' : 'imprecisa';
+    }
+    const { tel, disp, comparte } = telefonoDe(r, p.dispositivo, p.equipo, t);
+    if (tipo === 'entrada') { j.entrada = momento; j.metodo_in = via; j.cerrada = false; j.metodo_out = null; }
+    else {
+      const d = datosSalida(j, p.datos, momento);
+      j.salida = momento; j.metodo_out = via; j.cerrada = true; j.conf = d.conf; j.decl = d.decl;
+    }
+    M.marcas.push({ id: nuevoId(), jornada_id: j.id, persona_id: r.id, tipo: tipo, momento: momento, via: via, lat: lat, lon: lon, precision_m: precision, distancia_m: dist, geo: geo,
+      dispositivo_id: disp ? disp.id : null, dispositivo: tel, comparte_con: comparte, autor_id: r.id, revisada: false, anulada: false,
+      diferida: true, uid: id, codigo_ok: ok, desfase_s: Math.round(desfase / 1000) });
+    const revisar = ok === false || Math.abs(desfase) > 120000 || geo === 'lejos' || tel === 'otro' || tel === 'compartido';
+    return conEstado(r, { tipo: tipo, jornada: String(j.id), hora: rel(momento, j.f), revisar: revisar });
+  };
   F.fichar = (uid, a) => {
     const r = yo(uid), t = ahora(), cod = texto(a.p_codigo).replace(/[^0-9A-Za-z]/g, '');
     if (a.p_tipo !== 'entrada' && a.p_tipo !== 'salida') error('No se entendió el pedido.');
@@ -312,23 +413,7 @@ function crear(opciones) {
     if (s.verificacion === 'ubicacion' && geo === 'lejos') {
       return { ok: false, error: 'Tu teléfono figura a ' + (dist >= 1000 ? (Math.round(dist / 100) / 10).toFixed(1).replace('.', ',') + ' km' : Math.round(dist) + ' m') + ' de la sede. Si estás ahí, pedile el fichaje asistido a tu supervisor.' };
     }
-    let tel = 'sin_dato', disp = null, comparte = null;
-    if (typeof a.p_dispositivo === 'string' && a.p_dispositivo.length >= 16 && a.p_dispositivo.length <= 80) {
-      const h = huella(a.p_dispositivo);
-      disp = M.dispositivos.find(d => d.persona_id === r.id && d.huella === h) || null;
-      if (disp) {
-        if (disp.estado === 'bloqueado') error('Este teléfono no está habilitado para fichar. Hablá con tu supervisor.');
-        disp.visto = t;
-        tel = disp.estado === 'registrado' ? 'registrado' : 'otro';
-      } else {
-        const primero = !M.dispositivos.some(d => d.persona_id === r.id);
-        disp = { id: nuevoId(), persona_id: r.id, huella: h, nombre: texto(a.p_equipo).slice(0, 80), estado: primero ? 'registrado' : 'otro', alta: t, visto: t };
-        M.dispositivos.push(disp);
-        tel = primero ? 'nuevo' : 'otro';
-      }
-      const otro = M.dispositivos.filter(d => d.huella === h && d.persona_id !== r.id && d.visto > t - 30 * 86400000).sort((x, y) => y.visto - x.visto)[0];
-      if (otro) { comparte = otro.persona_id; tel = 'compartido'; }
-    }
+    const { tel, disp, comparte } = telefonoDe(r, a.p_dispositivo, a.p_equipo, t);
     if (a.p_tipo === 'entrada') { j.entrada = t; j.metodo_in = via; }
     else {
       let conf = false, decl = null;
@@ -1085,6 +1170,8 @@ function crear(opciones) {
     /* Deja listo un código de primera configuración, como hace el dueño del sistema antes de entregarlo. */
     instalacion(codigo) { M.config.instalacion_hash = huella(String(codigo).replace(/[^A-Za-z0-9]/g, '').toUpperCase()); M.config.instalacion_vence = Date.now() + 3600000; },
     codigo(sedeId) { return totp(sede(Number(sedeId)).secreto, paso()); },
+    /* El código que mostraba la pantalla de la sede en un momento (milisegundos, con el reloj del servidor de pruebas). */
+    codigoEn(sedeId, momento) { return totp(sede(Number(sedeId)).secreto, Math.floor(momento / 30000)); },
     vencerLlaves() { for (const k of Object.keys(M.llaves)) M.llaves[k].vence = 0; },
     cerrar() { return new Promise(ok => { servidor.closeAllConnections(); servidor.close(() => ok()); }); }
   };

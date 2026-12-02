@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido', 'comunicados', 'destinatarios', 'mandarComunicado', 'leerComunicado', 'retirarComunicado', 'comunicadosPara', 'comunicadosSinLeer', 'faltanLeer', 'paraQuien', 'pedidasAhora', 'tableroSedes', 'alertasTablero', 'cumplimientoSede', 'novedadesEstudio', 'cuantos'];
+const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido', 'comunicados', 'destinatarios', 'mandarComunicado', 'leerComunicado', 'retirarComunicado', 'comunicadosPara', 'comunicadosSinLeer', 'faltanLeer', 'paraQuien', 'pedidasAhora', 'tableroSedes', 'alertasTablero', 'cumplimientoSede', 'novedadesEstudio', 'cuantos', 'cerrarVencidas'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -804,6 +804,20 @@ const DESTINO = 'https://www.google.com/maps/place/Cl%C3%ADnica+del+Pilar+Dalvia
     let roto = '';
     try { await PX.leerFilas(new Uint8Array([0x50, 0x4b, 3, 4, 0, 0])); } catch (e) { roto = e.message; }
     igual(roto, 'El archivo no es una planilla de Excel.', 'un archivo que no es una planilla avisa sin romperse');
+  }
+
+  /* --- Turnos que terminaron, cerrados como en el servidor (sirve para armar el día sin señal) --- */
+  {
+    const T = { hoy: '2026-11-27', ahora: 600, P: P, jornadas: [
+      { id: 'v1', f: '2026-11-27', ti: 480, tf: 540, entrada: null, salida: null, cerrada: false, justif: null },
+      { id: 'v2', f: '2026-11-27', ti: 480, tf: 720, entrada: null, salida: null, cerrada: false, justif: null },
+      { id: 'v3', f: '2026-11-26', ti: 1200, tf: 1500, entrada: 1200, salida: null, cerrada: false, justif: null },
+      { id: 'v4', f: '2026-11-27', ti: 240, tf: 420, entrada: 245, salida: null, cerrada: false, justif: null },
+      { id: 'v5', f: '2026-11-27', ti: 300, tf: 360, entrada: null, salida: null, cerrada: true, justif: 'vacaciones' }
+    ] };
+    L.cerrarVencidas(T);
+    igual(T.jornadas.map(j => [j.id, j.cerrada, j.metodoOut || null]), [['v1', true, null], ['v2', false, null], ['v3', true, 'auto'], ['v4', false, null], ['v5', true, null]],
+      'sin señal, el teléfono cierra los turnos que terminaron como el servidor: sin entrada al terminar, sin salida seis horas después');
   }
 
   const cuenta = {};

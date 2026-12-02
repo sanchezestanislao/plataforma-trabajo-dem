@@ -12,6 +12,10 @@ const API = (function () {
 })();
 const CLAVE_SESION = 'plataforma-sesion';
 const CLAVE_TELEFONO = 'plataforma-telefono';
+/* Para fichar sin señal: lo último que mandó el servidor de la propia persona, para abrir sin conexión, y los fichajes
+   que esperan señal para salir. */
+const CLAVE_GUARDADO = 'plataforma-guardado';
+const CLAVE_FICHAJES = 'plataforma-fichajes';
 const CLAVE_PANTALLA = 'plataforma-pantalla';
 const CLAVE_PANTALLA_DATOS = 'plataforma-pantalla-datos';
 const ROLES = { colaborador: 'Colaborador', supervisor: 'Supervisión', admin: 'Administración' };
@@ -46,7 +50,8 @@ function leerSesion() {
 }
 function guardarSesion(o) {
   /* El vencimiento se cuenta con el reloj de este teléfono, que puede estar mal puesto: por eso no se usa la hora que informa el servidor. */
-  sesion = o ? { access_token: o.access_token, refresh_token: o.refresh_token, expires_at: Math.floor(Date.now() / 1000) + (o.expires_in || 3600) } : null;
+  /* `quien` es la persona de esta sesión: con ella se reconoce lo que quedó guardado en el teléfono para abrir sin señal. */
+  sesion = o ? { access_token: o.access_token, refresh_token: o.refresh_token, expires_at: Math.floor(Date.now() / 1000) + (o.expires_in || 3600), quien: o.quien || (sesion && sesion.quien) || null } : null;
   try {
     if (sesion) localStorage.setItem(CLAVE_SESION, JSON.stringify(sesion)); else localStorage.removeItem(CLAVE_SESION);
   } catch (e) { /* sin almacenamiento, la sesión dura lo que dure la página */ }
@@ -113,8 +118,10 @@ async function llamar(nombre, args, sinSesion) {
 function alIngreso(mensaje) {
   guardarSesion(null);
   cerrarCamara();
-  /* Las fotos de una novedad sin mandar y las que se trajeron para ver no quedan para quien entre después. */
+  /* Las fotos de una novedad sin mandar y las que se trajeron para ver no quedan para quien entre después, ni lo guardado
+     para abrir sin señal. Los fichajes sin mandar sí quedan: se mandan cuando esa persona vuelva a entrar. */
   soltarFotos();
+  try { localStorage.removeItem(CLAVE_GUARDADO); } catch (e) { /* sin almacenamiento no había nada guardado */ }
   S = null;
   fase = 'ingreso';
   R.error = mensaje || '';
@@ -130,7 +137,7 @@ function uiInicial() {
 }
 const JORNADA_BASE = { entrada: null, salida: null, metodoIn: null, metodoOut: null, cerrada: false, conf: false, decl: null, rev: null, salidaVal: null, justif: null, descargo: null, lic: null, guion: null, manual: true, tocada: true };
 /* Arma el estado que usan las reglas y las vistas a partir de lo que manda el servidor. */
-function adoptar(o) {
+function adoptar(o, delTelefono) {
   if (!o || !o.yo) return;
   /* Con la aplicación abierta, que pida cambiar la clave quiere decir que se la restablecieron: esa sesión ya se cerró. */
   if (o.yo.debeCambiarClave && fase === 'app') { alIngreso(CLAVE_RESTABLECIDA); return; }
@@ -147,7 +154,7 @@ function adoptar(o) {
     asigs: (o.asigs || []).map(a => Object.assign({}, a, { desde: a.desde || null, hasta: a.hasta || null })),
     franjas: o.franjas || [], licencias: o.licencias || [], feriados: o.feriados || [],
     jornadas: (o.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)),
-    novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: o.marcas || [],
+    novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: unirMarcas(o.marcas || [], o.diferidas || []),
     sueldos: o.sueldos || {}, categorias: o.categorias || [],
     pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined, comunicados: o.comunicados || [],
     push: o.push || null, sistema: o.sistema || null,
@@ -158,6 +165,15 @@ function adoptar(o) {
   if (sv && (sv.pantallas || []).some(t => (v.antes || []).indexOf(t.id) < 0)) { S.ui.vinculo = null; S.ui.vinculada = v.sede; }
   if (fase !== 'app') S.ui.admin = !S.sedes.length ? 'sedes' : S.colabs.length < 2 ? 'personas' : S.ui.admin;
   fase = 'app';
+  if (!delTelefono) guardarParaSinSenal(o);
+  aplicarFichajesGuardados();
+}
+/* Las marcas para revisar: las de siempre y las guardadas sin señal que no se pudieron comprobar (020). */
+function unirMarcas(base, diferidas) {
+  const todas = {};
+  base.forEach(m => { todas[m.id] = m; });
+  diferidas.forEach(m => { todas[m.id] = Object.assign({}, todas[m.id] || {}, m); });
+  return Object.keys(todas).map(k => todas[k]).sort((a, b) => Number(b.id) - Number(a.id));
 }
 /* Lleva el reloj de la pantalla con la hora del servidor. Devuelve true si cambió el día. */
 function ponerReloj() {
@@ -189,6 +205,9 @@ function dibujarSinPerder() {
 }
 async function refrescar(silencioso) {
   if (fase !== 'app' || ocupado) return;
+  /* Primero lo que quedó guardado sin señal, así el estado que vuelve ya lo trae. */
+  await mandarFichajesGuardados();
+  if (fase !== 'app' || !S) return;
   const r = await llamar('estado');
   if (r.ok && r.dato) adoptar(r.dato);
   else if (!silencioso && r.error) aviso(r.error);
@@ -199,7 +218,10 @@ async function refrescar(silencioso) {
 async function latido() {
   if (fase !== 'app' || !S || document.hidden || ocupado) return;
   const cambioDia = ponerReloj();
-  const espera = S.yo.rol === 'colaborador' ? 120000 : S.ui.vinculo ? 20000 : 60000;
+  /* Sin señal, el día se sigue armando en el teléfono y se prueba de nuevo en cada latido. */
+  const sinSenal = S.sinSenal || R.sinRed;
+  if (sinSenal) completarSinSenal();
+  const espera = sinSenal || misFichajesGuardados().length ? 25000 : S.yo.rol === 'colaborador' ? 120000 : S.ui.vinculo ? 20000 : 60000;
   if (cambioDia || Date.now() - S.recibido > espera) await refrescar(true);
   else if (!escribiendo() && !(S.ui.fichaje && S.ui.fichaje.camara)) dibujarSinPerder();
 }
@@ -398,14 +420,21 @@ async function salir() {
 
 function rutasPermitidas() {
   if (!S || !S.yo) return ['colaborador'];
+  /* Abierta sin señal, solo está lo de la propia persona. */
+  if (S.sinSenal) return ['colaborador'];
   if (S.yo.rol === 'admin') return (S.yo.colab ? ['colaborador'] : []).concat(['supervisor', 'administracion']);
   if (S.yo.rol === 'supervisor') return (S.yo.colab ? ['colaborador'] : []).concat(['supervisor']);
   return ['colaborador'];
 }
-function rutaInicial() { return S.yo.rol === 'admin' ? 'administracion' : S.yo.rol === 'supervisor' ? 'supervisor' : 'colaborador'; }
+function rutaInicial() { return S.sinSenal ? 'colaborador' : S.yo.rol === 'admin' ? 'administracion' : S.yo.rol === 'supervisor' ? 'supervisor' : 'colaborador'; }
 function dibujarCabecera() {
   const nav = $('#nav-roles'), cuenta = $('#cuenta'), red = $('#estado-red');
-  if (red) red.hidden = !R.sinRed || fase === 'sin-red';
+  if (red) {
+    red.hidden = !R.sinRed || fase === 'sin-red';
+    red.textContent = S && S.yo && (S.yo.rol === 'colaborador' || S.yo.colab)
+      ? 'Sin conexión. Si fichás, queda guardado en el teléfono y se manda solo cuando vuelva la señal.'
+      : 'Sin conexión. Lo que ves puede estar desactualizado.';
+  }
   if (!nav || !cuenta) return;
   if (fase !== 'app' || !S) { nav.hidden = true; nav.innerHTML = ''; cuenta.innerHTML = ''; return; }
   const nombres = { colaborador: 'Mi jornada', supervisor: 'Supervisión', administracion: 'Administración' };
@@ -617,12 +646,30 @@ async function enviarFichaje(codigo, via) {
   cerrarCamara();
   render();
   const pos = await ubicacionEnTiempo(via === 'ubicacion' ? 12000 : 3500);
-  const r = await llamar('fichar', {
+  /* Sin señal (o con un turno que el teléfono armó sin señal), el fichaje se guarda en el teléfono. */
+  const sinRed = navigator.onLine === false || !/^[0-9]+$/.test(String(k.j));
+  let r = sinRed ? { ok: false, red: true } : await llamar('fichar', {
     p_jornada: Number(k.j), p_tipo: k.tipo, p_codigo: codigo || null, p_via: via,
     p_lat: pos ? pos.lat : null, p_lon: pos ? pos.lon : null, p_precision: pos ? pos.precision : null,
     p_dispositivo: telefonoId(), p_equipo: equipo(), p_datos: k.tipo === 'salida' ? k.datos : null
   });
   if (!S) { render(); return; }
+  if (!r.ok && r.red) {
+    const motivo = guardarSinSenal(k, codigo, via, pos);
+    if (motivo) r = { ok: false, error: motivo };
+    else {
+      const j = porId(S, k.j);
+      S.ui.fichaje = null;
+      R.sinRed = true;
+      if (k.tipo === 'entrada') aviso('Sin señal: tu entrada de las ' + hm(j.entrada) + ' quedó guardada en el teléfono. Se manda sola cuando vuelva la conexión.');
+      else {
+        S.ui.cierre = null; S.ui.festejo = k.j; S.ui.recien = k.j; S.ui.arriba = true;
+        aviso('Sin señal: tu salida quedó guardada en el teléfono. Se manda sola cuando vuelva la conexión.');
+      }
+      render();
+      return;
+    }
+  }
   if (r.ok) {
     const j = porId(S, k.j);
     S.ui.fichaje = null;
@@ -704,6 +751,146 @@ function usarEnlaceQR() {
   render();
 }
 
+/* ---------- Fichar sin señal ---------- */
+
+/* Si al fichar no hay conexión, la marca se guarda en el teléfono (CLAVE_FICHAJES) con la hora del teléfono y se manda
+   sola cuando vuelve la señal (fichar_diferido), que la comprueba como si fuera en el momento. Para poder abrir la
+   aplicación sin señal se guarda también lo último que mandó el servidor de la propia persona (CLAVE_GUARDADO): solo sus
+   datos, nunca los del equipo. Eso se borra al salir; los fichajes sin mandar quedan hasta que la persona vuelva a entrar
+   (como mucho tres días, que es lo que acepta el servidor). */
+const GUARDADO_VENCE = 3 * 86400000;
+function guardarParaSinSenal(o) {
+  const yo = o.yo;
+  if (!yo || !(yo.rol === 'colaborador' || yo.colab)) { try { localStorage.removeItem(CLAVE_GUARDADO); } catch (e) { /* nada guardado */ } return; }
+  const mio = x => x && x.c === yo.id;
+  const g = {
+    yo: yo, hoy: o.hoy, ahora: o.ahora, ts: o.ts, P: o.P,
+    sedes: (o.sedes || []).map(s => ({ id: s.id, nombre: s.nombre, verificacion: s.verificacion, activa: s.activa })),
+    colabs: (o.colabs || []).filter(c => c.id === yo.id), asigs: (o.asigs || []).filter(mio), jornadas: (o.jornadas || []).filter(mio),
+    licencias: (o.licencias || []).filter(mio), feriados: o.feriados || [], novedades: (o.novedades || []).filter(mio),
+    pedidos: (o.pedidos || []).filter(mio), presentismo: o.presentismo,
+    comunicados: (o.comunicados || []).filter(x => (x.destinos || []).indexOf(yo.id) >= 0)
+  };
+  try {
+    localStorage.setItem(CLAVE_GUARDADO, JSON.stringify({ o: g, recibido: S.recibido }));
+    if (sesion && sesion.quien !== yo.id) { sesion.quien = yo.id; localStorage.setItem(CLAVE_SESION, JSON.stringify(sesion)); }
+  } catch (e) { /* sin lugar en el teléfono: sin señal no va a poder abrir, pero todo lo demás sigue igual */ }
+}
+/* Al abrir sin conexión: el día de la persona tal como quedó guardado, con el reloj al día. */
+function abrirSinSenal() {
+  let g = null;
+  try { g = JSON.parse(localStorage.getItem(CLAVE_GUARDADO) || 'null'); } catch (e) { g = null; }
+  if (!g || !g.o || !g.o.yo || !sesion || g.o.yo.id !== sesion.quien || Date.now() - g.recibido > GUARDADO_VENCE) return false;
+  adoptar(g.o, true);
+  if (!S) return false;
+  S.recibido = g.recibido;
+  S.sinSenal = true;
+  ponerReloj();
+  completarSinSenal();
+  aplicarFichajesGuardados();
+  return true;
+}
+/* Sin señal, el día se arma en el teléfono: los turnos de ayer y de hoy que tocan según sus asignaciones y no estaban
+   guardados, y se cierran los que ya terminaron, como hace el servidor. */
+function completarSinSenal() {
+  if (!S || !S.yo) return;
+  for (const f of [sumarDias(S.hoy, -1), S.hoy]) {
+    for (const a of S.asigs) {
+      if (a.c !== S.yo.id || !trabajaEl(a, f) || S.jornadas.some(j => j.a === a.id && j.f === f)) continue;
+      const l = licenciaEl(S, a.c, f);
+      S.jornadas.push(Object.assign({}, JORNADA_BASE, nuevaJornada(S, a, f), { id: 'sin-' + a.id + '-' + f, justif: l ? l.tipo : null, cerrada: !!l }));
+    }
+  }
+  cerrarVencidas(S);
+}
+function fichajesGuardados() {
+  try {
+    const l = JSON.parse(localStorage.getItem(CLAVE_FICHAJES) || '[]');
+    return Array.isArray(l) ? l.filter(x => x && x.uid && Date.now() - x.momento < GUARDADO_VENCE) : [];
+  } catch (e) { return []; }
+}
+function guardarFichajes(lista) {
+  try { if (lista.length) localStorage.setItem(CLAVE_FICHAJES, JSON.stringify(lista)); else localStorage.removeItem(CLAVE_FICHAJES); return true; } catch (e) { return false; }
+}
+function misFichajesGuardados() { return S && S.yo ? fichajesGuardados().filter(x => x.quien === S.yo.id) : []; }
+function nuevoUid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+/* El turno de un fichaje guardado: por su número o, si el teléfono lo armó sin señal, por su asignación y su día. */
+function jornadaDeGuardado(x) { return S.jornadas.find(j => (x.jornada && j.id === x.jornada) || (j.a === x.asig && j.f === x.f && j.c === x.quien)) || null; }
+/* Lo que todavía no llegó al servidor se ve igual en la pantalla de la persona. */
+function aplicarFichajesGuardados() {
+  for (const x of misFichajesGuardados()) {
+    const j = jornadaDeGuardado(x);
+    if (!j) continue;
+    if (x.tipo === 'entrada' && j.entrada == null && !j.justif) { j.entrada = x.hora; j.metodoIn = x.via; j.cerrada = false; j.metodoOut = null; }
+    if (x.tipo === 'salida' && j.entrada != null && j.salida == null) {
+      j.salida = Math.max(x.hora, j.entrada); j.metodoOut = x.via; j.cerrada = true;
+      j.conf = !!(x.datos && x.datos.conf); j.decl = (x.datos && x.datos.decl) || null;
+    }
+  }
+}
+/* Guarda el fichaje en el teléfono. Devuelve '' si quedó guardado o el motivo por el que no se pudo. */
+function guardarSinSenal(k, codigo, via, pos) {
+  ponerReloj();
+  const j = porId(S, k.j);
+  if (!j) return 'No encontramos ese turno.';
+  if (k.modo === 'ubicacion' && !pos) return 'Sin señal y sin ubicación no se puede fichar en esta sede. Probá de nuevo cerca de una ventana o pedile el fichaje asistido a tu supervisor.';
+  const x = { uid: nuevoUid(), quien: S.yo.id, jornada: /^[0-9]+$/.test(j.id) ? j.id : null, asig: j.a, f: j.f, tipo: k.tipo,
+    codigo: codigo || null, via: via, lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, precision: pos ? pos.precision : null,
+    dispositivo: telefonoId(), equipo: equipo(), datos: k.tipo === 'salida' ? k.datos || null : null, momento: Date.now(), hora: relDe(S, j) };
+  if (!guardarFichajes(fichajesGuardados().concat([x]))) return 'Sin señal, y el teléfono no tiene lugar para guardar el fichaje. Pedile el fichaje asistido a tu supervisor.';
+  aplicarFichajesGuardados();
+  return '';
+}
+/* Manda, en orden, los fichajes guardados. Corre al volver la señal, al abrir y en cada latido mientras quede alguno. Si
+   la llaman mientras está mandando (vuelve la señal justo en medio de un intento), da otra vuelta al terminar. */
+let mandandoGuardados = null, mandarOtraVez = false;
+async function mandarFichajesGuardados() {
+  if (mandandoGuardados) { mandarOtraVez = true; return mandandoGuardados; }
+  mandandoGuardados = (async () => {
+    let alguno = false;
+    do { mandarOtraVez = false; alguno = (await mandarGuardadosUnaVez()) || alguno; } while (mandarOtraVez);
+    return alguno;
+  })();
+  try { return await mandandoGuardados; } finally { mandandoGuardados = null; }
+}
+async function mandarGuardadosUnaVez() {
+  if (fase !== 'app' || !S || !S.yo) return false;
+  const lista = misFichajesGuardados();
+  if (!lista.length) return false;
+  const fallas = [];
+  let mandados = 0;
+  for (const x of lista) {
+    const p = Object.assign({}, x, { enviado: Date.now() });
+    delete p.quien; delete p.hora;
+    const r = await llamar('fichar_diferido', { p: p });
+    if (r.red || !S || (!r.ok && !r.error)) break;
+    guardarFichajes(fichajesGuardados().filter(y => y.uid !== x.uid));
+    mandados++;
+    if (!r.ok) fallas.push('tu ' + x.tipo + ' de las ' + hm(x.hora) + ': ' + r.error);
+  }
+  if (!S) return false;
+  if (fallas.length) {
+    S.ui.fallasGuardados = (S.ui.fallasGuardados || []).concat(fallas);
+    aviso(fallas.length === 1 ? 'Un fichaje guardado sin señal no se pudo registrar. Fijate en tu día.' : 'Algunos fichajes guardados sin señal no se pudieron registrar. Fijate en tu día.');
+  } else if (mandados) aviso(mandados === 1 ? 'Volvió la señal: se mandó el fichaje que estaba guardado en el teléfono.' : 'Volvió la señal: se mandaron los ' + mandados + ' fichajes que estaban guardados en el teléfono.');
+  return mandados > 0;
+}
+/* En el día de la persona: lo que espera señal y lo que no se pudo registrar. */
+function guardadosHtml() {
+  const n = misFichajesGuardados().length, f = S.ui.fallasGuardados || [];
+  let h = '';
+  if (n) h += '<p class="nota info" id="fichajes-guardados" role="status">' + (n === 1 ? 'Tenés un fichaje guardado en el teléfono' : 'Tenés ' + n + ' fichajes guardados en el teléfono') + '. Se ' + (n === 1 ? 'manda' : 'mandan') + ' solo' + (n === 1 ? '' : 's') + ' cuando vuelva la señal.</p>';
+  if (f.length) h += '<div class="nota falta fallas-guardados" id="fichajes-fallidos" role="alert"><p>No se pudo registrar ' + esc(f.join('; ')) + '. Avisale a tu supervisor.</p>' +
+    '<button class="btn chico" type="button" data-a="fallas-guardados-ok" id="btn-fallas-ok">Entendido</button></div>';
+  return h;
+}
+
 /* ---------- Supervisión: fichajes que no coinciden ---------- */
 
 function distanciaTexto(m) { return m >= 1000 ? String(Math.round(m / 100) / 10).replace('.', ',') + ' km' : Math.round(m) + ' m'; }
@@ -711,6 +898,13 @@ function distanciaTexto(m) { return m >= 1000 ? String(Math.round(m / 100) / 10)
    sedes», dentro de su sede. */
 function marcaRenglon(m) {
   const que = [];
+  /* Guardado sin señal (020): lo que no se pudo comprobar al recibirlo. */
+  if (m.dif) {
+    const no = [];
+    if (m.cod === false) no.push('con un código que no era el de esa hora');
+    if (Math.abs(m.reloj || 0) > 120) no.push('con el reloj del teléfono corrido ' + Math.round(Math.abs(m.reloj) / 60) + ' min');
+    que.push('guardado sin señal' + (no.length ? ', ' + no.join(' y ') : ''));
+  }
   if (m.geo === 'lejos') que.push('a ' + distanciaTexto(m.dist) + ' de la sede');
   if (m.tel === 'otro') que.push('desde un teléfono que no es el suyo');
   if (m.tel === 'compartido') que.push('desde el teléfono de ' + nombreCompleto(colab(S, m.con)));
@@ -1489,6 +1683,7 @@ function clicReal(b) {
     });
     return true;
   }
+  if (a === 'fallas-guardados-ok') { S.ui.fallasGuardados = []; render(); return true; }
   if (a === 'nov-foto-quitar') { const f = R.novFotos.splice(Number(b.dataset.i), 1)[0]; if (f) URL.revokeObjectURL(f.url); render(); return true; }
   if (a === 'nov-fotos-ver') { verFotos(id); return true; }
   if (a === 'nov-fotos-ocultar') { ocultarFotos(id); return true; }
@@ -2028,7 +2223,8 @@ async function arrancarReal() {
   if (sesion) {
     const r = await llamar('estado');
     if (r.ok && r.dato) adoptar(r.dato);
-    else if (r.red) fase = 'sin-red';
+    /* Sin conexión, abre con lo último guardado de la persona, para que pueda fichar igual. */
+    else if (r.red) { if (!abrirSinSenal()) fase = 'sin-red'; }
     else if (fase === 'cargando') fase = 'ingreso';
   } else {
     const r = await llamar('instalacion', {}, true);
@@ -2038,13 +2234,18 @@ async function arrancarReal() {
     const h = location.hash.replace('#', '');
     if (h !== 'configuracion' && rutasPermitidas().indexOf(h) < 0) { try { history.replaceState(null, '', '#' + rutaInicial()); } catch (e) { /* queda la ruta por defecto */ } }
     programarSondeo();
+    if (!S.sinSenal && misFichajesGuardados().length) mandarFichajesGuardados().then(m => { if (m) refrescar(true); });
   }
   render();
   usarEnlaceQR();
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => { if (e.key === CLAVE_SESION) sesion = leerSesion(); });
-  window.addEventListener('online', () => { if (fase === 'sin-red') arrancarReal(); else refrescar(true); });
+  window.addEventListener('online', () => {
+    if (fase === 'sin-red') arrancarReal();
+    /* Lo guardado sin señal sale enseguida, aunque la pantalla esté ocupada con otra cosa. */
+    else mandarFichajesGuardados().then(() => refrescar(true));
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && fase === 'app' && S && Date.now() - S.recibido > 20000) refrescar(true); });
   document.addEventListener('focusout', () => { if (dibujoPendiente) setTimeout(() => { if (dibujoPendiente && !escribiendo() && !ocupado) dibujarSinPerder(); }, 150); });
   window.addEventListener('hashchange', () => {

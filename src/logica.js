@@ -1629,6 +1629,16 @@ function ponerParam(S, k, v) {
 /* ---------- Licencias y vacaciones ---------- */
 
 function licenciaEl(S, cId, f) { return S.licencias.find(l => l.c === cId && l.desde <= f && f <= l.hasta) || null; }
+/* Lo que hace el servidor con los turnos que terminaron (dem.asegurar): sin entrada, se cierran al terminar el turno; con
+   entrada y sin salida, seis horas después. La versión real lo usa para armar el día en el teléfono cuando no hay señal. */
+function cerrarVencidas(S) {
+  for (const j of S.jornadas) {
+    if (j.cerrada || j.justif) continue;
+    const ahora = relDe(S, j);
+    if (j.entrada == null && ahora >= j.tf) j.cerrada = true;
+    else if (j.entrada != null && j.salida == null && ahora >= j.tf + 360) { j.cerrada = true; j.metodoOut = 'auto'; }
+  }
+}
 /* Quien tiene una ausencia cargada para hoy y todavía no empezó su turno queda justificado y no ficha. */
 function aplicarLicenciasHoy(S) {
   for (const j of S.jornadas) {

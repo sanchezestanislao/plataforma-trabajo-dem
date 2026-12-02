@@ -142,7 +142,7 @@ function vistaColab() {
   if (!c) return '<div class="pagina"><p class="vacio">' + (REAL ? 'Todavía no tenés turnos asignados. Cuando administración cargue tu asignación, tu turno aparece acá.' : 'No hay colaboradores con asignaciones activas. Agregá una desde Administración.') + '</p></div>';
   const tabs = [['hoy', 'Hoy'], ['cronograma', 'Cronograma'], ['jornadas', 'Mis jornadas'], ['novedades', 'Novedades'], ['capacitacion', 'Capacitación']];
   const cuerpo = S.ui.tab === 'cronograma' ? cronogramaHtml(c) + pedidosColabHtml(c) : S.ui.tab === 'jornadas' ? mesHtml(c) + jornadasHtml(c) : S.ui.tab === 'novedades' ? novedadesColabHtml(c) + comunicadosRecibidosHtml(c)
-    : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : comunicadosHoyHtml(c) + hoyHtml(c);
+    : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : (REAL ? guardadosHtml() : '') + comunicadosHoyHtml(c) + hoyHtml(c);
   return '<div class="' + (REAL ? 'app-colab' : 'demo-colab') + '">' +
     '<div class="telefono">' +
       '<div class="cabecera-app"><p class="fecha-app">' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p><h1>Hola, ' + esc(c.nombre) + '</h1></div>' +
@@ -709,7 +709,7 @@ function urgenteHtml(sinIng) {
   const cuerpo = ids.map(id => '<div class="urg-sede"><h3>' + esc(sedeNombre(S, id)) + '</h3><ul>' +
     grupos[id].faltan.map(faltaRenglon).join('') + grupos[id].marcas.map(m => marcaRenglon(m)).join('') + '</ul></div>').join('');
   return '<section class="seccion" id="urgente"><h2>Ahora en las sedes</h2>' +
-    (cuerpo ? '<p class="bajada">Quién no llegó' + (hayMarcas ? ' y los fichajes para revisar, hechos lejos de la sede o desde un teléfono que no es el de la persona. Si anulás uno, esa marca se borra y el turno vuelve a esperarla' : '') + '.</p><div class="panel urgente">' + cuerpo + '</div>'
+    (cuerpo ? '<p class="bajada">Quién no llegó' + (hayMarcas ? ' y los fichajes para revisar: hechos lejos de la sede, desde un teléfono que no es el de la persona o guardados sin señal sin poder comprobarlos. Si anulás uno, esa marca se borra y el turno vuelve a esperarla' : '') + '.</p><div class="panel urgente">' + cuerpo + '</div>'
       : '<p class="panel vacio">Nadie con demora' + (REAL ? ' y ningún fichaje para revisar' : '') + '. Todo en orden.</p>') + '</section>';
 }
 function faltaRenglon(j) {
