@@ -102,6 +102,14 @@ function contiene(real, parte, nombre) {
   contiene(await page.locator('.seccion table tbody tr', { hasText: 'Hugo Luna' }).textContent(), '22:00 a 06:00, desde ayer', 'el turno de noche figura como iniciado ayer');
   igual(await page.locator('.seccion h2', { hasText: 'Avisos de administración' }).count(), 0, 'sin avisos de administración al empezar');
   await cap('05-supervisor', { fullPage: true });
+  await page.selectOption('#hp-persona', 'c1');
+  await page.waitForSelector('#ficha .ficha-mes');
+  igual([await txt('#ficha .ficha-mes-t')].concat((await page.locator('#ficha .ficha-mes').first().locator('dd').allTextContents()).map(x => x.trim())), ['Noviembre, en curso', '26', '21', '2 (20 min)', '2', '2', '125 h 40 min', '1 h 10 min'],
+    'el historial de Marta, con los dos turnos que cerró hoy: turnos, completos, llegadas tarde, faltas, ausencias justificadas, horas y hora extra del mes');
+  contiene(await txt('#ficha'), 'Viernes 20 de noviembre', 'con lo último que pasó');
+  contiene(await txt('#ficha'), 'Falta sin justificar, sin aviso.', 'y qué fue');
+  igual(await page.locator('#ficha [data-a="sup-restablecer"]').count(), 0, 'en la demo no hay claves para restablecer');
+  await page.locator('#ficha').screenshot({ path: path.join(salida, '05b-historial.png') });
   const caso = n => page.locator('.caso', { hasText: n });
   contiene(await caso('Marta Giménez').textContent(), 'limpieza profunda del salón', 'declaración de Marta');
   contiene(await caso('Marta Giménez').textContent(), 'suma 8 h 40 min ese día, por encima del tope de 8 h', 'el caso avisa que supera el tope diario');
@@ -120,6 +128,15 @@ function contiene(real, parte, nombre) {
   contiene(await txt('#detalle-jornada'), 'Marta Giménez, lunes 2 de noviembre', 'detalle del tablero');
   await page.locator('button[data-a="asistido"]').first().click();
   contiene(await txt('#aviso'), 'asistida', 'fichaje asistido');
+  const inasD = page.locator('section.seccion', { hasText: 'Inasistencias sin justificar' }).locator('.renglon');
+  const antesInas = await inasD.count();
+  await inasD.first().locator('button', { hasText: 'Trabajó: cargar horas' }).click();
+  igual([await page.locator('form[data-form="horas"] input[id^="hr-in-"]').inputValue(), await page.locator('form[data-form="horas"] input[id^="hr-out-"]').inputValue()], ['15:00', '18:00'], 'la carga manual propone el horario del turno');
+  await page.locator('form[data-form="horas"] button[type="submit"]').click();
+  contiene(await txt('#aviso'), 'Marta Giménez, vie 20 en Sede Parque: horas cargadas a mano, de 15:00 a 18:00 (no le anduvo el teléfono)', 'carga las horas de una inasistencia');
+  igual(await inasD.count(), antesInas - 1, 'que deja de figurar como inasistencia');
+  await page.locator('section.seccion', { hasText: 'Últimas resoluciones' }).locator('.renglon', { hasText: 'cargadas a mano' }).locator('button').click();
+  igual(await inasD.count(), antesInas, 'y deshacerla la devuelve');
   await page.locator('form[data-form="justificar"] button').first().click();
   contiene(await txt('#aviso'), 'inasistencia justificada', 'justifica una inasistencia');
   await page.locator('button[data-a="deshacer"]').first().click();

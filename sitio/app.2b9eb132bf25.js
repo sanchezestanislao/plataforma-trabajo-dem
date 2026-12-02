@@ -323,6 +323,45 @@ function advertencias(S, lunes) {
   return o;
 }
 
+/* Historial de una persona desde `desde` hasta hoy, para hablar con datos: por mes, los turnos cerrados, los completos (verde o
+   estrella), los días con llegada tarde y los minutos de demora, las faltas sin justificar, las ausencias justificadas, las horas
+   trabajadas (como en la preliquidación) y la hora extra verificada. También las semanas con advertencia, lo último que pasó
+   (faltas, demoras y ausencias) y las novedades que mandó. */
+function historialPersona(S, cId, desde) {
+  const meses = {}, eventos = [], semanas = [];
+  const mes = m => meses[m] = meses[m] || { mes: m, turnos: 0, completos: 0, tardes: [], demora: 0, faltas: 0, justificadas: 0, horas: 0, extra: 0, revision: 0 };
+  for (let m = mesDe(S.hoy); m >= mesDe(desde); m = mesAnterior(m)) mes(m);
+  for (const j of S.jornadas) {
+    if (j.c !== cId || j.f < desde || j.f > S.hoy) continue;
+    const o = mes(mesDe(j.f)), e = ev(S, j);
+    if (j.justif) { o.justificadas++; eventos.push({ j: j, tipo: 'justificada', texto: 'Ausencia justificada: ' + MOTIVOS[j.justif].toLowerCase() }); continue; }
+    if (llegoTarde(j, e, S.P)) {
+      if (o.tardes.indexOf(j.f) < 0) o.tardes.push(j.f);
+      o.demora += e.demora;
+      eventos.push({ j: j, tipo: 'tarde', texto: 'Llegó ' + dur(e.demora) + ' tarde' });
+    }
+    if (!j.cerrada) continue;
+    o.turnos++;
+    if (e.estado === 'verde' || e.estado === 'estrella') o.completos++;
+    if (e.inasistencia) { o.faltas++; eventos.push({ j: j, tipo: 'falta', texto: j.descargo ? 'Falta sin justificar. Avisó: ' + j.descargo : 'Falta sin justificar, sin aviso' }); }
+    if (e.pendiente) o.revision++;
+    o.horas += acreditado(j, e, S.P).min;
+    o.extra += e.extra;
+  }
+  for (let l = lunesDe(desde); l <= S.hoy; l = sumarDias(l, 7)) {
+    const w = semanaColab(S, cId, l);
+    if (w.advertencia) semanas.push({ lunes: l, dias: w.dias.filter(d => d.tarde).map(d => ({ f: d.f, tarde: d.tarde })) });
+  }
+  eventos.sort((a, b) => -porInicio(a.j, b.j));
+  return {
+    desde: desde,
+    meses: Object.keys(meses).sort().reverse().map(m => meses[m]),
+    advertencias: semanas.reverse(),
+    eventos: eventos,
+    novedades: S.novedades.filter(n => n.c === cId && n.f >= desde)
+  };
+}
+
 /* Pantallas de sede que no se conectan: más de 30 minutos con un turno de esa sede en curso o por empezar
    en la próxima hora, o más de un día en cualquier caso. Solo la versión real conoce las pantallas. */
 function pantallasSinSenal(S) {
@@ -913,6 +952,7 @@ function deshacer(S, bId) {
   const b = S.bitacora[i], j = porId(S, b.j);
   if (j && b.tipo === 'rev') { j.rev = null; j.salidaVal = null; }
   if (j && b.tipo === 'justif') j.justif = null;
+  if (j && b.manual && b.antes) Object.assign(j, b.antes);
   S.bitacora.splice(i, 1);
 }
 function fichajeAsistido(S, jId) {
@@ -928,6 +968,59 @@ function fichajeAsistido(S, jId) {
   j.salida = Math.max(relDe(S, j), j.entrada); j.metodoOut = 'supervisor'; j.cerrada = true;
   anotar(S, 'asistido', j.id, quien + ': salida asistida a las ' + hm(j.salida));
   return 'salida';
+}
+/* Carga manual de horas, para el turno en que la persona no pudo fichar. Supervisión completa lo que falta o corrige lo que
+   cargó ella misma (o el cierre automático); nunca pisa una marca hecha por la persona. Devuelve qué se puede cargar, o null. */
+const MOTIVOS_HORAS = { telefono: 'No le anduvo el teléfono', senal: 'No había señal ni internet', pantalla: 'No andaba la pantalla o el QR', olvido: 'Se olvidó de fichar', otro: 'Otro motivo' };
+function horasEditables(S, j) {
+  if (!j || j.justif || relDe(S, j) < j.ti) return null;
+  const entrada = j.entrada == null || !esPropia(j.metodoIn), salida = j.salida == null || !esPropia(j.metodoOut);
+  if (!entrada && !salida) return null;
+  /* Sin entrada y con el turno abierto, la salida puede quedar para después: la persona sigue trabajando. */
+  return { entrada: entrada, salida: salida, salidaOpcional: entrada && !j.cerrada };
+}
+/* La hora del día más cercana a `ref`: un turno de noche toma la salida del día siguiente y una entrada temprana, la del día. */
+function cerca(m, ref) {
+  let o = null;
+  for (const x of [m - 1440, m, m + 1440]) if (o == null || Math.abs(x - ref) < Math.abs(o - ref)) o = x;
+  return o;
+}
+/* `d.entrada` y `d.salida` son horas del día en minutos (null si no se cargan); `d.motivo`, una clave de MOTIVOS_HORAS. */
+function cargarHoras(S, jId, d) {
+  const j = porId(S, jId), ed = horasEditables(S, j);
+  if (!ed) return 'Ese turno ya no admite carga manual.';
+  if (!MOTIVOS_HORAS[d.motivo]) return 'Elegí el motivo.';
+  const ya = relDe(S, j);
+  let ent = j.entrada, sal = null;
+  if (ed.entrada) {
+    if (d.entrada == null) return 'Indicá la hora de entrada.';
+    ent = cerca(d.entrada, j.ti);
+    if (ent < j.ti - 180 || ent >= j.tf) return 'La entrada tiene que estar dentro del turno, de ' + hm(j.ti) + ' a ' + hm(j.tf) + ', o hasta 3 horas antes.';
+    if (ent > ya) return 'La entrada no puede ser más tarde que ahora.';
+    if (!ed.salida && ent >= j.salida) return 'La entrada tiene que ser anterior a la salida de las ' + hm(j.salida) + '.';
+  }
+  if (ed.salida) {
+    if (d.salida == null) { if (!ed.salidaOpcional) return 'Indicá la hora de salida.'; }
+    else {
+      sal = cerca(d.salida, j.tf);
+      if (sal <= ent) return 'La salida tiene que ser posterior a la entrada de las ' + hm(ent) + '.';
+      if (sal > j.tf + 360) return 'La salida puede ser hasta 6 horas después del fin del turno, a las ' + hm(j.tf) + '.';
+      if (sal > ya) return 'La salida no puede ser más tarde que ahora.';
+    }
+  }
+  const antes = { entrada: j.entrada, salida: j.salida, metodoIn: j.metodoIn, metodoOut: j.metodoOut, cerrada: j.cerrada, conf: j.conf, decl: j.decl, rev: j.rev, salidaVal: j.salidaVal };
+  if (ed.entrada) { j.entrada = ent; j.metodoIn = 'supervisor'; }
+  if (sal != null) { j.salida = sal; j.metodoOut = 'supervisor'; j.cerrada = true; j.conf = false; j.decl = null; j.rev = null; j.salidaVal = null; }
+  j.manual = true; j.tocada = true;
+  const motivo = MOTIVOS_HORAS[d.motivo];
+  anotar(S, 'asistido', j.id, quienDonde(S, j) + ': ' + textoHoras(ed.entrada ? ent : null, sal) + ' (' + motivo.charAt(0).toLowerCase() + motivo.slice(1) + ')');
+  S.bitacora[0].manual = true;
+  S.bitacora[0].antes = antes;
+  return '';
+}
+function textoHoras(ent, sal) {
+  if (ent != null && sal != null) return 'horas cargadas a mano, de ' + hm(ent) + ' a ' + hm(sal);
+  return ent != null ? 'entrada cargada a mano, a las ' + hm(ent) : 'salida cargada a mano, a las ' + hm(sal);
 }
 function estadoNovedad(S, nId, estado) {
   const n = S.novedades.find(x => x.id === nId);
@@ -1590,6 +1683,7 @@ async function llaveVigente() {
   if (sesion.expires_at - 90 > Date.now() / 1000) return sesion.access_token;
   return renovar();
 }
+const CLAVE_RESTABLECIDA = 'Te restablecieron la clave. Ingresá con tu DNI y la clave que te dieron.';
 /* Llama a una función del servidor. Devuelve siempre un objeto con `ok`; si el servidor manda el estado nuevo, lo adopta. */
 async function llamar(nombre, args, sinSesion) {
   try {
@@ -1611,6 +1705,7 @@ async function llamar(nombre, args, sinSesion) {
     if (r.status >= 500) return { ok: false, error: 'El servidor no responde. Probá de nuevo en un momento.', red: true };
     const cod = j && j.code;
     if (cod === 'DEM02' || r.status === 401) { alIngreso(cod === 'DEM02' ? j.message : 'Tu sesión se cerró. Ingresá de nuevo.'); return { ok: false, error: '' }; }
+    if (cod === 'DEM03' && fase === 'app') { alIngreso(CLAVE_RESTABLECIDA); return { ok: false, error: '' }; }
     if (cod === 'DEM03') { fase = 'clave'; R.claveVoluntaria = false; return { ok: false, error: j.message }; }
     if (cod === 'DEM01' || cod === 'DEM04') return { ok: false, error: j.message };
     return { ok: false, error: 'No se pudo completar. Probá de nuevo en un momento.' };
@@ -1639,6 +1734,8 @@ const JORNADA_BASE = { entrada: null, salida: null, metodoIn: null, metodoOut: n
 /* Arma el estado que usan las reglas y las vistas a partir de lo que manda el servidor. */
 function adoptar(o) {
   if (!o || !o.yo) return;
+  /* Con la aplicación abierta, que pida cambiar la clave quiere decir que se la restablecieron: esa sesión ya se cerró. */
+  if (o.yo.debeCambiarClave && fase === 'app') { alIngreso(CLAVE_RESTABLECIDA); return; }
   if (o.yo.debeCambiarClave) { R.yo = o.yo; S = null; fase = 'clave'; R.claveVoluntaria = false; return; }
   const ui = S && S.ui ? S.ui : uiInicial();
   const p = o.hoy.split('-').map(Number);
@@ -1806,7 +1903,7 @@ function vistaAcceso() {
     const n = R.claveVoluntaria && S ? S.yo.nombre : R.yo ? R.yo.nombre : '';
     return '<div class="acceso"><form class="acceso-caja" data-form="clave" novalidate>' + marcaHtml() +
       '<h1>' + (R.claveVoluntaria ? 'Cambiar tu clave' : n ? 'Hola, ' + esc(n) + '. Elegí tu clave' : 'Elegí tu clave') + '</h1>' +
-      (R.claveVoluntaria ? '' : '<p>Entraste con la clave inicial. Antes de seguir, elegí una que solo vos conozcas.</p>') +
+      (R.claveVoluntaria ? '' : '<p>Entraste con la clave ' + (R.yo && R.yo.provisoria ? 'provisoria' : 'inicial') + '. Antes de seguir, elegí una que solo vos conozcas.</p>') +
       '<label class="campo" for="cl-nueva">Clave nueva<input type="password" id="cl-nueva" autocomplete="new-password" maxlength="72"></label>' +
       '<label class="campo" for="cl-repetir">Repetí la clave<input type="password" id="cl-repetir" autocomplete="new-password" maxlength="72"></label>' +
       '<p class="ayuda">Al menos 6 caracteres. Pueden ser números.</p>' +
@@ -2477,6 +2574,45 @@ function dibujarQrDeSede() {
   cargarQR().then(() => { destino.innerHTML = qrSvgDe(enlaceQR(caja.dataset.sede, caja.dataset.codigo)); }).catch(() => { destino.textContent = 'No se pudo armar el QR. Revisá la conexión.'; });
 }
 
+/* ---------- Supervisión: historial y clave de un colaborador ---------- */
+
+/* El historial de una persona viene aparte: sus turnos y novedades desde hace cinco meses. */
+async function pedirHistorial(cId) {
+  S.ui.hist = cId ? { c: cId, cargando: true } : null;
+  render();
+  if (!cId) return;
+  const r = await llamar('sup_historial', { p_persona: Number(cId) });
+  if (!S || !S.ui.hist || S.ui.hist.c !== cId) return;
+  S.ui.hist = r.ok ? { c: cId, desde: r.desde, jornadas: (r.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)), novedades: r.novedades || [] }
+    : { c: cId, error: r.error || 'No se pudo traer el historial. Probá de nuevo.' };
+  if (escribiendo()) dibujoPendiente = true; else dibujarSinPerder();
+}
+/* Los meses viejos salen de lo que mandó el servidor; desde el mes anterior, del estado de siempre, que está al día. */
+function datosHistorial(cId) {
+  const h = S.ui.hist;
+  if (!h || h.c !== cId || h.cargando || h.error) return h && h.c === cId ? h : null;
+  const corte = mesAnterior(mesDe(S.hoy)) + '-01';
+  const jornadas = h.jornadas.filter(j => j.f < corte).concat(S.jornadas.filter(j => j.c === cId && j.f >= corte));
+  const novedades = S.novedades.filter(n => n.c === cId && n.f >= corte).concat(h.novedades.filter(n => n.f < corte));
+  return { desde: h.desde, S: Object.assign({}, S, { jornadas: jornadas, novedades: novedades }) };
+}
+/* Supervisión restablece la clave de un colaborador con una provisoria que se ve una sola vez. */
+function restablecerHtml(c) {
+  if (c.rol !== 'colaborador' || c.activa === false) return '';
+  const p = S.ui.provisoria;
+  if (p && p.c === c.id) {
+    return '<div class="provisoria" role="status"><p>Clave provisoria de ' + esc(c.nombre) + ': <b class="clave-prov" id="clave-prov">' + esc(p.clave) + '</b></p>' +
+      '<p class="sub">Dásela en persona. Entra con su DNI y esta clave, y elige una nueva. No se vuelve a mostrar.</p>' +
+      '<button class="btn chico" type="button" data-a="sup-provisoria-ok" id="prov-ok">Listo, ya la anoté</button></div>';
+  }
+  if (S.ui.restablecer === c.id) {
+    return '<div class="provisoria"><p>¿Restablecer la clave de ' + esc(c.nombre) + '? La que tiene deja de servir y entra con una provisoria.</p>' +
+      '<div class="botones"><button class="btn chico primario" type="button" data-a="sup-restablecer-si" data-id="' + c.id + '" id="rest-si">Sí, restablecer</button>' +
+      '<button class="btn chico" type="button" data-a="sup-restablecer-no" id="rest-no">Cancelar</button></div></div>';
+  }
+  return '<button class="btn chico" type="button" data-a="sup-restablecer" data-id="' + c.id + '" id="rest-' + c.id + '">Restablecer su clave</button>';
+}
+
 /* ---------- Eventos de la versión real ---------- */
 
 const SOLO_DEMO = ['hora', 'mas', 'dia', 'reiniciar'];
@@ -2511,6 +2647,17 @@ function clicReal(b) {
     return true;
   }
   if (a === 'deshacer') { conServidor(async () => { const r = await llamar('sup_deshacer', { p_id: Number(b.dataset.b) }); aviso(r.ok ? 'Resolución deshecha.' : r.error); }); return true; }
+  if (a === 'sup-restablecer') { S.ui.restablecer = id; S.ui.provisoria = null; render(); return true; }
+  if (a === 'sup-restablecer-no') { S.ui.restablecer = null; render(); return true; }
+  if (a === 'sup-provisoria-ok') { S.ui.provisoria = null; render(); return true; }
+  if (a === 'sup-restablecer-si') {
+    conServidor(async () => {
+      const r = await llamar('sup_restablecer', { p_persona: Number(id) });
+      S.ui.restablecer = null;
+      if (r.ok) S.ui.provisoria = { c: id, clave: r.clave }; else aviso(r.error);
+    });
+    return true;
+  }
   if (a === 'quitar-aviso') { conServidor(async () => { const r = await llamar('sup_aviso', { p_id: Number(id) }); if (!r.ok && r.error) aviso(r.error); }); return true; }
   if (a === 'marca-visto') { conServidor(async () => { const r = await llamar('sup_marca', { p_id: Number(id), p_accion: 'visto' }); if (!r.ok && r.error) aviso(r.error); }); return true; }
   if (a === 'marca-anular') { S.ui.anular = id; render(); return true; }
@@ -2717,6 +2864,15 @@ function envioReal(f) {
     conServidor(async () => {
       const r = await llamar('sup_resolver', { p_jornada: Number(id), p_tipo: que, p_hora: que === 'ok' ? null : aRel(j, hora) });
       if (r.ok) { delete S.ui.casos[id]; aviso('Resuelto. ' + cap(S.bitacora[0].texto) + '.'); } else S.ui.casos[id] = { que: que, hora: aRel(j, hora), error: r.error };
+    });
+    return true;
+  }
+  if (tipo === 'horas') {
+    const id = f.dataset.j, h = leerHoras(f), err = cargarHoras(clonar(S), id, h);
+    if (err) { S.ui.horas = Object.assign({}, S.ui.horas, h, { error: err }); render(); return true; }
+    conServidor(async () => {
+      const r = await llamar('sup_horas', { p_jornada: Number(id), p_entrada: h.entrada, p_salida: h.salida, p_motivo: h.motivo });
+      if (r.ok) { S.ui.horas = null; aviso(cap(S.bitacora[0].texto) + '.'); } else S.ui.horas = Object.assign({}, S.ui.horas, h, { error: r.error });
     });
     return true;
   }
@@ -3027,8 +3183,8 @@ const FESTEJOS = [
   ['Listo, {n}', 'Hoy salió todo en orden. Que disfrutes tu descanso.']
 ];
 const METODO = REAL
-  ? { qr: 'QR de la sede', codigo: 'código de la pantalla', impreso: 'QR impreso', ubicacion: 'ubicación del teléfono', supervisor: 'asistida por supervisor', auto: 'cierre automático', declarada: 'avisada por la persona' }
-  : { qr: 'QR y ubicación', supervisor: 'asistida por supervisor', auto: 'cierre automático' };
+  ? { qr: 'QR de la sede', codigo: 'código de la pantalla', impreso: 'QR impreso', ubicacion: 'ubicación del teléfono', supervisor: 'registrada por supervisión', auto: 'cierre automático', declarada: 'avisada por la persona' }
+  : { qr: 'QR y ubicación', supervisor: 'registrada por supervisión', auto: 'cierre automático' };
 const LETRA_DIA = { 1: 'L', 2: 'M', 3: 'M', 4: 'J', 5: 'V', 6: 'S', 7: 'D' };
 const LIC_CORTA = { vacaciones: 'Vacac.', licencia: 'Licencia', franco: 'Franco' };
 const nb = t => String(t).replace(/ /g, '&nbsp;');
@@ -3552,7 +3708,40 @@ function detalleHtml(j) {
     if (j.decl) p.push('Declaración: ' + esc(declTexto(j)));
     if (j.descargo) p.push('Aviso del colaborador: ' + esc(j.descargo));
   }
-  return '<p class="detalle" id="detalle-jornada">' + p.join(' ') + '</p>';
+  const boton = horasBoton(j, 'detalle');
+  return '<div class="detalle" id="detalle-jornada"><p>' + p.join(' ') + '</p>' + (boton ? '<p class="detalle-accion">' + boton + '</p>' : '') + horasForm(j, 'detalle') + '</div>';
+}
+
+/* Carga manual de horas: se abre debajo de la inasistencia o del detalle del turno, uno por vez. */
+function horasAbierto(j, donde) { const k = S.ui.horas; return !!(k && k.j === j.id && k.donde === donde); }
+function horasBoton(j, donde, texto) {
+  if (!horasEditables(S, j) || horasAbierto(j, donde)) return '';
+  return '<button class="btn chico" type="button" data-a="horas-abrir" data-j="' + j.id + '" data-donde="' + donde + '" id="ha-' + donde + '-' + j.id + '">' + (texto || 'Cargar horas a mano') + '</button>';
+}
+function horasForm(j, donde) {
+  const ed = horasEditables(S, j);
+  if (!ed || !horasAbierto(j, donde)) return '';
+  const k = S.ui.horas, id = j.id;
+  const entVal = k.entrada != null ? k.entrada : j.entrada != null ? j.entrada : j.ti;
+  const salVal = k.salida !== undefined ? k.salida : j.salida != null ? j.salida : ed.salidaOpcional && relDe(S, j) < j.tf ? null : j.tf;
+  const hora = v => (v == null ? '' : hm(v));
+  return '<form class="horas-form" data-form="horas" data-j="' + id + '" novalidate>' +
+    '<p>Para el turno en que no pudo fichar. Queda registrado que lo cargaste vos y por qué.</p>' +
+    (ed.entrada ? '<label for="hr-in-' + id + '">Entrada<input type="time" id="hr-in-' + id + '" value="' + hora(entVal) + '"></label>'
+      : '<p class="horas-fija">Entrada ' + hm(j.entrada) + ', marcada por la persona.</p>') +
+    (ed.salida ? '<label for="hr-out-' + id + '">Salida<input type="time" id="hr-out-' + id + '" value="' + hora(salVal) + '"' + (ed.salidaOpcional ? ' aria-describedby="hr-nota-' + id + '"' : '') + '></label>'
+      : '<p class="horas-fija">Salida ' + hm(j.salida) + ', marcada por la persona.</p>') +
+    '<label for="hr-mot-' + id + '">Motivo<select id="hr-mot-' + id + '">' + Object.keys(MOTIVOS_HORAS).map(m => '<option value="' + m + '"' + (m === k.motivo ? ' selected' : '') + '>' + MOTIVOS_HORAS[m] + '</option>').join('') + '</select></label>' +
+    (ed.salida && ed.salidaOpcional ? '<p class="sub" id="hr-nota-' + id + '">Si todavía está trabajando, dejá la salida vacía: la marca después.</p>' : '') +
+    '<p class="error" role="alert">' + esc(k.error || '') + '</p>' +
+    '<div class="botones"><button class="btn chico primario" type="submit" id="hr-ok-' + id + '">Guardar horas</button><button class="btn chico" type="button" data-a="horas-cerrar" id="hr-no-' + id + '">Cancelar</button></div>' +
+  '</form>';
+}
+/* Lo que la persona escribió en el formulario de horas, en minutos del día (null si quedó vacío). */
+function leerHoras(f) {
+  const id = f.dataset.j, v = x => { const el = document.getElementById(x + id); return el ? el.value : ''; };
+  const n = x => { const t = v(x); return t ? aMin(t) : null; };
+  return { entrada: n('hr-in-'), salida: n('hr-out-'), motivo: v('hr-mot-') };
 }
 
 function tableroHtml() {
@@ -3605,8 +3794,8 @@ function vistaSupervisor() {
     let accion = '';
     if (!j.cerrada && !j.justif) accion = '<button class="btn chico" type="button" data-a="asistido" data-j="' + j.id + '" id="asis-' + j.id + '">' + (j.entrada == null ? 'Fichar entrada' : 'Fichar salida') + '</button>';
     return '<tr><td><span class="nombre">' + esc(nombreCompleto(c)) + '</span></td><td>' + esc(sedeNombre(S, j.sede)) + '</td><td>' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '</td>' +
-      '<td>' + (j.justif ? 'No ficha' : j.entrada == null ? 'Pendiente' : hm(j.entrada) + (j.metodoIn === 'supervisor' ? ', asistida' : '') + (REAL ? respaldoCorto(j.ubiIn) : '')) + '</td>' +
-      '<td>' + (j.justif ? 'No ficha' : j.salida == null ? (j.cerrada && j.entrada != null ? 'Sin marcar' : 'Pendiente') : hm(j.salida) + (j.metodoOut === 'supervisor' ? ', asistida' : '') + (REAL ? respaldoCorto(j.ubiOut) : '')) + '</td>' +
+      '<td>' + (j.justif ? 'No ficha' : j.entrada == null ? 'Pendiente' : hm(j.entrada) + (j.metodoIn === 'supervisor' ? ', por supervisión' : '') + (REAL ? respaldoCorto(j.ubiIn) : '')) + '</td>' +
+      '<td>' + (j.justif ? 'No ficha' : j.salida == null ? (j.cerrada && j.entrada != null ? 'Sin marcar' : 'Pendiente') : hm(j.salida) + (j.metodoOut === 'supervisor' ? ', por supervisión' : '') + (REAL ? respaldoCorto(j.ubiOut) : '')) + '</td>' +
       '<td><span class="estado-celda">' + chip(e.estado) + '<span>' + esc(e.detalle) + '</span></span></td><td class="num">' + accion + '</td></tr>';
   }).join('');
 
@@ -3619,7 +3808,7 @@ function vistaSupervisor() {
   }).join('');
 
   const bit = S.bitacora.slice(0, 6).map(b => '<li class="renglon dos"><div><p>' + esc(cap(b.texto)) + '</p><p class="sub">Supervisión, ' + fechaCorta(b.f) + ' ' + hm(b.m) + '</p></div>' +
-    (b.tipo === 'rev' || b.tipo === 'justif' ? '<div class="renglon-accion"><button class="btn chico" type="button" data-a="deshacer" data-b="' + b.id + '" id="des-' + b.id + '">Deshacer</button></div>' : '<span></span>') + '</li>').join('');
+    (b.tipo === 'rev' || b.tipo === 'justif' || b.manual ? '<div class="renglon-accion"><button class="btn chico" type="button" data-a="deshacer" data-b="' + b.id + '" id="des-' + b.id + '">Deshacer</button></div>' : '<span></span>') + '</li>').join('');
 
   const avisos = S.avisos.map(x => '<li class="renglon dos"><div><p>' + esc(x.texto) + '</p><p class="sub">Administración, ' + fechaCorta(x.f) + ' ' + hm(x.m) + '</p></div>' +
     '<div class="renglon-accion"><button class="btn chico" type="button" data-a="quitar-aviso" data-id="' + x.id + '" id="av-' + x.id + '">Visto</button></div></li>').join('');
@@ -3641,8 +3830,9 @@ function vistaSupervisor() {
     '<section class="seccion"><h2>Inasistencias sin justificar</h2><ul class="panel">' +
       (inas.length ? inas.map(j => '<li class="renglon">' + chip('rojo') + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">' + cap(fechaLarga(j.f)) + ', ' + esc(sedeNombre(S, j.sede)) + ' de ' + hm(j.ti) + ' a ' + hm(j.tf) + '. ' + (j.descargo ? 'Avisó: ' + esc(j.descargo) : 'Sin aviso del colaborador.') + '</p></div>' +
         '<form class="renglon-accion" data-form="justificar" data-j="' + j.id + '"><label class="oculto" for="mot-' + j.id + '">Motivo</label><select id="mot-' + j.id + '"><option value="aviso">Ausencia con aviso</option><option value="licencia">Licencia</option><option value="franco">Franco</option></select>' +
-        '<button class="btn chico" type="submit" id="jus-' + j.id + '">Justificar</button></form></li>').join('') : '<li class="vacio">No hay inasistencias sin justificar este mes.</li>') + '</ul></section>' +
+        '<button class="btn chico" type="submit" id="jus-' + j.id + '">Justificar</button>' + horasBoton(j, 'inas', 'Trabajó: cargar horas') + '</form>' + horasForm(j, 'inas') + '</li>').join('') : '<li class="vacio">No hay inasistencias sin justificar este mes.</li>') + '</ul></section>' +
     '<section class="seccion"><h2>Tablero de ' + nombreMes(S.hoy) + '</h2><div class="panel">' + tableroHtml() + '</div></section>' +
+    historialHtml() +
     '<section class="seccion"><h2>Novedades</h2><ul class="panel">' + (novs || '<li class="vacio">No hay novedades cargadas.</li>') + '</ul></section>' +
     '<section class="seccion"><h2>Últimas resoluciones</h2><p class="bajada">Cada corrección queda registrada con fecha y hora, y se puede deshacer.</p><ul class="panel">' + (bit || '<li class="vacio">Todavía no hay resoluciones.</li>') + '</ul></section>' +
   '</div>';
@@ -3655,6 +3845,52 @@ function advertenciasHtml() {
   return '<section class="seccion"><h2>Advertencias por demoras</h2><p class="bajada">Personas que esta semana llegaron tarde ' + limiteAdvertencia(S) + ' días o más. Cada una lo ve también en su cronograma.</p><ul class="panel">' +
     lista.map(x => '<li class="renglon">' + chip('amarillo', x.tardes.length) + '<div><p class="nombre">' + esc(nombreCompleto(x.c)) + '</p><p class="sub">Llegó tarde ' + enLista(x.dias.map(d => diaCorto(d.f) + ' (' + dur(d.tarde) + ')')) + '.</p></div><span></span></li>').join('') +
     '</ul></section>';
+}
+
+/* Historial de una persona: la ficha para hablar con datos. En la versión real los meses viejos los manda el servidor aparte. */
+function personasHistorial() { return S.colabs.filter(c => c.rol === 'colaborador' || asigsDe(S, c.id).length); }
+function desdeHistorial() { let m = mesDe(S.hoy); for (let i = 0; i < 5; i++) m = mesAnterior(m); return m + '-01'; }
+function historialHtml() {
+  const ps = personasHistorial();
+  if (!ps.length) return '';
+  const sel = ps.find(x => x.id === S.ui.histPersona) || null;
+  return '<section class="seccion" id="historial"><h2>Historial de una persona</h2><p class="bajada">Asistencia, demoras, advertencias y novedades de los últimos seis meses, para hablar con datos.</p>' +
+    '<label class="campo campo-persona" for="hp-persona">Persona<select id="hp-persona"><option value="">Elegí a alguien</option>' +
+      ps.map(x => '<option value="' + x.id + '"' + (sel && x.id === sel.id ? ' selected' : '') + '>' + esc(nombreCompleto(x)) + (x.activa === false ? ' (de baja)' : '') + '</option>').join('') + '</select></label>' +
+    (sel ? fichaHtml(sel) : '') + '</section>';
+}
+function fichaHtml(c) {
+  let X = S, desde = desdeHistorial();
+  if (REAL) {
+    const h = datosHistorial(c.id);
+    if (!h || h.cargando) return '<p class="panel vacio" id="ficha">Buscando el historial de ' + esc(c.nombre) + '…</p>';
+    if (h.error) return '<p class="panel vacio" id="ficha">' + esc(h.error) + '</p>';
+    X = h.S;
+    desde = h.desde;
+  }
+  const H = historialPersona(X, c.id, desde), mesHoy = mesDe(S.hoy);
+  const meses = H.meses.filter(m => m.mes === mesHoy || m.turnos || m.justificadas || m.tardes.length);
+  const asigs = asigsDe(S, c.id).filter(a => a.activa !== false);
+  const turnos = asigs.map(a => esc(sedeNombre(S, a.sede)) + ' de ' + hm(a.ti) + ' a ' + hm(a.tf) + ', ' + listaDias(a.dias)).join('; ');
+  const dato = (t, v, cls) => '<div' + (cls ? ' class="' + cls + '"' : '') + '><dt>' + t + '</dt><dd>' + v + '</dd></div>';
+  const filas = meses.map(m => '<div class="ficha-mes"><p class="ficha-mes-t">' + cap(nombreMes(m.mes + '-01')) + (m.mes === mesHoy ? ', en curso' : '') + '</p><dl>' +
+    dato('Turnos', m.turnos) + dato('Completos', m.completos) +
+    dato('Llegadas tarde', m.tardes.length + (m.tardes.length ? ' <span class="sub">(' + dur(m.demora) + ')</span>' : ''), m.tardes.length ? 'obs' : '') +
+    dato('Faltas', m.faltas, m.faltas ? 'falta' : '') + dato('Justificadas', m.justificadas) +
+    dato('Horas', dur(m.horas)) + dato('Hora extra', m.extra ? dur(m.extra) : '0') + '</dl></div>').join('');
+  const evs = H.eventos.slice(0, 8).map(e => '<li class="renglon dos-c">' + chip(e.tipo === 'falta' ? 'rojo' : e.tipo === 'tarde' ? 'amarillo' : 'justificada') +
+    '<div><p class="nombre">' + cap(fechaLarga(e.j.f)) + '</p><p class="sub">' + esc(sedeNombre(S, e.j.sede)) + ' de ' + hm(e.j.ti) + ' a ' + hm(e.j.tf) + '. ' + esc(e.texto) + (/[.!?…]$/.test(e.texto) ? '' : '.') + '</p></div></li>').join('');
+  const adv = H.advertencias.map(w => '<li class="renglon dos-c">' + chip('amarillo', w.dias.length) + '<div><p class="nombre">Semana del ' + fechaMedia(w.lunes) + '</p><p class="sub">Llegó tarde ' + enLista(w.dias.map(d => diaCorto(d.f) + ' (' + dur(d.tarde) + ')')) + '.</p></div></li>').join('');
+  const novs = H.novedades.slice(0, 5).map(n => '<li class="renglon dos-c"><span class="pill est-' + n.estado + '">' + ESTADOS_NOV[n.estado] + '</span><div><p class="nombre">' + TIPOS_NOV[n.tipo] + ', ' + fechaMedia(n.f) + '</p><p class="sub">' + esc(n.texto) + '</p></div></li>').join('');
+  return '<div class="panel ficha" id="ficha">' +
+    '<div class="ficha-cabeza"><div><h3>' + esc(nombreCompleto(c)) + '</h3><p class="sub">' + (c.activa === false ? 'Dada de baja. ' : '') + (turnos ? 'Trabaja en ' + turnos + '.' : 'Sin asignaciones vigentes.') + '</p></div>' +
+      (REAL ? restablecerHtml(c) : '') + '</div>' +
+    filas +
+    '<p class="pie-tabla">Turnos: los ya cerrados, sin contar las ausencias justificadas. Completos: en verde o con hora extra verificada. Llegadas tarde: días, con la demora sumada. Horas: las que cuentan para la preliquidación.</p>' +
+    '<h4>Advertencias por demoras</h4>' + (adv ? '<ul>' + adv + '</ul>' : '<p class="sub ficha-vacio">Ninguna en estos meses.</p>') +
+    '<h4>Faltas, demoras y ausencias</h4>' + (evs ? '<ul>' + evs + '</ul>' : '<p class="sub ficha-vacio">Nada para marcar en estos meses.</p>') +
+    '<h4>Novedades que mandó</h4>' + (novs ? '<ul>' + novs + '</ul>' : '<p class="sub ficha-vacio">Ninguna en estos meses.</p>') +
+  '</div>';
 }
 
 /* ---------- Administración ---------- */
@@ -4421,6 +4657,8 @@ document.addEventListener('click', ev0 => {
     if (que) aviso(cap(S.bitacora[0].texto) + '.');
   }
   else if (a === 'detalle') S.ui.detalle = S.ui.detalle === b.dataset.j ? null : b.dataset.j;
+  else if (a === 'horas-abrir') S.ui.horas = { j: b.dataset.j, donde: b.dataset.donde, motivo: 'telefono', error: '' };
+  else if (a === 'horas-cerrar') S.ui.horas = null;
   else if (a === 'deshacer') { deshacer(S, b.dataset.b); aviso('Resolución deshecha.'); }
   else if (a === 'quitar-aviso') quitarAviso(S, b.dataset.id);
   else if (a === 'admin') { S.ui.admin = b.dataset.tab; S.ui.errores = {}; if (!b.closest('.subtabs')) arriba = true; }
@@ -4464,6 +4702,7 @@ document.addEventListener('change', ev0 => {
   const ds = t.dataset;
   if (t.name === 'tema') { if (t.checked) { ponerTema(t.value); render(); } return; }
   if (t.id === 'cp-persona') { S.ui.cronoPersona = t.value; S.ui.semanaC = null; render(); return; }
+  if (t.id === 'hp-persona') { S.ui.histPersona = t.value; if (REAL) pedirHistorial(t.value); else render(); return; }
   if (REAL && cambioReal(t)) return;
   if (t.id === 'reloj-hora') { ponerHora(aMin(t.value)); return; }
   if (t.id === 'sel-colab') { elegirColab(S, t.value); limpiarColab(); render(); return; }
@@ -4549,6 +4788,11 @@ document.addEventListener('submit', ev0 => {
   else if (tipo === 'justificar') {
     const err = justificar(S, f.dataset.j, val('mot-' + f.dataset.j));
     aviso(err || cap(S.bitacora[0].texto) + '.');
+  }
+  else if (tipo === 'horas') {
+    const h = leerHoras(f), err = cargarHoras(S, f.dataset.j, h);
+    if (err) S.ui.horas = Object.assign({}, S.ui.horas, h, { error: err });
+    else { S.ui.horas = null; aviso(cap(S.bitacora[0].texto) + '.'); }
   }
   else if (tipo === 'asig') {
     const colabId = val('as-colab'), antes = S.avisos.length;

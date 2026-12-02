@@ -11,7 +11,7 @@ const vm = require('vm');
 
 const raiz = path.join(__dirname, '..');
 const logica = vm.createContext({});
-vm.runInContext(fs.readFileSync(path.join(raiz, 'src', 'logica.js'), 'utf8') + '\nthis.L = { CALENDARIO, sumarDias, dIso, hm, dur, fechaCorta };', logica);
+vm.runInContext(fs.readFileSync(path.join(raiz, 'src', 'logica.js'), 'utf8') + '\nthis.L = { CALENDARIO, sumarDias, dIso, hm, dur, fechaCorta, cerca };', logica);
 const L = logica.L;
 
 const ZONA = -180;      /* Mendoza: tres horas menos que la hora universal, todo el año */
@@ -143,7 +143,7 @@ function crear(opciones) {
 
   /* ---------- Estado según el rol ---------- */
   const sinNulos = x => { const r = {}; for (const k of Object.keys(x)) if (x[k] != null) r[k] = x[k]; return r; };
-  const yoJson = r => ({ id: String(r.id), nombre: r.nombre, apellido: r.apellido, rol: r.rol, debeCambiarClave: r.debe_cambiar_clave, superadmin: !!r.superadmin, colab: M.asignaciones.some(a => a.persona_id === r.id && a.activa) });
+  const yoJson = r => ({ id: String(r.id), nombre: r.nombre, apellido: r.apellido, rol: r.rol, debeCambiarClave: r.debe_cambiar_clave, superadmin: !!r.superadmin, provisoria: r.clave_provisoria != null, colab: M.asignaciones.some(a => a.persona_id === r.id && a.activa) });
   function estadoDe(r) {
     const t = ahora(), h = hoy(), staff = r.rol !== 'colaborador', admin = r.rol === 'admin';
     const mes = h.slice(0, 7) + '-01';
@@ -188,7 +188,7 @@ function crear(opciones) {
       .sort((a, b) => b.creada - a.creada || b.id - a.id)
       .map(n => Object.assign({ id: String(n.id), c: String(n.persona_id), sede: n.sede_id == null ? null : String(n.sede_id), tipo: n.tipo, crit: n.crit, texto: n.texto, foto: n.foto, estado: n.estado }, cuando(n.creada)));
     if (staff) {
-      e.bitacora = M.bitacora.slice().sort((a, b) => b.id - a.id).slice(0, 40).map(b => Object.assign({ id: String(b.id), tipo: b.tipo, j: b.jornada_id == null ? null : String(b.jornada_id), texto: b.texto }, cuando(b.creada)));
+      e.bitacora = M.bitacora.slice().sort((a, b) => b.id - a.id).slice(0, 40).map(b => Object.assign({ id: String(b.id), tipo: b.tipo, j: b.jornada_id == null ? null : String(b.jornada_id), texto: b.texto, manual: b.antes != null }, cuando(b.creada)));
       e.avisos = M.avisos.slice().sort((a, b) => b.id - a.id).slice(0, 20).map(v => Object.assign({ id: String(v.id), texto: v.texto }, cuando(v.creado)));
       e.marcas = M.marcas.filter(m => !m.revisada && !m.anulada && m.momento >= t - 21 * 86400000 && (m.geo === 'lejos' || m.dispositivo === 'otro' || m.dispositivo === 'compartido'))
         .sort((a, b) => b.id - a.id)
@@ -240,7 +240,8 @@ function crear(opciones) {
   F.clave_cambiada = uid => {
     const r = yo(uid, true), u = M.usuarios.find(x => x.id === r.auth_id);
     if (M.config.clave_inicial != null && u && u.clave === M.config.clave_inicial) error('Elegí una clave distinta de la inicial.');
-    r.debe_cambiar_clave = false; r.clave_cambiada = Date.now();
+    if (r.clave_provisoria != null && u && u.clave === r.clave_provisoria) error('Elegí una clave distinta de la provisoria.');
+    r.debe_cambiar_clave = false; r.clave_cambiada = Date.now(); r.clave_provisoria = null;
     asegurar(false);
     return conEstado(r);
   };
@@ -390,9 +391,87 @@ function crear(opciones) {
     const j = jornada(b.jornada_id);
     if (b.tipo === 'rev') { if (j) { j.rev = null; j.salida_val = null; } }
     else if (b.tipo === 'justif') { if (j && j.licencia_id == null) j.justif = null; }
+    else if (b.tipo === 'asistido' && b.antes) {
+      if (j) Object.assign(j, { entrada: b.antes.entrada, salida: b.antes.salida, metodo_in: b.antes.metodo_in, metodo_out: b.antes.metodo_out, cerrada: b.antes.cerrada, conf: b.antes.conf, decl: b.antes.decl, rev: b.antes.rev, salida_val: b.antes.salida_val });
+      for (const m of M.marcas) if (b.antes.marcas.indexOf(m.id) >= 0) m.anulada = true;
+      asegurar(true);
+    }
     else error('Eso no se puede deshacer.');
     M.bitacora = M.bitacora.filter(x => x !== b);
     return conEstado(r);
+  };
+  const PROPIAS = ['qr', 'codigo', 'impreso', 'ubicacion'];
+  const MOTIVOS_HORAS = { telefono: 'no le anduvo el teléfono', senal: 'no había señal ni internet', pantalla: 'no andaba la pantalla o el QR', olvido: 'se olvidó de fichar', otro: 'otro motivo' };
+  F.sup_horas = (uid, a) => {
+    const r = exigir(uid, 'supervisor', 'admin');
+    asegurar(true);
+    const j = jornada(Number(a.p_jornada)), motivo = MOTIVOS_HORAS[a.p_motivo];
+    if (!j || j.justif != null) error('Ese turno ya no admite carga manual.');
+    const ya = rel(ahora(), j.f);
+    const edIn = j.entrada == null || PROPIAS.indexOf(j.metodo_in) < 0, edOut = j.salida == null || PROPIAS.indexOf(j.metodo_out) < 0;
+    if (ya < j.ti || !(edIn || edOut)) error('Ese turno ya no admite carga manual.');
+    if (!motivo) error('Elegí el motivo.');
+    const hora = v => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1439 ? v : null);
+    let ent = j.entrada == null ? null : rel(j.entrada, j.f), sal = null;
+    if (edIn) {
+      if (hora(a.p_entrada) == null) error('Indicá la hora de entrada.');
+      ent = L.cerca(a.p_entrada, j.ti);
+      if (ent < j.ti - 180 || ent >= j.tf) error('La entrada tiene que estar dentro del turno, de ' + L.hm(j.ti) + ' a ' + L.hm(j.tf) + ', o hasta 3 horas antes.');
+      if (ent > ya) error('La entrada no puede ser más tarde que ahora.');
+      if (!edOut && ent >= rel(j.salida, j.f)) error('La entrada tiene que ser anterior a la salida de las ' + L.hm(rel(j.salida, j.f)) + '.');
+    }
+    if (edOut) {
+      if (a.p_salida == null) { if (!(edIn && !j.cerrada)) error('Indicá la hora de salida.'); }
+      else {
+        if (hora(a.p_salida) == null) error('Indicá la hora de salida.');
+        sal = L.cerca(a.p_salida, j.tf);
+        if (sal <= ent) error('La salida tiene que ser posterior a la entrada de las ' + L.hm(ent) + '.');
+        if (sal > j.tf + 360) error('La salida puede ser hasta 6 horas después del fin del turno, a las ' + L.hm(j.tf) + '.');
+        if (sal > ya) error('La salida no puede ser más tarde que ahora.');
+      }
+    }
+    const antes = { entrada: j.entrada, salida: j.salida, metodo_in: j.metodo_in, metodo_out: j.metodo_out, cerrada: j.cerrada, conf: j.conf, decl: j.decl, rev: j.rev, salida_val: j.salida_val, marcas: [] };
+    const marca = (tipo, min) => {
+      const m = { id: nuevoId(), jornada_id: j.id, persona_id: j.persona_id, tipo: tipo, momento: instante(j.f, min), via: 'supervisor', lat: null, lon: null, precision_m: null, distancia_m: null, geo: 'sin_dato',
+        dispositivo_id: null, dispositivo: 'sin_dato', comparte_con: null, autor_id: r.id, revisada: true, anulada: false };
+      M.marcas.push(m);
+      antes.marcas.push(m.id);
+    };
+    if (edIn) { j.entrada = instante(j.f, ent); j.metodo_in = 'supervisor'; marca('entrada', ent); }
+    if (sal != null) { j.salida = instante(j.f, sal); j.metodo_out = 'supervisor'; j.cerrada = true; j.conf = false; j.decl = null; j.rev = null; j.salida_val = null; marca('salida', sal); }
+    const que = edIn && sal != null ? 'horas cargadas a mano, de ' + L.hm(ent) + ' a ' + L.hm(sal) : edIn ? 'entrada cargada a mano, a las ' + L.hm(ent) : 'salida cargada a mano, a las ' + L.hm(sal);
+    M.bitacora.push({ id: nuevoId(), creada: ahora(), tipo: 'asistido', jornada_id: j.id, autor_id: r.id, texto: quienDonde(j) + ': ' + que + ' (' + motivo + ')', antes: antes });
+    return conEstado(r);
+  };
+  F.sup_restablecer = (uid, a) => {
+    const r = exigir(uid, 'supervisor', 'admin'), q = persona(Number(a.p_persona));
+    if (!q) error('No se encontró la persona.');
+    if (q.id === r.id) error('Tu propia clave se cambia desde Configuración, con Cambiar clave.');
+    if (q.rol !== 'colaborador' || q.superadmin) error('Supervisión restablece solo la clave de un colaborador.');
+    if (!q.activa) error('Esa persona está dada de baja: primero hay que reactivarla en Personas.');
+    const clave = String(azar(4).readUInt32BE(0) % 100000000).padStart(8, '0');
+    if (q.auth_id == null) q.auth_id = crearAcceso(q.dni, clave); else ponerClave(q.auth_id, clave);
+    q.debe_cambiar_clave = true; q.clave_provisoria = clave;
+    cambio(r, 'restablecer', { persona: q.id, provisoria: true });
+    return conEstado(r, { clave: clave });
+  };
+  F.sup_historial = (uid, a) => {
+    exigir(uid, 'supervisor', 'admin');
+    const id = Number(a.p_persona), h = hoy();
+    if (!persona(id)) error('No se encontró la persona.');
+    let m = h.slice(0, 7) + '-01';
+    for (let i = 0; i < 5; i++) m = L.sumarDias(m, -1).slice(0, 7) + '-01';
+    const cuando = ts => ({ f: fechaDe(ts), m: rel(ts, fechaDe(ts)) });
+    return {
+      ok: true, desde: m,
+      jornadas: M.jornadas.filter(j => j.persona_id === id && j.f >= m && j.f <= h)
+        .sort((x, y) => (x.f < y.f ? -1 : x.f > y.f ? 1 : x.ti - y.ti || x.id - y.id))
+        .map(j => sinNulos({ id: String(j.id), a: String(j.asignacion_id), c: String(j.persona_id), f: j.f, sede: String(j.sede_id), ti: j.ti, tf: j.tf,
+          entrada: j.entrada == null ? null : rel(j.entrada, j.f), salida: j.salida == null ? null : rel(j.salida, j.f), metodoIn: j.metodo_in, metodoOut: j.metodo_out,
+          cerrada: j.cerrada, conf: j.conf, decl: j.decl ? sinNulos(j.decl) : null, rev: j.rev, salidaVal: j.salida_val, justif: j.justif, lic: j.licencia_id == null ? null : String(j.licencia_id), descargo: j.descargo })),
+      novedades: M.novedades.filter(n => n.persona_id === id && n.creada >= instante(m, 0)).sort((x, y) => y.creada - x.creada || y.id - x.id)
+        .map(n => Object.assign({ id: String(n.id), c: String(n.persona_id), sede: n.sede_id == null ? null : String(n.sede_id), tipo: n.tipo, crit: n.crit, texto: n.texto, foto: n.foto, estado: n.estado }, cuando(n.creada)))
+    };
   };
   F.sup_asistido = (uid, a) => {
     const r = exigir(uid, 'supervisor', 'admin'), t = ahora();

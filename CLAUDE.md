@@ -17,9 +17,10 @@ que usa la aplicación, no por el código.
 - Instalación, arranque sin conexión y cabeceras del hosting: `node pruebas/sitio.js`
 - Base de datos: `supabase/pruebas/base.sql` es un solo bloque que se corre con el conector de Supabase y deshace todo
   lo que hizo; el resultado llega en el mensaje de error final. Está escrito para una base vacía: con la base en uso
-  falla desde la primera configuración. `supabase/pruebas/sueldos.sql` (sueldos y la regla de la advertencia) y
-  `supabase/pruebas/superadmin.sql` (resguardos del superadministrador) sí sirven con la base en uso: crean sus
-  personas de prueba dentro de la misma transacción.
+  falla desde la primera configuración. `supabase/pruebas/sueldos.sql` (sueldos y la regla de la advertencia),
+  `supabase/pruebas/superadmin.sql` (resguardos del superadministrador) y `supabase/pruebas/supervision.sql` (horas
+  cargadas a mano, clave provisoria e historial) sí sirven con la base en uso: crean sus personas de prueba dentro de la
+  misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
@@ -53,6 +54,12 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `supabase/functions/ubicacion/`: función del servidor que convierte el enlace de Compartir de Google Maps
   (maps.app.goo.gl) en coordenadas. Solo lee adónde redirige el enlace corto; no descarga páginas de Google. Se publica
   con el conector de Supabase (`deploy_edge_function`), con `verify_jwt` activado, y además revisa la sesión por su cuenta.
+- El estado que recibe cada persona lo arma `dem.estado_de`. Lo que se le sume de ahora en más va en `dem.estado_mas`
+  (014), que se vuelve a escribir sola, sin copiar `dem.estado_de` entera.
+- Supervisión (014): `sup_horas` carga horas a mano y guarda en `dem.bitacora.antes` cómo estaba el turno, para que
+  `sup_deshacer` lo devuelva; `sup_restablecer` da una clave provisoria y guarda en `dem.personas.clave_provisoria` cómo
+  quedó guardada, así `clave_cambiada` sabe si la persona la cambió; `sup_historial` manda los turnos y novedades de una
+  persona desde hace cinco meses, y la pantalla usa del estado de siempre lo que va desde el mes anterior.
 - Sueldos en la base: `dem.config.sueldos` (convenio, antigüedad y presentismo), `dem.categorias` (una categoría quitada
   queda con `activa` en falso, no se borra) y `categoria_id` e `ingreso` en `dem.personas`. Solo administración los
   recibe en el estado. La regla de la advertencia vive en `dem.config.p`, pero la guarda `admin_sueldos`.
@@ -89,6 +96,16 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - Cierre de jornada con mensaje alentador y confirmación de horas por el propio colaborador.
 - Ingreso con DNI y clave. Administración da de alta a cada persona con una clave inicial común, que la persona
   tiene que cambiar en su primer ingreso. Roles: colaborador, supervisión y administración.
+- Supervisión restablece la clave de un colaborador desde su historial: recibe una clave provisoria de 8 números, que
+  se ve una sola vez, y la persona la tiene que cambiar al entrar. Nunca la de supervisión o administración. Si la
+  persona tenía la aplicación abierta, vuelve al ingreso con el motivo.
+- Carga manual de horas: para el turno en que la persona no pudo fichar, supervisión carga la entrada y la salida (la
+  salida puede esperar si el turno sigue abierto) con un motivo. Desde Inasistencias o desde el detalle de un turno.
+  Nunca pisa una marca de la propia persona, queda en la bitácora con quién lo hizo y se puede deshacer. La entrada va
+  desde 3 horas antes del turno hasta su fin; la salida, hasta 6 horas después del fin y nunca después de ahora.
+- Historial de una persona (Supervisión): sus últimos seis meses, mes por mes (turnos cerrados, completos, días con
+  llegada tarde y demora sumada, faltas, ausencias justificadas, horas como en la preliquidación y hora extra), las
+  semanas con advertencia, lo último que pasó y las novedades que mandó. Se calcula con `historialPersona`.
 - La cuenta de la primera configuración (la del dueño) es el superadministrador: nadie más puede darla de baja ni
   cambiarle el rol, los datos, la clave o el teléfono, y ella tampoco puede darse de baja ni cambiarse el rol.
 - Fichaje verificado. Cada sede elige cómo: un código que cambia cada 30 segundos en una pantalla de la sede (lo
@@ -146,7 +163,9 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - Cada regla nueva lleva su prueba en `pruebas/logica.test.js`. Cada flujo nuevo lleva su paso en
   `pruebas/navegador.js` si es de la demo o en `pruebas/real.js` si es de la versión real.
 - Cada cambio en la base es un archivo nuevo en `supabase/migraciones/`, aplicado con el conector. Supabase le pide
-  confirmación al dueño cuando el SQL borra algo o cambia filas en masa: avisarle antes y juntar esos cambios en uno.
+  confirmación al dueño cuando el SQL borra algo o cambia filas en masa, y también cuando una función nueva trae un
+  DELETE adentro (pasó con 014): avisarle antes, juntar esos cambios en uno y aplicarlo cuando esté para aprobarlo
+  (el pedido vence a los 2 minutos).
 - Desde la API, Supabase rechaza cualquier UPDATE o DELETE sin WHERE. En `dem.config`, que tiene una sola fila, usar
   `where id`.
 - Nunca cargar datos de personas reales para probar. Las pruebas usan el servidor de pruebas o cuentas descartables
@@ -155,7 +174,7 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 ## Pendiente
 
 - Fotos en las novedades, fichaje sin conexión, lector de QR propio para iPhone (hoy escribe el código o usa la cámara
-  del teléfono), carga manual de horas por supervisión.
+  del teléfono).
 - La preliquidación llega hasta el último mes cerrado: el servidor manda los turnos desde el primer día del mes
   anterior. Para ver meses más viejos hace falta pedirlos aparte. La planilla va sin comprimir.
 - Supervisión recibe todos los turnos del mes en cada actualización: cuando haya mucho personal conviene mandar solo
@@ -165,5 +184,4 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - Con el convenio de SOTELSYM: cargar la escala, revisar la base de la antigüedad y del presentismo, cómo se suma lo no
   remunerativo y qué pasa con la jornada parcial. Decidir si la plataforma calcula el recibo completo (aportes y
   contribuciones) o prepara las novedades para el estudio contable.
-- Antes de cargar a todo el personal: consulta legal por el uso de DNI y ubicación, y pasar Supabase a un plan pago
-  (el gratuito pausa el proyecto si pasa una semana sin uso).
+- Antes de cargar a todo el personal: consulta legal por el uso de DNI y ubicación. Supabase ya está en el plan Pro.

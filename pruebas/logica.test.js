@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal'];
+const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -370,6 +370,54 @@ SG.asigs = SG.asigs.filter(a => a.modalidad !== 'fijo' || a.id === 'a4');
 igual([L.editarAsig(SG, 'a2', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 'a2').valor], ['', 950000], 'y a fijo, el de otra asignación fija');
 SG.asigs = SG.asigs.filter(a => a.modalidad !== 'fijo');
 igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 'a3').valor], ['', 6500], 'si no hay de dónde tomarlo, conserva el valor y queda para corregir');
+
+/* --- Carga manual de horas por supervisión --- */
+{
+  const SH = L.sembrar();
+  const falta = de(SH, 'a1', '2026-11-20');
+  igual(L.horasEditables(SH, falta), { entrada: true, salida: true, salidaOpcional: false }, 'una inasistencia admite cargar la entrada y la salida');
+  igual([
+    L.cargarHoras(SH, falta.id, { entrada: 485, salida: null, motivo: 'telefono' }),
+    L.cargarHoras(SH, falta.id, { entrada: 200, salida: 840, motivo: 'telefono' }),
+    L.cargarHoras(SH, falta.id, { entrada: 485, salida: 840, motivo: '' }),
+    L.cargarHoras(SH, falta.id, { entrada: 485, salida: 470, motivo: 'telefono' }),
+    L.cargarHoras(SH, falta.id, { entrada: 485, salida: 1230, motivo: 'telefono' })
+  ], ['Indicá la hora de salida.', 'La entrada tiene que estar dentro del turno, de 08:00 a 14:00, o hasta 3 horas antes.', 'Elegí el motivo.',
+    'La salida tiene que ser posterior a la entrada de las 08:05.', 'La salida puede ser hasta 6 horas después del fin del turno, a las 14:00.'], 'valida las horas y el motivo antes de cargar');
+  igual([L.cargarHoras(SH, falta.id, { entrada: 485, salida: 840, motivo: 'telefono' }), L.ev(SH, falta).estado, falta.metodoIn, falta.metodoOut, SH.bitacora[0].texto, SH.bitacora[0].manual],
+    ['', 'verde', 'supervisor', 'supervisor', 'Marta Giménez, vie 20 en Sede Centro: horas cargadas a mano, de 08:05 a 14:00 (no le anduvo el teléfono)', true],
+    'la inasistencia pasa a turno trabajado y queda en la bitácora con el motivo');
+  igual(L.horasEditables(SH, falta), { entrada: true, salida: true, salidaOpcional: false }, 'lo que cargó supervisión se puede corregir');
+  L.deshacer(SH, SH.bitacora[0].id);
+  igual([L.ev(SH, falta).inasistencia, falta.entrada, falta.metodoIn, falta.cerrada], [true, null, null, true], 'deshacer la carga devuelve el turno a inasistencia');
+
+  const curso = SH.jornadas.find(j => j.a === 'a1' && j.f === SH.hoy);
+  igual(L.horasEditables(SH, curso), { entrada: false, salida: true, salidaOpcional: false }, 'con la entrada marcada por la persona, solo se carga la salida');
+  igual([L.cargarHoras(SH, curso.id, { entrada: null, salida: 850, motivo: 'senal' }), L.cargarHoras(SH, curso.id, { entrada: null, salida: 840, motivo: 'senal' }), curso.entrada, curso.salida, curso.cerrada, SH.bitacora[0].texto],
+    ['La salida no puede ser más tarde que ahora.', '', 482, 840, true, 'Marta Giménez, vie 27 en Sede Centro: salida cargada a mano, a las 14:00 (no había señal ni internet)'], 'la salida no puede quedar en el futuro y la entrada de la persona no se toca');
+  const sinEntrada = SH.jornadas.find(j => j.a === 'a5' && j.f === SH.hoy);
+  igual([L.horasEditables(SH, sinEntrada).salidaOpcional, L.cargarHoras(SH, sinEntrada.id, { entrada: 835, salida: null, motivo: 'pantalla' }), sinEntrada.entrada, sinEntrada.cerrada, SH.bitacora[0].texto],
+    [true, '', 835, false, 'Carla Sosa, vie 27 en Sede Parque: entrada cargada a mano, a las 13:55 (no andaba la pantalla o el QR)'], 'en un turno abierto se puede cargar solo la entrada: la salida la marca después');
+  igual([L.horasEditables(SH, SH.jornadas.find(j => j.a === 'a7' && j.f === SH.hoy)), L.horasEditables(SH, SH.jornadas.find(j => j.a === 'a2' && j.f === SH.hoy))], [null, null], 'ni un turno que no empezó ni uno con las dos marcas de la persona');
+  const noche = de(SH, 'a8', '2026-11-25');
+  Object.assign(noche, { entrada: null, salida: null, metodoIn: null, metodoOut: null, cerrada: true });
+  igual([L.cargarHoras(SH, noche.id, { entrada: 1310, salida: 365, motivo: 'olvido' }), noche.entrada, noche.salida, L.ev(SH, noche).estado], ['', 1310, 1805, 'verde'], 'en un turno de noche la salida es la del día siguiente');
+  igual([L.cerca(30, 1320), L.cerca(1410, 480), L.cerca(600, 1320)], [1470, -30, 600], 'cada hora se ubica en el día más cercano al turno; en un empate, el más temprano');
+}
+
+/* --- Historial de una persona --- */
+{
+  const SH = L.sembrar();
+  const H = L.historialPersona(SH, 'c1', '2026-06-01'), nov = H.meses[0];
+  igual([H.meses.length, nov.mes, nov.turnos, nov.completos, nov.tardes, nov.demora, nov.faltas, nov.justificadas, nov.horas, nov.extra, nov.revision],
+    [6, '2026-11', 24, 19, ['2026-11-10', '2026-11-25'], 20, 2, 2, 7000, 70, 1], 'el mes de Marta: turnos cerrados, completos, llegadas tarde por día, faltas, ausencias justificadas, horas y hora extra');
+  igual(H.eventos.map(e => e.j.f + ' ' + e.tipo), ['2026-11-25 tarde', '2026-11-20 falta', '2026-11-20 falta', '2026-11-18 justificada', '2026-11-18 justificada', '2026-11-10 tarde'], 'lo último que pasó, de lo más nuevo a lo más viejo');
+  igual([H.eventos[0].texto, H.eventos[1].texto, H.eventos[3].texto], ['Llegó 9 min tarde', 'Falta sin justificar, sin aviso', 'Ausencia justificada: licencia'], 'cada hecho dice qué pasó');
+  igual(H.advertencias, [], 'sin advertencias: llegó tarde en semanas distintas');
+  de(SH, 'a1', '2026-11-26').entrada = 495;
+  igual(L.historialPersona(SH, 'c1', '2026-06-01').advertencias.map(w => [w.lunes, w.dias.map(d => d.f)]), [['2026-11-23', ['2026-11-25', '2026-11-26']]], 'dos llegadas tarde en la misma semana son una advertencia');
+  igual(L.historialPersona(SH, 'c1', '2026-06-01').novedades.length, SH.novedades.filter(n => n.c === 'c1').length, 'trae las novedades que mandó');
+}
 
 /* --- Pantallas de sede que no se conectan --- */
 {

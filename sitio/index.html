@@ -305,6 +305,37 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .leyenda li{display:flex;align-items:center;gap:7px}
 .leyenda .chip-luz{height:24px;min-width:24px;padding:0 5px}
 .detalle{margin:0 20px 18px;padding:14px 16px;background:var(--fondo);border-radius:var(--r);font-size:15px}
+.detalle-accion{margin-top:10px}
+
+/* Carga manual de horas: debajo de la inasistencia o dentro del detalle del turno */
+.horas-form{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 14px;padding:14px 16px;background:var(--fondo);border-radius:var(--r)}
+.horas-form > p{flex-basis:100%;font-size:14px;color:var(--tinta-2)}
+.horas-form > p.horas-fija{flex-basis:auto;align-self:center;color:var(--tinta);font-weight:600}
+.horas-form label{display:flex;flex-direction:column;gap:4px;font-size:14px;font-weight:600}
+.horas-form .error{flex-basis:100%}
+.horas-form .botones{justify-content:flex-start}
+.detalle .horas-form{margin-top:12px;padding:12px 0 0;border-top:1px solid var(--linea);border-radius:0;background:none}
+
+/* Ficha de cada persona: el historial para hablar con datos */
+.renglon.dos-c{grid-template-columns:auto minmax(0,1fr)}
+.ficha-cabeza{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px 20px;padding:18px 20px;border-bottom:1px solid var(--linea)}
+.ficha-cabeza h3{font-family:var(--display);font-weight:800;font-size:21px;line-height:1.2}
+.ficha h4{margin:0;padding:16px 20px 4px;border-top:1px solid var(--linea);font-size:16px;font-weight:800}
+.ficha-vacio{padding:4px 20px 16px}
+.ficha-mes{padding:14px 20px 16px;border-bottom:1px solid var(--linea)}
+.ficha-mes-t{margin-bottom:8px;font-weight:800}
+.ficha-mes dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
+.ficha-mes dl > div{padding:8px 10px;background:var(--fondo);border-radius:10px}
+.ficha-mes dl > div.obs{background:var(--ambar-suave)}
+.ficha-mes dl > div.falta{background:var(--rojo-suave)}
+.ficha-mes dt{font-size:13px;color:var(--tinta-2)}
+.ficha-mes dd{font-family:var(--display);font-weight:800;font-size:18px;line-height:1.3}
+.ficha-mes dd .sub{display:block;font-family:inherit;font-weight:400;font-size:13px}
+.ficha .pie-tabla{border-top:0}
+.ficha .renglon{padding-top:10px;padding-bottom:10px}
+.provisoria{display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-width:360px;padding:12px 14px;background:var(--accion-suave);border-radius:var(--r)}
+.provisoria .botones{justify-content:flex-start}
+.clave-prov{font-family:var(--display);font-size:26px;font-weight:800;letter-spacing:.14em;font-variant-numeric:tabular-nums}
 
 #aviso{position:fixed;left:50%;bottom:24px;z-index:10;width:max-content;max-width:min(540px,calc(100% - 32px));padding:12px 18px;background:var(--tinta);color:var(--superficie);border-radius:12px;font-weight:600;font-size:15px;opacity:0;transform:translate(-50%,16px);transition:opacity .2s,transform .2s;pointer-events:none}
 #aviso.visible{opacity:1;transform:translate(-50%,0)}
@@ -646,6 +677,6 @@ body.modo-pantalla .acceso{padding:24px 16px;color:var(--tinta)}
 </section>
 <main id="vista"></main>
 <div id="aviso" role="status" aria-live="polite"></div>
-<script src="app.e4fe011233a7.js"></script>
+<script src="app.2b9eb132bf25.js"></script>
 </body>
 </html>

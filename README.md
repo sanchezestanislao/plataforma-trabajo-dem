@@ -53,7 +53,8 @@ node pruebas/servidor-falso.js
 Muestra la dirección para abrir y un código de primera configuración de prueba.
 
 La base tiene su propia prueba, `supabase/pruebas/base.sql`: un solo bloque que crea datos, recorre los casos y
-deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql` y `superadmin.sql` sirven con la base en uso.
+deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql` y `supervision.sql` sirven con
+la base en uso.
 
 ## Cómo se publica
 
@@ -118,6 +119,17 @@ La pestaña Cronograma muestra la semana de cada persona: los turnos que ya pasa
 vienen en gris, según sus asignaciones. Si en la semana llegó tarde dos días (se cambia en Reglas), ve una advertencia,
 y supervisión también la ve en su pantalla.
 
+## Supervisión: horas a mano, historial y claves
+
+- Si a alguien no le anduvo el teléfono, supervisión carga la entrada y la salida a mano, con un motivo, desde
+  Inasistencias («Trabajó: cargar horas») o desde el detalle del turno en el tablero. Nunca pisa una marca hecha por la
+  persona, queda registrado quién la cargó y se puede deshacer desde Últimas resoluciones.
+- Historial de una persona: los últimos seis meses, mes por mes, con las advertencias, lo último que pasó y las
+  novedades que mandó.
+- Desde el historial, supervisión restablece la clave de un colaborador: ve una clave provisoria de 8 números una sola
+  vez, y la persona elige una nueva al entrar. La clave de supervisión y la de administración se restablecen desde
+  Personas.
+
 ## Sueldos
 
 En Administración, pestaña Sueldos: el convenio, sus categorías con el básico y el no remunerativo, la regla de
@@ -153,7 +165,7 @@ y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerat
 - Fotos en las novedades.
 - Fichaje sin conexión: hoy, sin señal, la persona pide el fichaje asistido a su supervisor.
 - Lector de QR propio en iPhone: hoy escribe el código de seis números o usa la cámara del teléfono.
-- Preliquidación de meses anteriores al último cerrado, y carga manual de horas por supervisión.
+- Preliquidación de meses anteriores al último cerrado.
 - Definiciones del negocio: liquidación de lo fijo según convenio, valor de la hora extra, descuento por inasistencia
   y pago del traslado entre sedes. Y confirmar las reglas de la preliquidación que hoy están en uso.
 - Cargar el convenio de SOTELSYM (CCT 144/90) y ajustar con él la antigüedad, el presentismo, lo no remunerativo y la

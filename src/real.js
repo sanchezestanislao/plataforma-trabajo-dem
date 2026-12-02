@@ -79,6 +79,7 @@ async function llaveVigente() {
   if (sesion.expires_at - 90 > Date.now() / 1000) return sesion.access_token;
   return renovar();
 }
+const CLAVE_RESTABLECIDA = 'Te restablecieron la clave. Ingresá con tu DNI y la clave que te dieron.';
 /* Llama a una función del servidor. Devuelve siempre un objeto con `ok`; si el servidor manda el estado nuevo, lo adopta. */
 async function llamar(nombre, args, sinSesion) {
   try {
@@ -100,6 +101,7 @@ async function llamar(nombre, args, sinSesion) {
     if (r.status >= 500) return { ok: false, error: 'El servidor no responde. Probá de nuevo en un momento.', red: true };
     const cod = j && j.code;
     if (cod === 'DEM02' || r.status === 401) { alIngreso(cod === 'DEM02' ? j.message : 'Tu sesión se cerró. Ingresá de nuevo.'); return { ok: false, error: '' }; }
+    if (cod === 'DEM03' && fase === 'app') { alIngreso(CLAVE_RESTABLECIDA); return { ok: false, error: '' }; }
     if (cod === 'DEM03') { fase = 'clave'; R.claveVoluntaria = false; return { ok: false, error: j.message }; }
     if (cod === 'DEM01' || cod === 'DEM04') return { ok: false, error: j.message };
     return { ok: false, error: 'No se pudo completar. Probá de nuevo en un momento.' };
@@ -128,6 +130,8 @@ const JORNADA_BASE = { entrada: null, salida: null, metodoIn: null, metodoOut: n
 /* Arma el estado que usan las reglas y las vistas a partir de lo que manda el servidor. */
 function adoptar(o) {
   if (!o || !o.yo) return;
+  /* Con la aplicación abierta, que pida cambiar la clave quiere decir que se la restablecieron: esa sesión ya se cerró. */
+  if (o.yo.debeCambiarClave && fase === 'app') { alIngreso(CLAVE_RESTABLECIDA); return; }
   if (o.yo.debeCambiarClave) { R.yo = o.yo; S = null; fase = 'clave'; R.claveVoluntaria = false; return; }
   const ui = S && S.ui ? S.ui : uiInicial();
   const p = o.hoy.split('-').map(Number);
@@ -295,7 +299,7 @@ function vistaAcceso() {
     const n = R.claveVoluntaria && S ? S.yo.nombre : R.yo ? R.yo.nombre : '';
     return '<div class="acceso"><form class="acceso-caja" data-form="clave" novalidate>' + marcaHtml() +
       '<h1>' + (R.claveVoluntaria ? 'Cambiar tu clave' : n ? 'Hola, ' + esc(n) + '. Elegí tu clave' : 'Elegí tu clave') + '</h1>' +
-      (R.claveVoluntaria ? '' : '<p>Entraste con la clave inicial. Antes de seguir, elegí una que solo vos conozcas.</p>') +
+      (R.claveVoluntaria ? '' : '<p>Entraste con la clave ' + (R.yo && R.yo.provisoria ? 'provisoria' : 'inicial') + '. Antes de seguir, elegí una que solo vos conozcas.</p>') +
       '<label class="campo" for="cl-nueva">Clave nueva<input type="password" id="cl-nueva" autocomplete="new-password" maxlength="72"></label>' +
       '<label class="campo" for="cl-repetir">Repetí la clave<input type="password" id="cl-repetir" autocomplete="new-password" maxlength="72"></label>' +
       '<p class="ayuda">Al menos 6 caracteres. Pueden ser números.</p>' +
@@ -966,6 +970,45 @@ function dibujarQrDeSede() {
   cargarQR().then(() => { destino.innerHTML = qrSvgDe(enlaceQR(caja.dataset.sede, caja.dataset.codigo)); }).catch(() => { destino.textContent = 'No se pudo armar el QR. Revisá la conexión.'; });
 }
 
+/* ---------- Supervisión: historial y clave de un colaborador ---------- */
+
+/* El historial de una persona viene aparte: sus turnos y novedades desde hace cinco meses. */
+async function pedirHistorial(cId) {
+  S.ui.hist = cId ? { c: cId, cargando: true } : null;
+  render();
+  if (!cId) return;
+  const r = await llamar('sup_historial', { p_persona: Number(cId) });
+  if (!S || !S.ui.hist || S.ui.hist.c !== cId) return;
+  S.ui.hist = r.ok ? { c: cId, desde: r.desde, jornadas: (r.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)), novedades: r.novedades || [] }
+    : { c: cId, error: r.error || 'No se pudo traer el historial. Probá de nuevo.' };
+  if (escribiendo()) dibujoPendiente = true; else dibujarSinPerder();
+}
+/* Los meses viejos salen de lo que mandó el servidor; desde el mes anterior, del estado de siempre, que está al día. */
+function datosHistorial(cId) {
+  const h = S.ui.hist;
+  if (!h || h.c !== cId || h.cargando || h.error) return h && h.c === cId ? h : null;
+  const corte = mesAnterior(mesDe(S.hoy)) + '-01';
+  const jornadas = h.jornadas.filter(j => j.f < corte).concat(S.jornadas.filter(j => j.c === cId && j.f >= corte));
+  const novedades = S.novedades.filter(n => n.c === cId && n.f >= corte).concat(h.novedades.filter(n => n.f < corte));
+  return { desde: h.desde, S: Object.assign({}, S, { jornadas: jornadas, novedades: novedades }) };
+}
+/* Supervisión restablece la clave de un colaborador con una provisoria que se ve una sola vez. */
+function restablecerHtml(c) {
+  if (c.rol !== 'colaborador' || c.activa === false) return '';
+  const p = S.ui.provisoria;
+  if (p && p.c === c.id) {
+    return '<div class="provisoria" role="status"><p>Clave provisoria de ' + esc(c.nombre) + ': <b class="clave-prov" id="clave-prov">' + esc(p.clave) + '</b></p>' +
+      '<p class="sub">Dásela en persona. Entra con su DNI y esta clave, y elige una nueva. No se vuelve a mostrar.</p>' +
+      '<button class="btn chico" type="button" data-a="sup-provisoria-ok" id="prov-ok">Listo, ya la anoté</button></div>';
+  }
+  if (S.ui.restablecer === c.id) {
+    return '<div class="provisoria"><p>¿Restablecer la clave de ' + esc(c.nombre) + '? La que tiene deja de servir y entra con una provisoria.</p>' +
+      '<div class="botones"><button class="btn chico primario" type="button" data-a="sup-restablecer-si" data-id="' + c.id + '" id="rest-si">Sí, restablecer</button>' +
+      '<button class="btn chico" type="button" data-a="sup-restablecer-no" id="rest-no">Cancelar</button></div></div>';
+  }
+  return '<button class="btn chico" type="button" data-a="sup-restablecer" data-id="' + c.id + '" id="rest-' + c.id + '">Restablecer su clave</button>';
+}
+
 /* ---------- Eventos de la versión real ---------- */
 
 const SOLO_DEMO = ['hora', 'mas', 'dia', 'reiniciar'];
@@ -1000,6 +1043,17 @@ function clicReal(b) {
     return true;
   }
   if (a === 'deshacer') { conServidor(async () => { const r = await llamar('sup_deshacer', { p_id: Number(b.dataset.b) }); aviso(r.ok ? 'Resolución deshecha.' : r.error); }); return true; }
+  if (a === 'sup-restablecer') { S.ui.restablecer = id; S.ui.provisoria = null; render(); return true; }
+  if (a === 'sup-restablecer-no') { S.ui.restablecer = null; render(); return true; }
+  if (a === 'sup-provisoria-ok') { S.ui.provisoria = null; render(); return true; }
+  if (a === 'sup-restablecer-si') {
+    conServidor(async () => {
+      const r = await llamar('sup_restablecer', { p_persona: Number(id) });
+      S.ui.restablecer = null;
+      if (r.ok) S.ui.provisoria = { c: id, clave: r.clave }; else aviso(r.error);
+    });
+    return true;
+  }
   if (a === 'quitar-aviso') { conServidor(async () => { const r = await llamar('sup_aviso', { p_id: Number(id) }); if (!r.ok && r.error) aviso(r.error); }); return true; }
   if (a === 'marca-visto') { conServidor(async () => { const r = await llamar('sup_marca', { p_id: Number(id), p_accion: 'visto' }); if (!r.ok && r.error) aviso(r.error); }); return true; }
   if (a === 'marca-anular') { S.ui.anular = id; render(); return true; }
@@ -1206,6 +1260,15 @@ function envioReal(f) {
     conServidor(async () => {
       const r = await llamar('sup_resolver', { p_jornada: Number(id), p_tipo: que, p_hora: que === 'ok' ? null : aRel(j, hora) });
       if (r.ok) { delete S.ui.casos[id]; aviso('Resuelto. ' + cap(S.bitacora[0].texto) + '.'); } else S.ui.casos[id] = { que: que, hora: aRel(j, hora), error: r.error };
+    });
+    return true;
+  }
+  if (tipo === 'horas') {
+    const id = f.dataset.j, h = leerHoras(f), err = cargarHoras(clonar(S), id, h);
+    if (err) { S.ui.horas = Object.assign({}, S.ui.horas, h, { error: err }); render(); return true; }
+    conServidor(async () => {
+      const r = await llamar('sup_horas', { p_jornada: Number(id), p_entrada: h.entrada, p_salida: h.salida, p_motivo: h.motivo });
+      if (r.ok) { S.ui.horas = null; aviso(cap(S.bitacora[0].texto) + '.'); } else S.ui.horas = Object.assign({}, S.ui.horas, h, { error: r.error });
     });
     return true;
   }

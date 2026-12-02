@@ -28,8 +28,8 @@ const FESTEJOS = [
   ['Listo, {n}', 'Hoy salió todo en orden. Que disfrutes tu descanso.']
 ];
 const METODO = REAL
-  ? { qr: 'QR de la sede', codigo: 'código de la pantalla', impreso: 'QR impreso', ubicacion: 'ubicación del teléfono', supervisor: 'asistida por supervisor', auto: 'cierre automático', declarada: 'avisada por la persona' }
-  : { qr: 'QR y ubicación', supervisor: 'asistida por supervisor', auto: 'cierre automático' };
+  ? { qr: 'QR de la sede', codigo: 'código de la pantalla', impreso: 'QR impreso', ubicacion: 'ubicación del teléfono', supervisor: 'registrada por supervisión', auto: 'cierre automático', declarada: 'avisada por la persona' }
+  : { qr: 'QR y ubicación', supervisor: 'registrada por supervisión', auto: 'cierre automático' };
 const LETRA_DIA = { 1: 'L', 2: 'M', 3: 'M', 4: 'J', 5: 'V', 6: 'S', 7: 'D' };
 const LIC_CORTA = { vacaciones: 'Vacac.', licencia: 'Licencia', franco: 'Franco' };
 const nb = t => String(t).replace(/ /g, '&nbsp;');
@@ -553,7 +553,40 @@ function detalleHtml(j) {
     if (j.decl) p.push('Declaración: ' + esc(declTexto(j)));
     if (j.descargo) p.push('Aviso del colaborador: ' + esc(j.descargo));
   }
-  return '<p class="detalle" id="detalle-jornada">' + p.join(' ') + '</p>';
+  const boton = horasBoton(j, 'detalle');
+  return '<div class="detalle" id="detalle-jornada"><p>' + p.join(' ') + '</p>' + (boton ? '<p class="detalle-accion">' + boton + '</p>' : '') + horasForm(j, 'detalle') + '</div>';
+}
+
+/* Carga manual de horas: se abre debajo de la inasistencia o del detalle del turno, uno por vez. */
+function horasAbierto(j, donde) { const k = S.ui.horas; return !!(k && k.j === j.id && k.donde === donde); }
+function horasBoton(j, donde, texto) {
+  if (!horasEditables(S, j) || horasAbierto(j, donde)) return '';
+  return '<button class="btn chico" type="button" data-a="horas-abrir" data-j="' + j.id + '" data-donde="' + donde + '" id="ha-' + donde + '-' + j.id + '">' + (texto || 'Cargar horas a mano') + '</button>';
+}
+function horasForm(j, donde) {
+  const ed = horasEditables(S, j);
+  if (!ed || !horasAbierto(j, donde)) return '';
+  const k = S.ui.horas, id = j.id;
+  const entVal = k.entrada != null ? k.entrada : j.entrada != null ? j.entrada : j.ti;
+  const salVal = k.salida !== undefined ? k.salida : j.salida != null ? j.salida : ed.salidaOpcional && relDe(S, j) < j.tf ? null : j.tf;
+  const hora = v => (v == null ? '' : hm(v));
+  return '<form class="horas-form" data-form="horas" data-j="' + id + '" novalidate>' +
+    '<p>Para el turno en que no pudo fichar. Queda registrado que lo cargaste vos y por qué.</p>' +
+    (ed.entrada ? '<label for="hr-in-' + id + '">Entrada<input type="time" id="hr-in-' + id + '" value="' + hora(entVal) + '"></label>'
+      : '<p class="horas-fija">Entrada ' + hm(j.entrada) + ', marcada por la persona.</p>') +
+    (ed.salida ? '<label for="hr-out-' + id + '">Salida<input type="time" id="hr-out-' + id + '" value="' + hora(salVal) + '"' + (ed.salidaOpcional ? ' aria-describedby="hr-nota-' + id + '"' : '') + '></label>'
+      : '<p class="horas-fija">Salida ' + hm(j.salida) + ', marcada por la persona.</p>') +
+    '<label for="hr-mot-' + id + '">Motivo<select id="hr-mot-' + id + '">' + Object.keys(MOTIVOS_HORAS).map(m => '<option value="' + m + '"' + (m === k.motivo ? ' selected' : '') + '>' + MOTIVOS_HORAS[m] + '</option>').join('') + '</select></label>' +
+    (ed.salida && ed.salidaOpcional ? '<p class="sub" id="hr-nota-' + id + '">Si todavía está trabajando, dejá la salida vacía: la marca después.</p>' : '') +
+    '<p class="error" role="alert">' + esc(k.error || '') + '</p>' +
+    '<div class="botones"><button class="btn chico primario" type="submit" id="hr-ok-' + id + '">Guardar horas</button><button class="btn chico" type="button" data-a="horas-cerrar" id="hr-no-' + id + '">Cancelar</button></div>' +
+  '</form>';
+}
+/* Lo que la persona escribió en el formulario de horas, en minutos del día (null si quedó vacío). */
+function leerHoras(f) {
+  const id = f.dataset.j, v = x => { const el = document.getElementById(x + id); return el ? el.value : ''; };
+  const n = x => { const t = v(x); return t ? aMin(t) : null; };
+  return { entrada: n('hr-in-'), salida: n('hr-out-'), motivo: v('hr-mot-') };
 }
 
 function tableroHtml() {
@@ -606,8 +639,8 @@ function vistaSupervisor() {
     let accion = '';
     if (!j.cerrada && !j.justif) accion = '<button class="btn chico" type="button" data-a="asistido" data-j="' + j.id + '" id="asis-' + j.id + '">' + (j.entrada == null ? 'Fichar entrada' : 'Fichar salida') + '</button>';
     return '<tr><td><span class="nombre">' + esc(nombreCompleto(c)) + '</span></td><td>' + esc(sedeNombre(S, j.sede)) + '</td><td>' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '</td>' +
-      '<td>' + (j.justif ? 'No ficha' : j.entrada == null ? 'Pendiente' : hm(j.entrada) + (j.metodoIn === 'supervisor' ? ', asistida' : '') + (REAL ? respaldoCorto(j.ubiIn) : '')) + '</td>' +
-      '<td>' + (j.justif ? 'No ficha' : j.salida == null ? (j.cerrada && j.entrada != null ? 'Sin marcar' : 'Pendiente') : hm(j.salida) + (j.metodoOut === 'supervisor' ? ', asistida' : '') + (REAL ? respaldoCorto(j.ubiOut) : '')) + '</td>' +
+      '<td>' + (j.justif ? 'No ficha' : j.entrada == null ? 'Pendiente' : hm(j.entrada) + (j.metodoIn === 'supervisor' ? ', por supervisión' : '') + (REAL ? respaldoCorto(j.ubiIn) : '')) + '</td>' +
+      '<td>' + (j.justif ? 'No ficha' : j.salida == null ? (j.cerrada && j.entrada != null ? 'Sin marcar' : 'Pendiente') : hm(j.salida) + (j.metodoOut === 'supervisor' ? ', por supervisión' : '') + (REAL ? respaldoCorto(j.ubiOut) : '')) + '</td>' +
       '<td><span class="estado-celda">' + chip(e.estado) + '<span>' + esc(e.detalle) + '</span></span></td><td class="num">' + accion + '</td></tr>';
   }).join('');
 
@@ -620,7 +653,7 @@ function vistaSupervisor() {
   }).join('');
 
   const bit = S.bitacora.slice(0, 6).map(b => '<li class="renglon dos"><div><p>' + esc(cap(b.texto)) + '</p><p class="sub">Supervisión, ' + fechaCorta(b.f) + ' ' + hm(b.m) + '</p></div>' +
-    (b.tipo === 'rev' || b.tipo === 'justif' ? '<div class="renglon-accion"><button class="btn chico" type="button" data-a="deshacer" data-b="' + b.id + '" id="des-' + b.id + '">Deshacer</button></div>' : '<span></span>') + '</li>').join('');
+    (b.tipo === 'rev' || b.tipo === 'justif' || b.manual ? '<div class="renglon-accion"><button class="btn chico" type="button" data-a="deshacer" data-b="' + b.id + '" id="des-' + b.id + '">Deshacer</button></div>' : '<span></span>') + '</li>').join('');
 
   const avisos = S.avisos.map(x => '<li class="renglon dos"><div><p>' + esc(x.texto) + '</p><p class="sub">Administración, ' + fechaCorta(x.f) + ' ' + hm(x.m) + '</p></div>' +
     '<div class="renglon-accion"><button class="btn chico" type="button" data-a="quitar-aviso" data-id="' + x.id + '" id="av-' + x.id + '">Visto</button></div></li>').join('');
@@ -642,8 +675,9 @@ function vistaSupervisor() {
     '<section class="seccion"><h2>Inasistencias sin justificar</h2><ul class="panel">' +
       (inas.length ? inas.map(j => '<li class="renglon">' + chip('rojo') + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">' + cap(fechaLarga(j.f)) + ', ' + esc(sedeNombre(S, j.sede)) + ' de ' + hm(j.ti) + ' a ' + hm(j.tf) + '. ' + (j.descargo ? 'Avisó: ' + esc(j.descargo) : 'Sin aviso del colaborador.') + '</p></div>' +
         '<form class="renglon-accion" data-form="justificar" data-j="' + j.id + '"><label class="oculto" for="mot-' + j.id + '">Motivo</label><select id="mot-' + j.id + '"><option value="aviso">Ausencia con aviso</option><option value="licencia">Licencia</option><option value="franco">Franco</option></select>' +
-        '<button class="btn chico" type="submit" id="jus-' + j.id + '">Justificar</button></form></li>').join('') : '<li class="vacio">No hay inasistencias sin justificar este mes.</li>') + '</ul></section>' +
+        '<button class="btn chico" type="submit" id="jus-' + j.id + '">Justificar</button>' + horasBoton(j, 'inas', 'Trabajó: cargar horas') + '</form>' + horasForm(j, 'inas') + '</li>').join('') : '<li class="vacio">No hay inasistencias sin justificar este mes.</li>') + '</ul></section>' +
     '<section class="seccion"><h2>Tablero de ' + nombreMes(S.hoy) + '</h2><div class="panel">' + tableroHtml() + '</div></section>' +
+    historialHtml() +
     '<section class="seccion"><h2>Novedades</h2><ul class="panel">' + (novs || '<li class="vacio">No hay novedades cargadas.</li>') + '</ul></section>' +
     '<section class="seccion"><h2>Últimas resoluciones</h2><p class="bajada">Cada corrección queda registrada con fecha y hora, y se puede deshacer.</p><ul class="panel">' + (bit || '<li class="vacio">Todavía no hay resoluciones.</li>') + '</ul></section>' +
   '</div>';
@@ -656,6 +690,52 @@ function advertenciasHtml() {
   return '<section class="seccion"><h2>Advertencias por demoras</h2><p class="bajada">Personas que esta semana llegaron tarde ' + limiteAdvertencia(S) + ' días o más. Cada una lo ve también en su cronograma.</p><ul class="panel">' +
     lista.map(x => '<li class="renglon">' + chip('amarillo', x.tardes.length) + '<div><p class="nombre">' + esc(nombreCompleto(x.c)) + '</p><p class="sub">Llegó tarde ' + enLista(x.dias.map(d => diaCorto(d.f) + ' (' + dur(d.tarde) + ')')) + '.</p></div><span></span></li>').join('') +
     '</ul></section>';
+}
+
+/* Historial de una persona: la ficha para hablar con datos. En la versión real los meses viejos los manda el servidor aparte. */
+function personasHistorial() { return S.colabs.filter(c => c.rol === 'colaborador' || asigsDe(S, c.id).length); }
+function desdeHistorial() { let m = mesDe(S.hoy); for (let i = 0; i < 5; i++) m = mesAnterior(m); return m + '-01'; }
+function historialHtml() {
+  const ps = personasHistorial();
+  if (!ps.length) return '';
+  const sel = ps.find(x => x.id === S.ui.histPersona) || null;
+  return '<section class="seccion" id="historial"><h2>Historial de una persona</h2><p class="bajada">Asistencia, demoras, advertencias y novedades de los últimos seis meses, para hablar con datos.</p>' +
+    '<label class="campo campo-persona" for="hp-persona">Persona<select id="hp-persona"><option value="">Elegí a alguien</option>' +
+      ps.map(x => '<option value="' + x.id + '"' + (sel && x.id === sel.id ? ' selected' : '') + '>' + esc(nombreCompleto(x)) + (x.activa === false ? ' (de baja)' : '') + '</option>').join('') + '</select></label>' +
+    (sel ? fichaHtml(sel) : '') + '</section>';
+}
+function fichaHtml(c) {
+  let X = S, desde = desdeHistorial();
+  if (REAL) {
+    const h = datosHistorial(c.id);
+    if (!h || h.cargando) return '<p class="panel vacio" id="ficha">Buscando el historial de ' + esc(c.nombre) + '…</p>';
+    if (h.error) return '<p class="panel vacio" id="ficha">' + esc(h.error) + '</p>';
+    X = h.S;
+    desde = h.desde;
+  }
+  const H = historialPersona(X, c.id, desde), mesHoy = mesDe(S.hoy);
+  const meses = H.meses.filter(m => m.mes === mesHoy || m.turnos || m.justificadas || m.tardes.length);
+  const asigs = asigsDe(S, c.id).filter(a => a.activa !== false);
+  const turnos = asigs.map(a => esc(sedeNombre(S, a.sede)) + ' de ' + hm(a.ti) + ' a ' + hm(a.tf) + ', ' + listaDias(a.dias)).join('; ');
+  const dato = (t, v, cls) => '<div' + (cls ? ' class="' + cls + '"' : '') + '><dt>' + t + '</dt><dd>' + v + '</dd></div>';
+  const filas = meses.map(m => '<div class="ficha-mes"><p class="ficha-mes-t">' + cap(nombreMes(m.mes + '-01')) + (m.mes === mesHoy ? ', en curso' : '') + '</p><dl>' +
+    dato('Turnos', m.turnos) + dato('Completos', m.completos) +
+    dato('Llegadas tarde', m.tardes.length + (m.tardes.length ? ' <span class="sub">(' + dur(m.demora) + ')</span>' : ''), m.tardes.length ? 'obs' : '') +
+    dato('Faltas', m.faltas, m.faltas ? 'falta' : '') + dato('Justificadas', m.justificadas) +
+    dato('Horas', dur(m.horas)) + dato('Hora extra', m.extra ? dur(m.extra) : '0') + '</dl></div>').join('');
+  const evs = H.eventos.slice(0, 8).map(e => '<li class="renglon dos-c">' + chip(e.tipo === 'falta' ? 'rojo' : e.tipo === 'tarde' ? 'amarillo' : 'justificada') +
+    '<div><p class="nombre">' + cap(fechaLarga(e.j.f)) + '</p><p class="sub">' + esc(sedeNombre(S, e.j.sede)) + ' de ' + hm(e.j.ti) + ' a ' + hm(e.j.tf) + '. ' + esc(e.texto) + (/[.!?…]$/.test(e.texto) ? '' : '.') + '</p></div></li>').join('');
+  const adv = H.advertencias.map(w => '<li class="renglon dos-c">' + chip('amarillo', w.dias.length) + '<div><p class="nombre">Semana del ' + fechaMedia(w.lunes) + '</p><p class="sub">Llegó tarde ' + enLista(w.dias.map(d => diaCorto(d.f) + ' (' + dur(d.tarde) + ')')) + '.</p></div></li>').join('');
+  const novs = H.novedades.slice(0, 5).map(n => '<li class="renglon dos-c"><span class="pill est-' + n.estado + '">' + ESTADOS_NOV[n.estado] + '</span><div><p class="nombre">' + TIPOS_NOV[n.tipo] + ', ' + fechaMedia(n.f) + '</p><p class="sub">' + esc(n.texto) + '</p></div></li>').join('');
+  return '<div class="panel ficha" id="ficha">' +
+    '<div class="ficha-cabeza"><div><h3>' + esc(nombreCompleto(c)) + '</h3><p class="sub">' + (c.activa === false ? 'Dada de baja. ' : '') + (turnos ? 'Trabaja en ' + turnos + '.' : 'Sin asignaciones vigentes.') + '</p></div>' +
+      (REAL ? restablecerHtml(c) : '') + '</div>' +
+    filas +
+    '<p class="pie-tabla">Turnos: los ya cerrados, sin contar las ausencias justificadas. Completos: en verde o con hora extra verificada. Llegadas tarde: días, con la demora sumada. Horas: las que cuentan para la preliquidación.</p>' +
+    '<h4>Advertencias por demoras</h4>' + (adv ? '<ul>' + adv + '</ul>' : '<p class="sub ficha-vacio">Ninguna en estos meses.</p>') +
+    '<h4>Faltas, demoras y ausencias</h4>' + (evs ? '<ul>' + evs + '</ul>' : '<p class="sub ficha-vacio">Nada para marcar en estos meses.</p>') +
+    '<h4>Novedades que mandó</h4>' + (novs ? '<ul>' + novs + '</ul>' : '<p class="sub ficha-vacio">Ninguna en estos meses.</p>') +
+  '</div>';
 }
 
 /* ---------- Administración ---------- */
@@ -1422,6 +1502,8 @@ document.addEventListener('click', ev0 => {
     if (que) aviso(cap(S.bitacora[0].texto) + '.');
   }
   else if (a === 'detalle') S.ui.detalle = S.ui.detalle === b.dataset.j ? null : b.dataset.j;
+  else if (a === 'horas-abrir') S.ui.horas = { j: b.dataset.j, donde: b.dataset.donde, motivo: 'telefono', error: '' };
+  else if (a === 'horas-cerrar') S.ui.horas = null;
   else if (a === 'deshacer') { deshacer(S, b.dataset.b); aviso('Resolución deshecha.'); }
   else if (a === 'quitar-aviso') quitarAviso(S, b.dataset.id);
   else if (a === 'admin') { S.ui.admin = b.dataset.tab; S.ui.errores = {}; if (!b.closest('.subtabs')) arriba = true; }
@@ -1465,6 +1547,7 @@ document.addEventListener('change', ev0 => {
   const ds = t.dataset;
   if (t.name === 'tema') { if (t.checked) { ponerTema(t.value); render(); } return; }
   if (t.id === 'cp-persona') { S.ui.cronoPersona = t.value; S.ui.semanaC = null; render(); return; }
+  if (t.id === 'hp-persona') { S.ui.histPersona = t.value; if (REAL) pedirHistorial(t.value); else render(); return; }
   if (REAL && cambioReal(t)) return;
   if (t.id === 'reloj-hora') { ponerHora(aMin(t.value)); return; }
   if (t.id === 'sel-colab') { elegirColab(S, t.value); limpiarColab(); render(); return; }
@@ -1550,6 +1633,11 @@ document.addEventListener('submit', ev0 => {
   else if (tipo === 'justificar') {
     const err = justificar(S, f.dataset.j, val('mot-' + f.dataset.j));
     aviso(err || cap(S.bitacora[0].texto) + '.');
+  }
+  else if (tipo === 'horas') {
+    const h = leerHoras(f), err = cargarHoras(S, f.dataset.j, h);
+    if (err) S.ui.horas = Object.assign({}, S.ui.horas, h, { error: err });
+    else { S.ui.horas = null; aviso(cap(S.bitacora[0].texto) + '.'); }
   }
   else if (tipo === 'asig') {
     const colabId = val('as-colab'), antes = S.avisos.length;

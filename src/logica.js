@@ -322,6 +322,45 @@ function advertencias(S, lunes) {
   return o;
 }
 
+/* Historial de una persona desde `desde` hasta hoy, para hablar con datos: por mes, los turnos cerrados, los completos (verde o
+   estrella), los días con llegada tarde y los minutos de demora, las faltas sin justificar, las ausencias justificadas, las horas
+   trabajadas (como en la preliquidación) y la hora extra verificada. También las semanas con advertencia, lo último que pasó
+   (faltas, demoras y ausencias) y las novedades que mandó. */
+function historialPersona(S, cId, desde) {
+  const meses = {}, eventos = [], semanas = [];
+  const mes = m => meses[m] = meses[m] || { mes: m, turnos: 0, completos: 0, tardes: [], demora: 0, faltas: 0, justificadas: 0, horas: 0, extra: 0, revision: 0 };
+  for (let m = mesDe(S.hoy); m >= mesDe(desde); m = mesAnterior(m)) mes(m);
+  for (const j of S.jornadas) {
+    if (j.c !== cId || j.f < desde || j.f > S.hoy) continue;
+    const o = mes(mesDe(j.f)), e = ev(S, j);
+    if (j.justif) { o.justificadas++; eventos.push({ j: j, tipo: 'justificada', texto: 'Ausencia justificada: ' + MOTIVOS[j.justif].toLowerCase() }); continue; }
+    if (llegoTarde(j, e, S.P)) {
+      if (o.tardes.indexOf(j.f) < 0) o.tardes.push(j.f);
+      o.demora += e.demora;
+      eventos.push({ j: j, tipo: 'tarde', texto: 'Llegó ' + dur(e.demora) + ' tarde' });
+    }
+    if (!j.cerrada) continue;
+    o.turnos++;
+    if (e.estado === 'verde' || e.estado === 'estrella') o.completos++;
+    if (e.inasistencia) { o.faltas++; eventos.push({ j: j, tipo: 'falta', texto: j.descargo ? 'Falta sin justificar. Avisó: ' + j.descargo : 'Falta sin justificar, sin aviso' }); }
+    if (e.pendiente) o.revision++;
+    o.horas += acreditado(j, e, S.P).min;
+    o.extra += e.extra;
+  }
+  for (let l = lunesDe(desde); l <= S.hoy; l = sumarDias(l, 7)) {
+    const w = semanaColab(S, cId, l);
+    if (w.advertencia) semanas.push({ lunes: l, dias: w.dias.filter(d => d.tarde).map(d => ({ f: d.f, tarde: d.tarde })) });
+  }
+  eventos.sort((a, b) => -porInicio(a.j, b.j));
+  return {
+    desde: desde,
+    meses: Object.keys(meses).sort().reverse().map(m => meses[m]),
+    advertencias: semanas.reverse(),
+    eventos: eventos,
+    novedades: S.novedades.filter(n => n.c === cId && n.f >= desde)
+  };
+}
+
 /* Pantallas de sede que no se conectan: más de 30 minutos con un turno de esa sede en curso o por empezar
    en la próxima hora, o más de un día en cualquier caso. Solo la versión real conoce las pantallas. */
 function pantallasSinSenal(S) {
@@ -912,6 +951,7 @@ function deshacer(S, bId) {
   const b = S.bitacora[i], j = porId(S, b.j);
   if (j && b.tipo === 'rev') { j.rev = null; j.salidaVal = null; }
   if (j && b.tipo === 'justif') j.justif = null;
+  if (j && b.manual && b.antes) Object.assign(j, b.antes);
   S.bitacora.splice(i, 1);
 }
 function fichajeAsistido(S, jId) {
@@ -927,6 +967,59 @@ function fichajeAsistido(S, jId) {
   j.salida = Math.max(relDe(S, j), j.entrada); j.metodoOut = 'supervisor'; j.cerrada = true;
   anotar(S, 'asistido', j.id, quien + ': salida asistida a las ' + hm(j.salida));
   return 'salida';
+}
+/* Carga manual de horas, para el turno en que la persona no pudo fichar. Supervisión completa lo que falta o corrige lo que
+   cargó ella misma (o el cierre automático); nunca pisa una marca hecha por la persona. Devuelve qué se puede cargar, o null. */
+const MOTIVOS_HORAS = { telefono: 'No le anduvo el teléfono', senal: 'No había señal ni internet', pantalla: 'No andaba la pantalla o el QR', olvido: 'Se olvidó de fichar', otro: 'Otro motivo' };
+function horasEditables(S, j) {
+  if (!j || j.justif || relDe(S, j) < j.ti) return null;
+  const entrada = j.entrada == null || !esPropia(j.metodoIn), salida = j.salida == null || !esPropia(j.metodoOut);
+  if (!entrada && !salida) return null;
+  /* Sin entrada y con el turno abierto, la salida puede quedar para después: la persona sigue trabajando. */
+  return { entrada: entrada, salida: salida, salidaOpcional: entrada && !j.cerrada };
+}
+/* La hora del día más cercana a `ref`: un turno de noche toma la salida del día siguiente y una entrada temprana, la del día. */
+function cerca(m, ref) {
+  let o = null;
+  for (const x of [m - 1440, m, m + 1440]) if (o == null || Math.abs(x - ref) < Math.abs(o - ref)) o = x;
+  return o;
+}
+/* `d.entrada` y `d.salida` son horas del día en minutos (null si no se cargan); `d.motivo`, una clave de MOTIVOS_HORAS. */
+function cargarHoras(S, jId, d) {
+  const j = porId(S, jId), ed = horasEditables(S, j);
+  if (!ed) return 'Ese turno ya no admite carga manual.';
+  if (!MOTIVOS_HORAS[d.motivo]) return 'Elegí el motivo.';
+  const ya = relDe(S, j);
+  let ent = j.entrada, sal = null;
+  if (ed.entrada) {
+    if (d.entrada == null) return 'Indicá la hora de entrada.';
+    ent = cerca(d.entrada, j.ti);
+    if (ent < j.ti - 180 || ent >= j.tf) return 'La entrada tiene que estar dentro del turno, de ' + hm(j.ti) + ' a ' + hm(j.tf) + ', o hasta 3 horas antes.';
+    if (ent > ya) return 'La entrada no puede ser más tarde que ahora.';
+    if (!ed.salida && ent >= j.salida) return 'La entrada tiene que ser anterior a la salida de las ' + hm(j.salida) + '.';
+  }
+  if (ed.salida) {
+    if (d.salida == null) { if (!ed.salidaOpcional) return 'Indicá la hora de salida.'; }
+    else {
+      sal = cerca(d.salida, j.tf);
+      if (sal <= ent) return 'La salida tiene que ser posterior a la entrada de las ' + hm(ent) + '.';
+      if (sal > j.tf + 360) return 'La salida puede ser hasta 6 horas después del fin del turno, a las ' + hm(j.tf) + '.';
+      if (sal > ya) return 'La salida no puede ser más tarde que ahora.';
+    }
+  }
+  const antes = { entrada: j.entrada, salida: j.salida, metodoIn: j.metodoIn, metodoOut: j.metodoOut, cerrada: j.cerrada, conf: j.conf, decl: j.decl, rev: j.rev, salidaVal: j.salidaVal };
+  if (ed.entrada) { j.entrada = ent; j.metodoIn = 'supervisor'; }
+  if (sal != null) { j.salida = sal; j.metodoOut = 'supervisor'; j.cerrada = true; j.conf = false; j.decl = null; j.rev = null; j.salidaVal = null; }
+  j.manual = true; j.tocada = true;
+  const motivo = MOTIVOS_HORAS[d.motivo];
+  anotar(S, 'asistido', j.id, quienDonde(S, j) + ': ' + textoHoras(ed.entrada ? ent : null, sal) + ' (' + motivo.charAt(0).toLowerCase() + motivo.slice(1) + ')');
+  S.bitacora[0].manual = true;
+  S.bitacora[0].antes = antes;
+  return '';
+}
+function textoHoras(ent, sal) {
+  if (ent != null && sal != null) return 'horas cargadas a mano, de ' + hm(ent) + ' a ' + hm(sal);
+  return ent != null ? 'entrada cargada a mano, a las ' + hm(ent) : 'salida cargada a mano, a las ' + hm(sal);
 }
 function estadoNovedad(S, nId, estado) {
   const n = S.novedades.find(x => x.id === nId);
