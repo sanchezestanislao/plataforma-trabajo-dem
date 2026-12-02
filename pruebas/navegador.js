@@ -715,6 +715,23 @@ function contiene(real, parte, nombre) {
   await page.fill('#p-advertencia', '2');
   await page.locator('#p-advertencia').blur();
 
+  // Administración ve la semana de cada persona, igual que en su teléfono
+  await page.click('#adm-cronograma');
+  igual([await page.getAttribute('#cv-sede', 'aria-pressed'), await page.locator('#grilla-seccion').count()], ['true', 1], 'el cronograma de administración abre por sede');
+  await page.click('#cv-persona');
+  await page.waitForSelector('#crono-persona');
+  igual([await page.getAttribute('#cv-persona', 'aria-pressed'), await page.inputValue('#cp-persona'), await txt('#crono-persona > .sub')], ['true', 'c1', 'Así lo ve Marta:'], 'por persona arranca con la primera que tiene turnos');
+  igual(await luces(), ['Lunes 23: cumplido', 'Martes 24: en revisión', 'Miércoles 25: con demora', 'Jueves 26: cumplido con hora extra', 'Viernes 27: con demora', 'Sábado 28: sin turno', 'Domingo 29: sin turno'],
+    'con las mismas luces que Marta ve en su teléfono');
+  igual(await txt('#crono-persona .nota.falta'), 'Advertencia por demoras. Esta semana llegaste tarde 2 días: miércoles 25 y viernes 27.', 'y el mismo aviso');
+  await page.click('#sc-sig');
+  igual([await txt('#crono-persona .semana-c b'), (await luces())[0]], ['La semana que viene', 'Lunes 30: por venir'], 'puede mirar lo que le toca la semana que viene');
+  await page.selectOption('#cp-persona', 'c3');
+  igual([await txt('#crono-persona > .sub'), await txt('#crono-persona .semana-c b')], ['Así lo ve Lucía:', 'Esta semana'], 'al cambiar de persona vuelve a la semana actual');
+  await cap('30-cronograma-por-persona', { fullPage: true });
+  await page.click('#cv-sede');
+  igual(await page.locator('#grilla-seccion').count(), 1, 'y vuelve a la grilla por sede');
+
   await browser.close();
   if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   console.log(ok + ' correctas, ' + mal + ' fallas');

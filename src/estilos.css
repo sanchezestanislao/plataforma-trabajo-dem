@@ -310,6 +310,13 @@ td.num,th.num{text-align:right;white-space:nowrap}
 /* Turnos del día en el teléfono */
 /* Cronograma del colaborador: la semana como un semáforo de siete luces, y abajo el detalle de cada día */
 .semana-c{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
+.vista-sel{display:flex;width:fit-content;max-width:100%;flex-wrap:wrap;gap:4px;padding:4px;margin:0 0 20px;background:var(--superficie);border:1px solid var(--linea);border-radius:999px}
+.vista-sel button{padding:8px 18px;border:0;border-radius:999px;background:none;color:var(--tinta-2);font:inherit;font-weight:600;cursor:pointer}
+.vista-sel button:hover{color:var(--tinta)}
+.vista-sel button[aria-pressed="true"]{background:var(--tinta);color:var(--superficie)}
+.campo-persona{max-width:440px;margin:0 0 16px}
+.vista-telefono{max-width:440px}
+.vista-telefono > .sub{margin:0 0 12px}
 .semana-c p{display:flex;flex-direction:column}
 .semana-c p b{font-family:var(--display);font-weight:800;font-size:17px}
 .semana-c p span{font-size:14px;color:var(--tinta-2)}

@@ -953,7 +953,8 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
 
     /* ---------- Cronograma de la semana, en el teléfono de Marta ---------- */
     await marta2.click('#tab-cronograma');
-    igual(await marta2.$$eval('.sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label'))),
+    const lucesMarta = await marta2.$$eval('.sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label')));
+    igual(lucesMarta,
       ['Lunes 30: con falta o demora grande', 'Martes 1: con falta o demora grande', 'Miércoles 2: por venir', 'Jueves 3: por venir', 'Viernes 4: por venir', 'Sábado 5: sin turno', 'Domingo 6: sin turno'],
       'el cronograma muestra la falta del lunes, el turno de hoy todavía sin ingresar y lo que viene en gris');
     contiene(await txt(marta2, '.lista-semana .fila >> nth=0'), '08:00 a 15:00. Inasistencia', 'con el detalle de cada día');
@@ -1015,6 +1016,17 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     const filaT = n => titular.locator('.tabla-personas tbody tr', { hasText: n });
     contiene(await pulsar(titular, filaT('Inés Vidal').locator('button', { hasText: 'Dar de baja' })), 'Persona dada de baja', 'el superadministrador sí puede dar de baja a otra cuenta de administración');
     igual(persona('Inés').activa, false, 'que queda de baja');
+    /* La semana de cada persona, como la ve en su teléfono */
+    await titular.click('#adm-cronograma');
+    await titular.click('#cv-persona');
+    await titular.waitForSelector('#crono-persona');
+    await titular.selectOption('#cp-persona', String(persona('Marta').id));
+    const lucesDe = page => page.$$eval('#crono-persona .sem-carcasa .luz', l => l.map(e => e.getAttribute('aria-label')));
+    igual(await lucesDe(titular), lucesMarta, 'administración ve la semana de Marta igual que ella en su teléfono');
+    igual(await titular.$$eval('#cp-persona option', l => l.map(o => o.textContent)), ['Marta Giménez', 'Ramón Ortiz', 'Lucía Paredes'], 'y elige entre quienes tienen turnos asignados');
+    await titular.click('#sc-sig');
+    igual((await lucesDe(titular)).slice(0, 2), ['Lunes 7: por venir', 'Martes 8: por venir'], 'con lo que le toca la semana que viene');
+    await cap(titular, '32-semana-por-persona', { fullPage: true });
     await cap(titular, '31-superadministrador', { fullPage: true });
 
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }

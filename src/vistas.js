@@ -343,8 +343,10 @@ function semanaElegida(c) {
   return l && esFecha(l) && dIso(l) === 1 && l >= r.min && l <= r.max ? l : r.actual;
 }
 function diaCorto(f) { return DIAS[diaSemana(f)] + ' ' + fechaObj(f).getUTCDate(); }
-function cronogramaHtml(c) {
+/* ajeno: la semana de otra persona, vista desde Administración tal como ella la ve en su teléfono. */
+function cronogramaHtml(c, ajeno) {
   const r = semanasCronograma(c), lunes = semanaElegida(c), w = semanaColab(S, c.id, lunes);
+  const de = ajeno ? ' data-c="' + c.id + '"' : '';
   const esta = lunes === r.actual, dif = diasEntre(r.actual, lunes) / 7;
   const titulo = esta ? 'Esta semana' : dif === -1 ? 'La semana pasada' : dif === 1 ? 'La semana que viene' : dif < 0 ? 'Hace ' + (-dif) + ' semanas' : 'Dentro de ' + dif + ' semanas';
   const luces = w.dias.map(d => {
@@ -371,12 +373,12 @@ function cronogramaHtml(c) {
       (ts || '<p class="det sin-turno">Sin turnos</p>') + '</div></li>';
   }).join('');
   return '<section class="bloque cronograma-c">' +
-    '<h2 class="titulo-tab">Cronograma</h2>' +
+    (ajeno ? '' : '<h2 class="titulo-tab">Cronograma</h2>') +
     '<div class="semana-c"><p><b>' + titulo + '</b><span>' + cap(rango(w.lunes, w.domingo)) + '</span></p>' +
       '<div class="botones">' +
-        (lunes > r.min ? '<button class="btn chico" type="button" data-a="semana-c" data-d="-7" id="sc-ant">Anterior</button>' : '') +
-        (esta ? '' : '<button class="btn chico" type="button" data-a="semana-c" data-d="0" id="sc-hoy">Esta semana</button>') +
-        (lunes < r.max ? '<button class="btn chico" type="button" data-a="semana-c" data-d="7" id="sc-sig">Siguiente</button>' : '') +
+        (lunes > r.min ? '<button class="btn chico" type="button" data-a="semana-c" data-d="-7"' + de + ' id="sc-ant">Anterior</button>' : '') +
+        (esta ? '' : '<button class="btn chico" type="button" data-a="semana-c" data-d="0"' + de + ' id="sc-hoy">Esta semana</button>') +
+        (lunes < r.max ? '<button class="btn chico" type="button" data-a="semana-c" data-d="7"' + de + ' id="sc-sig">Siguiente</button>' : '') +
       '</div></div>' +
     '<div class="sem-luces"><div class="sem-carcasa">' + luces + '</div><div class="sem-dias" aria-hidden="true">' + letras + '</div></div>' +
     '<ul class="leyenda leyenda-c"><li>' + chip('verde') + 'Cumplido</li><li>' + chip('amarillo') + 'Con demora</li><li>' + chip('rojo') + 'Falta</li><li>' + chip('programada') + 'Por venir</li></ul>' +
@@ -715,7 +717,23 @@ function diaGrilla(o, y, alto, col) {
   return '<div class="g-dia' + (esHoy ? ' hoy' : '') + '" style="grid-column:' + col + '"><div class="g-cab"><span class="g-fecha"><strong>' + cap(fechaCorta(o.f)) + (esHoy ? ', hoy' : '') + '</strong>' + pillFeriado(o.f) + '</span>' + estado + '</div><div class="g-cuerpo" style="height:' + alto + 'px">' + cuerpo + '</div></div>';
 }
 
+/* Quienes tienen turnos asignados: la vista por persona muestra su semana como la ven ellos. */
+function conTurnos() { return S.colabs.filter(c => c.activa !== false && asigsDe(S, c.id).some(a => a.activa !== false)); }
+function vistaCronoSel(v) {
+  const b = (k, t) => '<button type="button" data-a="crono-vista" data-v="' + k + '" id="cv-' + k + '" aria-pressed="' + (v === k) + '">' + t + '</button>';
+  return '<div class="vista-sel" role="group" aria-label="Cómo ver el cronograma">' + b('sede', 'Por sede') + b('persona', 'Por persona') + '</div>';
+}
+function cronoPersonaHtml() {
+  const ps = conTurnos();
+  if (!ps.length) return vistaCronoSel('persona') + '<section class="seccion"><h2>Semana de cada persona</h2><p class="panel vacio">Todavía nadie tiene turnos asignados. Se cargan en ' + (REAL ? 'Asignaciones' : 'Personal y asignaciones') + '.</p></section>';
+  const c = ps.find(x => x.id === S.ui.cronoPersona) || ps[0];
+  return vistaCronoSel('persona') +
+    '<section class="seccion"><h2>Semana de cada persona</h2><p class="bajada">Lo mismo que cada persona ve en su teléfono, en la pestaña Cronograma: lo que ya trabajó y lo que le toca según sus asignaciones, hasta cuatro semanas adelante.</p>' +
+      '<label class="campo campo-persona" for="cp-persona">Persona<select id="cp-persona">' + ps.map(x => '<option value="' + x.id + '"' + (x.id === c.id ? ' selected' : '') + '>' + esc(nombreCompleto(x)) + '</option>').join('') + '</select></label>' +
+      '<div class="panel relleno vista-telefono" id="crono-persona"><p class="sub">Así lo ve ' + esc(c.nombre) + ':</p>' + cronogramaHtml(c, true) + '</div></section>';
+}
 function adminCronograma() {
+  if (S.ui.cronoVista === 'persona') return cronoPersonaHtml();
   const sede = S.sedes.some(s => s.id === S.ui.sedeGrilla) ? S.ui.sedeGrilla : S.sedes[0].id;
   const lunes = S.ui.semana || lunesDe(S.hoy);
   const dias = SEMANA.map(i => sumarDias(lunes, i - 1));
@@ -762,7 +780,7 @@ function adminCronograma() {
       '<div class="renglon-accion"><button class="btn chico" type="button" data-a="ver-hueco" data-sede="' + h.sede + '" data-f="' + h.fechas[0] + '">Ver en la grilla</button></div></li>';
   }).join('');
 
-  return '<section class="seccion" id="grilla-seccion">' +
+  return vistaCronoSel('sede') + '<section class="seccion" id="grilla-seccion">' +
       '<h2>Grilla por sede</h2><p class="bajada">Cada columna es un día, de lunes a domingo. La banda de color es el horario contratado por el cliente y los bloques son las personas asignadas. La tira de la derecha cuenta las personas asignadas sobre las contratadas: en rojo, falta gente.</p>' +
       '<div class="sedes-sel">' + selSedes + '</div>' +
       '<div class="panel">' +
@@ -1410,8 +1428,9 @@ document.addEventListener('click', ev0 => {
   else if (a === 'ir-admin') { S.ui.admin = b.dataset.tab; S.ui.errores = {}; guardar(); return; } /* es un enlace: la dirección cambia sola y ahí se dibuja */
   else if (a === 'sede-grilla') S.ui.sedeGrilla = b.dataset.sede;
   else if (a === 'semana') { const n = Number(b.dataset.d); S.ui.semana = n ? sumarDias(S.ui.semana || lunesDe(S.hoy), n) : lunesDe(S.hoy); }
-  else if (a === 'semana-c') { const n = Number(b.dataset.d), cs = colabSel(S); S.ui.semanaC = n && cs ? sumarDias(semanaElegida(cs), n) : null; S.ui.arriba = true; }
-  else if (a === 'ver-hueco') { S.ui.sedeGrilla = b.dataset.sede; S.ui.semana = lunesDe(b.dataset.f); S.ui.admin = 'cronograma'; subir = true; }
+  else if (a === 'semana-c') { const n = Number(b.dataset.d), cs = b.dataset.c ? colab(S, b.dataset.c) : colabSel(S); S.ui.semanaC = n && cs ? sumarDias(semanaElegida(cs), n) : null; if (!b.dataset.c) S.ui.arriba = true; }
+  else if (a === 'crono-vista') { S.ui.cronoVista = b.dataset.v; S.ui.semanaC = null; }
+  else if (a === 'ver-hueco') { S.ui.sedeGrilla = b.dataset.sede; S.ui.semana = lunesDe(b.dataset.f); S.ui.admin = 'cronograma'; S.ui.cronoVista = 'sede'; subir = true; }
   else if (a === 'quitar-franja') { quitarFranja(S, b.dataset.id); aviso('Franja contratada quitada.'); }
   else if (a === 'quitar-licencia') { quitarLicencia(S, b.dataset.id); aviso('Ausencia quitada.'); }
   else if (a === 'quitar-feriado') { quitarFeriado(S, b.dataset.f); aviso('Fecha quitada del calendario.'); }
@@ -1445,6 +1464,7 @@ document.addEventListener('change', ev0 => {
   if (!S || !t || !t.dataset) return;
   const ds = t.dataset;
   if (t.name === 'tema') { if (t.checked) { ponerTema(t.value); render(); } return; }
+  if (t.id === 'cp-persona') { S.ui.cronoPersona = t.value; S.ui.semanaC = null; render(); return; }
   if (REAL && cambioReal(t)) return;
   if (t.id === 'reloj-hora') { ponerHora(aMin(t.value)); return; }
   if (t.id === 'sel-colab') { elegirColab(S, t.value); limpiarColab(); render(); return; }
