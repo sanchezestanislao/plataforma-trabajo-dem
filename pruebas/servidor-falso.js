@@ -751,7 +751,13 @@ function crear(opciones) {
     let ruta = decodeURIComponent(u.pathname);
     if (ruta === '/') ruta = '/index.html';
     const archivo = path.join(carpeta, ruta);
-    if (archivo.indexOf(carpeta) !== 0 || !fs.existsSync(archivo) || fs.statSync(archivo).isDirectory()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('No encontrado'); return; }
+    if (archivo.indexOf(carpeta) !== 0 || !fs.existsSync(archivo) || fs.statSync(archivo).isDirectory()) {
+      /* Como el hosting: con 404.html, lo que no existe contesta 404; sin él, contesta la página principal. */
+      const p404 = path.join(carpeta, '404.html');
+      if (fs.existsSync(p404)) { res.writeHead(404, Object.assign({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }, extras)); res.end(fs.readFileSync(p404)); }
+      else { res.writeHead(200, Object.assign({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }, extras)); res.end(fs.readFileSync(path.join(carpeta, 'index.html'))); }
+      return;
+    }
     res.writeHead(200, Object.assign({ 'Content-Type': TIPOS[path.extname(archivo)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }, extras));
     res.end(fs.readFileSync(archivo));
   }

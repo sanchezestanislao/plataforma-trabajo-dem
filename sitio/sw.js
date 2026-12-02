@@ -3,8 +3,19 @@ const VERSION = '070120ad8f9b';
 const CACHE = 'plataforma-' + VERSION;
 const BASE = ["./", "app.b28cac36575b.js", "qr.18ae399f8118.js", "tema.ecdb59919648.js", "manifest.webmanifest", "tipografia/overpass-latin-wght-normal.woff2", "iconos/icono-192.png", "iconos/icono-512.png", "iconos/icono-adaptable-512.png", "iconos/apple-touch-icon.png"];
 
+/* Mientras el hosting termina de publicar una versión, un archivo nuevo puede llegar como página (o no llegar).
+   Guardarlo así dejaría la aplicación sin funcionar en ese teléfono: solo se guarda lo que llegó bien. */
+const esPagina = r => (r.headers.get('content-type') || '').indexOf('text/html') >= 0;
+const sirve = (u, r) => r.ok && !r.redirected && (u === './' || !esPagina(r));
+
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).then(() => self.skipWaiting()));
+  /* Todo o nada: si falta algo, sigue la versión anterior y se vuelve a intentar en la próxima visita. */
+  e.waitUntil(caches.open(CACHE)
+    .then(c => Promise.all(BASE.map(u => fetch(u, { cache: 'reload' }).then(r => {
+      if (!sirve(u, r)) throw new Error('No se pudo guardar ' + u);
+      return { u: u, r: r };
+    }))).then(rs => Promise.all(rs.map(x => c.put(x.u, x.r)))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -34,7 +45,7 @@ self.addEventListener('fetch', e => {
   /* Íconos, manifest y tipografía: primero la copia guardada. */
   e.respondWith(
     caches.match(req).then(hit => hit || fetch(req).then(r => {
-      if (r.ok) { const copia = r.clone(); caches.open(CACHE).then(c => c.put(req, copia)); }
+      if (r.ok && !esPagina(r)) { const copia = r.clone(); caches.open(CACHE).then(c => c.put(req, copia)); }
       return r;
     }))
   );

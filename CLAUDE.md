@@ -44,7 +44,9 @@ Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`.
 - `src/plantilla.html`: lo que va entre `<!--DEMO-->` y `<!--/DEMO-->` es solo de la demo; lo que va dentro de
   `<!--REAL … REAL-->`, solo de la versión real.
 - `src/sitio.js`, `src/sw.js`, `src/manifest.webmanifest`: instalación en el teléfono y arranque sin conexión.
-  `window.instalacion` le dice a Configuración si este equipo puede instalarla.
+  `window.instalacion` le dice a Configuración si este equipo puede instalarla. El service worker solo guarda lo que
+  llegó bien (nunca una página en lugar de un archivo) y se instala todo o nada; `sitio/404.html` hace que el hosting
+  conteste 404 a lo que no existe en vez de la página principal.
 - `supabase/migraciones/`: la base. Todo vive en el esquema `dem`, que la API no expone. La aplicación solo llama a las
   funciones de `public`, y cada una revisa quién llama y con qué rol. Los errores que se le muestran a la persona salen
   con código `DEM01`; `DEM02` es sin sesión o de baja, `DEM03` falta cambiar la clave inicial y `DEM04` sin permiso.

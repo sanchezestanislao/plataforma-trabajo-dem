@@ -65,6 +65,21 @@ INSTALAR = """<section class="instalar" id="instalar" hidden aria-label="Instala
 </section>"""
 
 # El navegador solo acepta código y datos de este sitio y del servidor de la plataforma.
+PAGINA_404 = """<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Plataforma de trabajo</title>
+</head>
+<body style="margin:0;padding:32px 20px;font:16px/1.5 system-ui,sans-serif">
+<h1 style="font-size:22px;margin:0 0 8px">Esta dirección no existe</h1>
+<p style="margin:0"><a href="/">Ir a la plataforma</a></p>
+</body>
+</html>
+"""
+
 CABECERAS = """/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
@@ -189,6 +204,9 @@ def armar_sitio():
 
     (sitio / "_headers").write_text(CABECERAS.replace("__SERVIDOR__", servidor["url"]), encoding="utf-8")
     (sitio / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8")
+    # Con 404.html, el hosting contesta 404 a lo que no existe en vez de mandar la página principal: así un teléfono
+    # nunca guarda una página en lugar de la aplicación mientras se publica una versión nueva.
+    (sitio / "404.html").write_text(PAGINA_404, encoding="utf-8")
     return len(html.encode("utf-8")), len(app.encode("utf-8")), version
 
 

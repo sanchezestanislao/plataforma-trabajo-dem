@@ -46,7 +46,7 @@ function contiene(real, parte, nombre) {
       const ctx = await browser.newContext(Object.assign({ viewport: { width: 390, height: 844 }, locale: 'es-AR' }, opciones || {}));
       ctx.on('page', p => {
         p.on('pageerror', e => errores.push('pageerror: ' + e.message));
-        p.on('console', m => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|status of 503/.test(m.text())) errores.push('console: ' + m.text()); });
+        p.on('console', m => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|status of 503/.test(m.text()) && !/app\.000000000000\.js/.test((m.location() || {}).url || '')) errores.push('console: ' + m.text()); });
       });
       return ctx;
     };
@@ -105,6 +105,12 @@ function contiene(real, parte, nombre) {
     igual(await page.evaluate(() => !!navigator.serviceWorker.controller), true, 'y controla la página');
     const guardado = await page.evaluate(async () => { const ks = await caches.keys(); const c = await caches.open(ks[0]); return [ks.length, (await c.keys()).map(r => new URL(r.url).pathname.replace(/\.[0-9a-f]{12}\./, '.*.')).sort()]; });
     igual(guardado, [1, ['/', '/app.*.js', '/iconos/apple-touch-icon.png', '/iconos/icono-192.png', '/iconos/icono-512.png', '/iconos/icono-adaptable-512.png', '/manifest.webmanifest', '/qr.*.js', '/tema.*.js', '/tipografia/overpass-latin-wght-normal.woff2']], 'guarda la página, la aplicación, el generador de QR, la apariencia, el manifest, la tipografía y los íconos');
+    const faltante = await page.evaluate(async () => { const r = await fetch('/app.000000000000.js'); return [r.status, (r.headers.get('content-type') || '').split(';')[0]]; });
+    igual(faltante, [404, 'text/html'], 'un archivo que no existe contesta 404, no la página principal');
+    await page.evaluate(() => fetch('/?prueba=1'));
+    igual(await page.evaluate(async () => { const c = await caches.open((await caches.keys())[0]); return [!!(await c.match('/app.000000000000.js')), !!(await c.match('/?prueba=1'))]; }), [false, false],
+      'el teléfono no guarda una página en lugar de un archivo de la aplicación');
+    contiene(fs.readFileSync(path.join(carpeta, 'sw.js'), 'utf8'), "if (!sirve(u, r)) throw new Error", 'al instalarse, si un archivo no llega bien, sigue la versión anterior');
     await page.waitForSelector('form[data-form="ingreso"]');
     await page.fill('#in-dni', '30111222');
     await page.fill('#in-clave', 'marta-2026');
