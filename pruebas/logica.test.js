@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido', 'comunicados', 'destinatarios', 'mandarComunicado', 'leerComunicado', 'retirarComunicado', 'comunicadosPara', 'comunicadosSinLeer', 'faltanLeer', 'paraQuien', 'pedidasAhora', 'tableroSedes', 'alertasTablero', 'cumplimientoSede', 'novedadesEstudio', 'cuantos', 'cerrarVencidas'];
+const nombres = ['errorCuil', 'cuilConDni', 'cuilTexto', 'revisarLegajo', 'revisarDocumento', 'estadoDocumento', 'textoVence', 'documentosAlerta', 'fechaNumerica', 'evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido', 'comunicados', 'destinatarios', 'mandarComunicado', 'leerComunicado', 'retirarComunicado', 'comunicadosPara', 'comunicadosSinLeer', 'faltanLeer', 'paraQuien', 'pedidasAhora', 'tableroSedes', 'alertasTablero', 'cumplimientoSede', 'novedadesEstudio', 'cuantos', 'cerrarVencidas'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -584,6 +584,43 @@ igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 
   igual([N.length, marta.faltas, marta.licencia, marta.presentismo, marta.motivoPres, marta.anios, paula.presentismo],
     [8, ['2026-11-20'], 1, 'pierde', '1 falta sin justificar', 7, null], 'novedades para el estudio: una fila por persona, con faltas, ausencias en días y el presentismo');
   igual(N.find(x => x.c.id === 'c3').licencias.map(l => [l.tipo, l.dias]), [['vacaciones', 1]], 'las vacaciones que siguen el mes que viene cuentan solo los días de este mes');
+}
+
+/* --- Legajo: CUIL, contacto de emergencia, talles y documentos con vencimiento (022) --- */
+{
+  igual([L.errorCuil(''), L.errorCuil('20-12345678-6'), L.errorCuil('27 25.123.456-7'.replace('7', '7')), L.errorCuil('20123456789')],
+    ['', '', L.errorCuil('27-25123456-7'), 'Revisá el CUIL: el último número no coincide con los demás.'], 'el CUIL se revisa con su dígito verificador, con guiones, puntos o espacios');
+  igual([L.errorCuil('2012345678'), L.errorCuil('30123456781'), L.errorCuil('20-1234567A-6')],
+    ['El CUIL tiene 11 números.', 'Revisá el CUIL: el de una persona empieza con 20, 23, 24, 25, 26 o 27.', 'El CUIL tiene 11 números.'], 'y su forma');
+  igual([L.cuilConDni('20123456786', '12345678'), L.cuilConDni('20-12345678-6', '87654321'), L.cuilConDni('27045678904', '4567890'), L.cuilTexto('20123456786')],
+    [true, false, true, '20-12345678-6'], 'el CUIL lleva el DNI adentro, con un cero adelante si tiene siete números');
+  const em = (n, t, v) => ({ nombre: n, telefono: t, vinculo: v });
+  igual(L.revisarLegajo({ cuil: '20-12345678-6', emergencia: em('Ana Pérez', '261 555-1234', 'madre'), talles: { superior: 'M', inferior: '42', calzado: '38' } }, '12345678'),
+    { error: '', aviso: '' }, 'un legajo completo y correcto');
+  igual(L.revisarLegajo({ cuil: '20-12345678-6', emergencia: em('', '', '') }, '11111111').aviso, 'Ojo: el CUIL no tiene adentro el DNI 11111111. Revisá que sea el de esta persona.',
+    'un CUIL que no lleva el DNI avisa, pero no frena');
+  igual([L.revisarLegajo({ emergencia: em('Ana', '', '') }).error, L.revisarLegajo({ emergencia: em('', '2615551234', '') }).error,
+         L.revisarLegajo({ emergencia: em('Ana', '555', '') }).error, L.revisarLegajo({ talles: { calzado: 'treinta y ocho' } }).error, L.revisarLegajo({}).error],
+    ['Completá el nombre y el teléfono del contacto de emergencia.', 'Completá el nombre y el teléfono del contacto de emergencia.',
+     'Revisá el teléfono de emergencia: solo números, con la característica.', 'Cada talle va corto: por ejemplo, M, 42 o 38.', ''],
+    'el contacto de emergencia va con nombre y teléfono, y los talles cortos; la persona sin CUIL no lo cambia');
+  igual([L.revisarDocumento({ tipo: ' ', vence: '2027-01-10' }), L.revisarDocumento({ tipo: 'DNI' }), L.revisarDocumento({ tipo: 'DNI', noVence: true }),
+         L.revisarDocumento({ tipo: 'Certificado de antecedentes', vence: '2027-01-10', nota: 'x'.repeat(141) })],
+    ['Escribí qué documento es.', 'Poné la fecha de vencimiento, o marcá que no vence.', '', 'La nota va corta: hasta 140 letras.'], 'un documento lleva qué es y cuándo vence, o que no vence');
+  const hoy = '2026-12-14', doc = v => ({ vence: v });
+  igual(['2026-12-13', '2026-12-14', '2027-01-13', '2027-01-14', null].map(v => L.estadoDocumento(doc(v), hoy)),
+    ['vencido', 'por-vencer', 'por-vencer', 'vigente', 'sin-vencimiento'], 'vence en los próximos 30 días, el día que vence incluido');
+  igual(['2026-12-13', '2026-12-14', '2027-01-13', '2027-01-14', null].map(v => L.textoVence(doc(v), hoy)),
+    ['Venció el 13/12/2026', 'Vence hoy', 'Vence el 13/01/2027', 'Vigente hasta el 14/01/2027', 'Sin vencimiento'], 'y cómo se lee');
+  const SL = { hoy: hoy, colabs: [{ id: 'c1', nombre: 'Ana', apellido: 'Pérez', activa: true }, { id: 'c2', nombre: 'Luis', apellido: 'Gómez', activa: true }, { id: 'c3', nombre: 'Eva', apellido: 'Ríos', activa: false }],
+    documentos: [{ id: 'd1', c: 'c1', tipo: 'Certificado de antecedentes', vence: '2027-01-10' }, { id: 'd2', c: 'c2', tipo: 'Carnet de conducir', vence: '2027-06-01' },
+                 { id: 'd3', c: 'c3', tipo: 'DNI', vence: '2026-12-01' }, { id: 'd4', c: 'c2', tipo: 'DNI', vence: null }] };
+  igual(L.documentosAlerta(SL).map(x => x.id), ['d1'], 'solo lo vencido o por vencer de las personas activas');
+  SL.sedes = []; SL.jornadas = []; SL.marcas = []; SL.novedades = []; SL.pedidos = []; SL.asigs = []; SL.franjas = []; SL.licencias = []; SL.feriados = []; SL.P = { gracia: 5, rojo: 15, margen: 15, advertencia: 2 }; SL.ahora = 600;
+  const alerta = () => L.alertasTablero(SL).filter(a => a.ir === 'personas').map(a => [a.nivel, a.texto]);
+  igual(alerta(), [['obs', 'Vence el documento «Certificado de antecedentes» de Ana Pérez el 10/01/2027.']], 'el tablero avisa el documento por vencer, con adónde ir');
+  SL.documentos[1].vence = '2026-12-10';
+  igual(alerta(), [['falta', 'Un documento venció y otro vence en los próximos 30 días: están en el legajo de cada persona.']], 'y lo vencido, en rojo');
 }
 
 /* --- Pantallas de sede que no se conectan --- */

@@ -23,8 +23,8 @@ que usa la aplicación, no por el código.
   planilla), `supabase/pruebas/pedidos.sql` (pedidos de días y regla del presentismo), `supabase/pruebas/comunicados.sql`
   (comunicados y la copia con pedidos y comunicados), `supabase/pruebas/avisos.sql` (qué avisos al teléfono se preparan,
   para quién, y cómo queda cada uno), `supabase/pruebas/fotos.sql` (fotos en las novedades: límites y quién las ve) y
-  `supabase/pruebas/diferido.sql` (fichajes guardados sin señal) sí sirven con la base en uso: crean sus personas de
-  prueba dentro de la misma transacción.
+  `supabase/pruebas/diferido.sql` (fichajes guardados sin señal) y `supabase/pruebas/legajo.sql` (legajo, documentos y
+  sus avisos) sí sirven con la base en uso: crean sus personas de prueba dentro de la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`. GitHub las vuelve a correr solas con cada
@@ -129,6 +129,16 @@ esté armado con las fuentes de ese cambio: si algo falla, el cambio queda marca
   que revisar (código que no era el de esa hora, reloj corrido más de 2 minutos, lejos u otro teléfono); `unirMarcas` las
   suma a `S.marcas` y `marcaRenglon` dice por qué. Límite conocido: con QR impreso o solo ubicación, la hora es la del
   reloj del teléfono, y uno atrasado a propósito y vuelto a poner antes de recuperar la señal no se nota.
+- Legajo (022): `dem.legajos` (CUIL, contacto de emergencia y talles), `dem.documentos` (tipo, vencimiento y nota; uno
+  quitado queda con `quitado`) y `dem.documento_fotos` (hasta 2 JPEG; cambiarlas o quitar el documento las vacía, sin
+  borrar filas). `legajo_guardar` (administración, todo, salvo el legajo del superadministrador si no es el propio; cada
+  persona, su contacto y sus talles), `documento_guardar`, `documento_quitar` y `documento_fotos` (administración). El
+  estado suma `legajos` y `documentos` (`dem.estado_legajos`): administración, todo sin las fotos; supervisión, contacto y
+  talles; cada persona, lo suyo. Desde 022, `dem.preparar_notificaciones` solo suma funciones: `dem.preparar_avisos_turnos`
+  (lo de 018) y `dem.preparar_avisos_documentos` (30 días antes y el día que vence, de 9 a 21). Lo que se agregue de
+  avisos va en una función nueva que esa sume. La copia suma `legajos` y `documentos`. En `src/real.js`, `legajoAdminHtml`
+  (Personas, botón Legajo), `legajoConfigHtml` (Configuración) y `legajoLecturaHtml` (historial de supervisión); las
+  reglas, en `src/logica.js`: `errorCuil`, `revisarLegajo`, `revisarDocumento`, `estadoDocumento` y `documentosAlerta`.
 - La vista de supervisión (`vistaSupervisor`): arriba lo urgente por sede (`urgenteHtml`: quién no llegó y los fichajes
   para revisar), después los pedidos de días, el equipo de hoy por sede y «Seguimiento». Las secciones que se pliegan
   salen de `plegable()`: en pantallas de más de 900 px arrancan abiertas y en el teléfono plegadas, y lo que cada persona
@@ -192,13 +202,20 @@ esté armado con las fuentes de ese cambio: si algo falla, el cambio queda marca
   semanas con advertencia, lo último que pasó y las novedades que mandó. Se calcula con `historialPersona`.
 - Registro de cambios (Administración, pestaña Registro): quién hizo cada cambio y cuándo, agrupado por día, con lo de
   administración y lo que resolvió supervisión. Lo que supervisión deshace sale del registro. Ahí mismo, «Descargar una
-  copia en Excel» baja una hoja por tema (personas, sedes, asignaciones, turnos con su estado, fichajes, ausencias,
-  novedades, categorías y el registro).
+  copia en Excel» baja una hoja por tema (personas, legajos, documentos, sedes, asignaciones, turnos con su estado,
+  fichajes, ausencias, pedidos, novedades, comunicados, categorías y el registro).
 - Alta de varias personas (Administración, Personas): planilla modelo con DNI, Nombre, Apellido, Rol, Sede, Días,
   Entrada, Salida, Modalidad, Valor, Desde, Categoría e Ingreso (solo DNI y Nombre son obligatorias). Una fila por persona,
   una por sede si trabaja en más de una. `revisarAlta` revisa cada fila con las mismas reglas que a mano y muestra los
   errores antes de cargar; con un solo error no se carga nada. Sin valor, se propone el de siempre (`valorSugerido`).
   Cada persona entra con su DNI y la clave inicial.
+- Legajo de cada persona (Administración, Personas, botón Legajo): CUIL (se revisa su dígito verificador; si no lleva el
+  DNI adentro avisa, pero no frena), contacto de emergencia (nombre y teléfono van juntos, con el vínculo), talles
+  (remera, pantalón y calzado) y documentos con fecha de vencimiento (o que no vencen), una nota y hasta 2 fotos. Cada
+  documento avisa 30 días antes de vencer y el día que vence, a administración y a la persona, y el Tablero lo muestra.
+  La persona ve su legajo en Configuración y actualiza su contacto y sus talles; supervisión ve el contacto y los talles
+  en el historial. Las fotos, solo administración. Nada de salud hasta la consulta legal.
+- Capacitación (colaborador): los tres cursos con su título y «Todavía sin material» hasta que haya material para subir.
 - La cuenta de la primera configuración (la del dueño) es el superadministrador: nadie más puede darla de baja ni
   cambiarle el rol, los datos, la clave o el teléfono, y ella tampoco puede darse de baja ni cambiarse el rol.
 - Fichaje verificado. Cada sede elige cómo: un código que cambia cada 30 segundos en una pantalla de la sede (lo

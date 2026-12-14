@@ -896,7 +896,8 @@ function fichaHtml(c) {
   const adv = H.advertencias.map(w => '<li class="renglon dos-c">' + chip('amarillo', w.dias.length) + '<div><p class="nombre">Semana del ' + fechaMedia(w.lunes) + '</p><p class="sub">Llegó tarde ' + enLista(w.dias.map(d => diaCorto(d.f) + ' (' + dur(d.tarde) + ')')) + '.</p></div></li>').join('');
   const novs = H.novedades.slice(0, 5).map(n => '<li class="renglon dos-c"><span class="pill est-' + n.estado + '">' + ESTADOS_NOV[n.estado] + '</span><div><p class="nombre">' + TIPOS_NOV[n.tipo] + ', ' + fechaMedia(n.f) + '</p><p class="sub">' + esc(n.texto) + '</p></div></li>').join('');
   return '<div class="panel ficha" id="ficha">' +
-    '<div class="ficha-cabeza"><div><h3>' + esc(nombreCompleto(c)) + '</h3><p class="sub">' + (c.activa === false ? 'Dada de baja. ' : '') + (turnos ? 'Trabaja en ' + turnos + '.' : 'Sin asignaciones vigentes.') + '</p></div>' +
+    '<div class="ficha-cabeza"><div><h3>' + esc(nombreCompleto(c)) + '</h3><p class="sub">' + (c.activa === false ? 'Dada de baja. ' : '') + (turnos ? 'Trabaja en ' + turnos + '.' : 'Sin asignaciones vigentes.') + '</p>' +
+      (REAL && legajoDe(S, c.id) ? legajoLecturaHtml(legajoDe(S, c.id), false) : '') + '</div>' +
       (REAL ? restablecerHtml(c) : '') + '</div>' +
     filas +
     '<p class="pie-tabla">Turnos: los ya cerrados, sin contar las ausencias justificadas. Completos: en verde o con hora extra verificada. Llegadas tarde: días, con la demora sumada. Horas: las que cuentan para la preliquidación.</p>' +
@@ -1413,7 +1414,7 @@ function adminTablero() {
   const pct = (a, b) => (b ? porc(a / b) : '—');
   const cifra = (titulo, valor, sub, extra) => '<div><p class="cifra-t">' + titulo + '</p><p class="cifra">' + valor + '</p><p class="sub">' + sub + '</p>' + (extra || '') + '</div>';
   const irA = a => !a.ir ? '' : a.ir === 'supervisor' ? '<a class="btn chico" href="#supervisor">Ver en Supervisión</a>'
-    : '<button class="btn chico" type="button" data-a="admin" data-tab="' + a.ir + '">Ver en ' + (a.ir === 'cronograma' ? 'Cronograma' : a.ir) + '</button>';
+    : '<button class="btn chico" type="button" data-a="admin" data-tab="' + a.ir + '">Ver en ' + (a.ir === 'cronograma' ? 'Cronograma' : a.ir === 'personas' ? 'Personas' : a.ir) + '</button>';
   const avisos = alertas.length
     ? '<ul class="alertas-tablero">' + alertas.map(a => '<li class="nota ' + a.nivel + '"><p>' + esc(a.texto) + '</p>' + irA(a) + '</li>').join('') + '</ul>'
     : '<p class="nota ok">Nada urgente: no falta nadie, no hay fichajes ni turnos esperando y los pedidos están respondidos.</p>';
@@ -1690,7 +1691,7 @@ function vistaConfig() {
     '<section class="seccion"><h2 id="config-apariencia">Apariencia</h2><p class="bajada">Elegí cómo se ve la aplicación. Queda guardado en este equipo: en otro teléfono o computadora se elige de nuevo.</p>' +
       '<div class="temas" role="radiogroup" aria-labelledby="config-apariencia">' + temas + '</div>' +
       '<p class="ayuda">Automático usa el modo claro u oscuro que tenga puesto este equipo.</p></section>' +
-    (REAL ? cuentaConfigHtml() + avisosConfigHtml() + instalarConfigHtml() : '') + empresa +
+    (REAL ? cuentaConfigHtml() + legajoConfigHtml() + avisosConfigHtml() + instalarConfigHtml() : '') + empresa +
   '</div>';
 }
 

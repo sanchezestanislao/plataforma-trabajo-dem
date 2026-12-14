@@ -1057,7 +1057,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await adm.waitForSelector('.config');
     igual([await txt(adm, '.config h1'), await txt(adm, '#config-volver'), await adm.getAttribute('#btn-configuracion', 'aria-current'), await adm.locator('#nav-roles a[aria-current="page"]').count()],
       ['Configuración', 'Volver a Administración', 'page', 0], 'abre la pantalla de Configuración y sabe a dónde volver');
-    igual(await titulos(adm), ['Apariencia', 'Tu cuenta', 'Avisos', 'Instalación', 'De la empresa'], 'administración ve la apariencia, su cuenta, los avisos, la instalación y lo de la empresa');
+    igual(await titulos(adm), ['Apariencia', 'Tu cuenta', 'Tu legajo', 'Avisos', 'Instalación', 'De la empresa'], 'administración ve la apariencia, su cuenta, los avisos, la instalación y lo de la empresa');
     contiene(await txt(adm, '#config-avisos'), 'Te avisan si la pantalla de una sede deja de conectarse o si se frena el proceso que arma los turnos de cada día.', 'a administración le avisan si algo deja de funcionar');
     igual(await adm.locator('.config .seccion', { hasText: 'Tu cuenta' }).locator('.panel p').innerText().then(t => t.replace(/\s+/g, ' ').trim()), 'Estela Funes Superadministrador', 'la cuenta dice quién es y con qué rol');
     contiene(await txt(adm, '#nota-superadmin'), 'Nadie más puede darte de baja ni cambiar tu rol, tus datos o tu clave.', 'y al superadministrador le aclara que su cuenta está protegida');
@@ -1096,7 +1096,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual([await fondo(marta2), await temaPuesto(marta2)], [CLARO, [null, null]], 'la apariencia es de cada equipo: el teléfono de Marta sigue en claro');
     await marta2.click('#btn-configuracion');
     await marta2.waitForSelector('.config');
-    igual([await txt(marta2, '#config-volver'), await titulos(marta2)], ['Volver a Mi jornada', ['Apariencia', 'Tu cuenta', 'Avisos', 'Instalación']], 'un colaborador ve la apariencia, su cuenta, los avisos y la instalación, nada de la empresa');
+    igual([await txt(marta2, '#config-volver'), await titulos(marta2)], ['Volver a Mi jornada', ['Apariencia', 'Tu cuenta', 'Tu legajo', 'Avisos', 'Instalación']], 'un colaborador ve la apariencia, su cuenta, los avisos y la instalación, nada de la empresa');
     contiene(await txt(marta2, '#config-avisos'), 'Los avisos están bloqueados para este sitio. Se permiten desde los ajustes del navegador', 'si el navegador los bloqueó, dice dónde se permiten');
     await marta2.context().grantPermissions(['notifications'], { origin: srv.url });
     await marta2.reload({ waitUntil: 'load' });
@@ -1140,7 +1140,7 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual([await txt(adm, '.titulo-pagina h1'), await adm.evaluate(() => location.hash)], ['Supervisión', ''], 'quien ingresa después en ese equipo arranca en su vista');
     await adm.click('#btn-configuracion');
     await adm.waitForSelector('.config');
-    igual([await txt(adm, '#config-volver'), await titulos(adm), await adm.isChecked('#tema-oscuro')], ['Volver a Supervisión', ['Apariencia', 'Tu cuenta', 'Avisos', 'Instalación'], true],
+    igual([await txt(adm, '#config-volver'), await titulos(adm), await adm.isChecked('#tema-oscuro')], ['Volver a Supervisión', ['Apariencia', 'Tu cuenta', 'Tu legajo', 'Avisos', 'Instalación'], true],
       'y su Configuración vuelve a su vista, sin lo de la empresa y con la apariencia que tiene el equipo');
     await adm.check('#tema-claro');
     igual([await fondo(adm), await temaPuesto(adm)], [CLARO, [null, null]], 'volver a Claro no deja nada guardado');
@@ -1179,9 +1179,14 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await ines.waitForSelector('.titulo-pagina h1');
     await ines.click('#adm-personas');
     const filaI = n => ines.locator('.tabla-personas tbody tr', { hasText: n });
-    igual([await filaI('Estela Funes').locator('button').count(), await txt(ines, '#pe-protegida-' + estela), await filaI('Estela Funes').locator('td').nth(2).textContent()],
+    igual([await filaI('Estela Funes').locator('button:not([data-a="legajo-abrir"])').count(), await txt(ines, '#pe-protegida-' + estela), await filaI('Estela Funes').locator('td').nth(2).textContent()],
       [0, 'Se cambia solo desde su propia cuenta', 'Superadministrador'], 'otra cuenta de administración no tiene cómo editar, dar de baja ni restablecer la clave del superadministrador');
     igual(await filaI('Carla Sosa').locator('button', { hasText: 'Reactivar' }).count(), 1, 'con el resto de las personas sigue pudiendo todo');
+    await ines.click('#pe-l-' + estela);
+    await ines.waitForSelector('#legajo');
+    igual([await ines.locator('#legajo-protegido').count(), await ines.locator('form[data-form="legajo"]').count(), await ines.locator('form[data-form="documento"]').count()], [1, 0, 0],
+      'el legajo del superadministrador, otra cuenta de administración solo lo mira');
+    await ines.click('#legajo-cerrar');
     await cap(ines, '30-superadministrador-visto-por-otra', { fullPage: true });
     const comoInes = (fn, args) => ines.evaluate(x => llamar(x.fn, x.args).then(r => r.error || 'sin error'), { fn: fn, args: args });
     const datosEstela = { id: estela, dni: persona('Estela').dni, nombre: 'Estela', apellido: 'Funes', rol: 'admin' };
@@ -1190,14 +1195,18 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
       await comoInes('admin_persona', { p: Object.assign({}, datosEstela, { rol: 'colaborador' }) }),
       await comoInes('admin_persona', { p: Object.assign({}, datosEstela, { dni: '20999888' }) }),
       await comoInes('admin_restablecer', { p_persona: Number(estela) }),
-      await comoInes('admin_telefono', { p_persona: Number(estela), p_accion: 'liberar' })
+      await comoInes('admin_telefono', { p_persona: Number(estela), p_accion: 'liberar' }),
+      await comoInes('legajo_guardar', { p: { persona: estela, talles: { superior: 'L' } } }),
+      await comoInes('documento_guardar', { p: { persona: estela, tipo: 'DNI', vence: '' } })
     ], [
       'Los datos del superadministrador se cambian solo desde su propia cuenta.',
       'Los datos del superadministrador se cambian solo desde su propia cuenta.',
       'Los datos del superadministrador se cambian solo desde su propia cuenta.',
       'La clave del superadministrador se cambia solo desde su propia cuenta.',
-      'El teléfono del superadministrador se cambia solo desde su propia cuenta.'
-    ], 'y el servidor se lo niega aunque lo pida: baja, rol, DNI, clave y teléfono');
+      'El teléfono del superadministrador se cambia solo desde su propia cuenta.',
+      'El legajo del superadministrador se cambia solo desde su propia cuenta.',
+      'El legajo del superadministrador se cambia solo desde su propia cuenta.'
+    ], 'y el servidor se lo niega aunque lo pida: baja, rol, DNI, clave, teléfono y legajo');
     const sa = persona('Estela'), cuentaSa = srv.M.usuarios.find(u => u.id === sa.auth_id);
     igual([sa.activa, sa.rol, sa.dni, sa.debe_cambiar_clave, cuentaSa.clave, cuentaSa.email], [true, 'admin', '20111222', false, CLAVE_ADMIN, '20111222@dni.invalid'], 'el superadministrador sigue igual');
     /* Aunque figurara con la clave inicial pendiente, la clave inicial nueva no le llega. */
@@ -1223,11 +1232,113 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     await cap(titular, '32-semana-por-persona', { fullPage: true });
     await cap(titular, '31-superadministrador', { fullPage: true });
 
+    /* ---------- Legajo de cada persona (022) ---------- */
+    const cuilDe = dni => {
+      for (const pre of ['27', '20', '23', '24']) {
+        const b = pre + String(dni).padStart(8, '0'), w = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+        let s = 0;
+        for (let i = 0; i < 10; i++) s += Number(b[i]) * w[i];
+        const r = 11 - s % 11;
+        if (r !== 10) return b + (r === 11 ? 0 : r);
+      }
+    };
+    const conGuiones = c => c.slice(0, 2) + '-' + c.slice(2, 10) + '-' + c.slice(10);
+    const enDias = n => new Date(Date.parse(srv.hoy() + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+    const dmy = f => f.split('-').reverse().join('/');
+    const imagenEn = (page, ancho, alto) => page.evaluate(m => {
+      const c = document.createElement('canvas');
+      c.width = m[0]; c.height = m[1];
+      const x = c.getContext('2d');
+      x.fillStyle = '#eee'; x.fillRect(0, 0, m[0], m[1]);
+      for (let i = 0; i < 200; i++) { x.fillStyle = 'hsl(' + (i * 41 % 360) + ',50%,40%)'; x.fillRect((i * 89) % m[0], (i * 61) % m[1], 60, 20); }
+      return c.toDataURL('image/png').split(',')[1];
+    }, [ancho, alto]).then(b => Buffer.from(b, 'base64'));
+    await titular.click('#adm-personas');
+    await titular.click('#pe-l-' + martaId);
+    await titular.waitForSelector('#legajo');
+    igual(await txt(titular, '#legajo-titulo'), 'Legajo de Marta Giménez', 'en Personas, cada persona tiene su legajo');
+    igual(await titular.evaluate(() => document.activeElement && document.activeElement.id), 'legajo-titulo', 'y al abrirlo, la pantalla va al legajo');
+    const cuilMarta = cuilDe('30111222'), cuilOtro = cuilDe('99888777');
+    await titular.fill('#lg-cuil', cuilMarta.slice(0, 10) + ((Number(cuilMarta[10]) + 1) % 10));
+    await titular.click('#btn-legajo');
+    igual(await txt(titular, 'form[data-form="legajo"] .error'), 'Revisá el CUIL: el último número no coincide con los demás.', 'el CUIL se revisa antes de guardar');
+    await titular.fill('#lg-cuil', cuilOtro);
+    await titular.fill('#lg-em-nombre', 'Rosa Giménez');
+    await titular.fill('#lg-em-tel', '261 555-1234');
+    await titular.fill('#lg-em-vinculo', 'madre');
+    await titular.fill('#lg-t-sup', 'M');
+    await titular.fill('#lg-t-inf', '42');
+    await titular.fill('#lg-t-cal', '38');
+    contiene(await pulsar(titular, '#btn-legajo'), 'Ojo: el CUIL no tiene adentro el DNI 30111222', 'un CUIL de otro DNI se guarda, pero avisa');
+    await titular.fill('#lg-cuil', conGuiones(cuilMarta));
+    igual(await pulsar(titular, '#btn-legajo'), 'Legajo guardado.', 'con el CUIL bien, se guarda sin aviso');
+    const lm = srv.M.legajos.find(l => l.persona_id === persona('Marta').id);
+    igual([lm.cuil, lm.emergencia_nombre, lm.emergencia_telefono, lm.emergencia_vinculo, lm.talle_superior, lm.talle_inferior, lm.calzado],
+      [cuilMarta, 'Rosa Giménez', '261 555-1234', 'madre', 'M', '42', '38'], 'el legajo queda guardado');
+    igual([await titular.inputValue('#lg-cuil'), await pulsar(titular, '#btn-legajo')], [conGuiones(cuilMarta), 'No había cambios para guardar.'], 'el CUIL se muestra con guiones, y guardar lo mismo no cambia nada');
+    await titular.fill('#doc-tipo', 'Certificado de antecedentes');
+    await titular.fill('#doc-vence', enDias(10));
+    await titular.setInputFiles('#doc-foto', { name: 'certificado.png', mimeType: 'image/png', buffer: await imagenEn(titular, 1600, 2200) });
+    await titular.waitForSelector('#legajo .miniaturas img');
+    igual(await pulsar(titular, '#btn-documento'), 'Documento guardado en el legajo.', 'se carga un documento con su foto');
+    contiene(await txt(titular, '#legajo .lista-docs'), 'Certificado de antecedentesVence el ' + dmy(enDias(10)), 'con cuándo vence, a la vista');
+    const fotoDoc = srv.M.documentoFotos.find(f => !f.quitada);
+    igual([srv.M.documentoFotos.filter(f => !f.quitada).length, fotoDoc.datos[0], fotoDoc.datos[1]], [1, 0xff, 0xd8], 'la foto llega achicada, en JPEG');
+    await titular.click('#legajo .lista-docs [id^="doc-ver-"]');
+    await titular.waitForSelector('#legajo .lista-docs .fotos-novedad img');
+    igual(await titular.locator('#legajo .lista-docs .fotos-novedad img').count(), 1, 'y se ve desde el legajo');
+    await titular.fill('#doc-tipo', 'DNI');
+    await titular.click('#btn-documento');
+    igual(await txt(titular, 'form[data-form="documento"] .error'), 'Poné la fecha de vencimiento, o marcá que no vence.', 'un documento dice cuándo vence');
+    await titular.check('#doc-no-vence');
+    await titular.waitForSelector('#doc-vence:disabled');
+    igual(await pulsar(titular, '#btn-documento'), 'Documento guardado en el legajo.', 'o que no vence');
+    contiene(await txt(titular, '#legajo .lista-docs'), 'DNISin vencimiento', 'y así se muestra');
+    igual(await txt(titular, '#pe-l-' + martaId), 'Legajo 1', 'en la lista de personas, el botón dice cuántos documentos vencen pronto');
+    await titular.click('#adm-tablero');
+    contiene(await txt(titular, '.alertas-tablero'), 'Vence el documento «Certificado de antecedentes» de Marta Giménez el ' + dmy(enDias(10)) + '.', 'el tablero avisa el documento por vencer');
+    await titular.click('.alertas-tablero button[data-tab="personas"]');
+    await titular.waitForSelector('#legajo');
+    const certId = String(srv.M.documentos.find(d => d.tipo === 'Certificado de antecedentes').id), dniId = String(srv.M.documentos.find(d => d.tipo === 'DNI').id);
+    await titular.click('#doc-editar-' + certId);
+    igual(await titular.inputValue('#doc-tipo'), 'Certificado de antecedentes', 'al cambiar un documento, el formulario trae lo que tenía');
+    await titular.fill('#doc-vence', enDias(200));
+    igual(await pulsar(titular, '#btn-documento'), 'Documento actualizado.', 'renovado, con la fecha nueva');
+    contiene(await txt(titular, '#doc-' + certId), 'Vigente hasta el ' + dmy(enDias(200)), 'deja de estar por vencer');
+    igual(srv.M.documentoFotos.filter(f => !f.quitada).length, 1, 'y la foto que tenía queda');
+    await titular.click('#doc-quitar-' + dniId);
+    igual(await pulsar(titular, '#doc-quitar-si'), 'Documento quitado del legajo.', 'un documento se quita con confirmación');
+    igual(await titular.locator('#doc-' + dniId).count(), 0, 'y deja de verse');
+    await cap(titular, '33b-legajo', { fullPage: true });
+    await marta2.evaluate(() => refrescar(true));
+    await marta2.click('#btn-configuracion');
+    await marta2.waitForSelector('#mi-legajo');
+    contiene(await txt(marta2, '#mi-legajo'), conGuiones(cuilMarta), 'cada persona ve su legajo en Configuración, con su CUIL');
+    contiene(await txt(marta2, '#mi-legajo .lista-docs'), 'Certificado de antecedentesVigente hasta el ' + dmy(enDias(200)), 'y sus documentos');
+    igual(await marta2.locator('#mi-legajo #lg-cuil, #mi-legajo [id^="doc-ver-"], #mi-legajo [id^="doc-editar-"]').count(), 0, 'sin cambiar el CUIL ni ver las fotos');
+    await marta2.fill('#ml-t-cal', '39');
+    igual(await pulsar(marta2, '#btn-mi-legajo'), 'Tus datos quedaron guardados.', 'actualiza su talle');
+    igual([srv.M.legajos.find(l => l.persona_id === persona('Marta').id).calzado, srv.M.legajos.find(l => l.persona_id === persona('Marta').id).cuil], ['39', cuilMarta], 'y el CUIL queda como estaba');
+    await marta2.fill('#ml-em-tel', '');
+    await marta2.click('#btn-mi-legajo');
+    igual(await txt(marta2, 'form[data-form="mi-legajo"] .error'), 'Completá el nombre y el teléfono del contacto de emergencia.', 'el contacto de emergencia va completo');
+    igual(await marta2.evaluate(id => llamar('legajo_guardar', { p: { persona: id, talles: { superior: 'S' } } }).then(r => r.error), String(persona('Ramón').id)), 'No tenés permiso para hacer esto.', 'ni el legajo de otra persona');
+    await marta2.click('#config-volver');
+    await marta2.waitForSelector('#tab-cronograma');
+    await ingresar(diego, '28999111', 'diego-2026');
+    await diego.waitForSelector('.titulo-pagina h1');
+    await diego.selectOption('#hp-persona', martaId);
+    await diego.waitForSelector('#ficha .datos-legajo');
+    contiene(await txt(diego, '#ficha .datos-legajo'), 'Contacto de emergenciaRosa Giménez (madre), 261 555-1234', 'supervisión ve el contacto de emergencia en el historial');
+    contiene(await txt(diego, '#ficha .datos-legajo'), 'TallesRemera M, pantalón 42, calzado 39', 'y los talles');
+    igual(await diego.evaluate(() => [S.legajos.every(l => !('cuil' in l)), S.documentos.length]), [true, 0], 'sin el CUIL ni los documentos');
+
     /* ---------- Registro de cambios, copia de los datos y alta desde una planilla ---------- */
     await titular.click('#adm-registro');
     await titular.waitForSelector('#registro .reg');
     const regPrimera = await txt(titular, '#registro .reg >> nth=0');
-    igual([regPrimera.indexOf('Dio de baja a Inés Vidal.') >= 0, regPrimera.indexOf('Estela Funes') >= 0], [true, true], 'el registro muestra lo último primero, con quién lo hizo');
+    igual([regPrimera.indexOf('Actualizó su legajo: talles') >= 0, regPrimera.indexOf('Marta Giménez') >= 0], [true, true], 'el registro muestra lo último primero, con quién lo hizo');
+    contiene(await txt(titular, '#registro'), 'Dio de baja a Inés Vidal.Estela Funes', 'y lo de antes');
     contiene(await txt(titular, '#registro'), 'Cambió la clave inicial.Inés Vidal', 'cada cambio con su autor');
     contiene(await txt(titular, '#registro'), 'hora extra verificada, 40 min.Diego Rojas, desde Supervisión', 'y también lo que resolvió supervisión');
     igual(await titular.locator('#registro .reg-dia').first().textContent(), 'Hoy, ' + 'martes 1 de diciembre', 'agrupado por día');
@@ -1235,7 +1346,12 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     const [copia] = await Promise.all([titular.waitForEvent('download'), titular.click('#btn-copia')]);
     igual(copia.suggestedFilename(), 'copia-plataforma-' + srv.hoy() + '.xlsx', 'descarga una copia de los datos en Excel');
     const pc = leerPlanilla(fs.readFileSync(await copia.path()));
-    igual(Object.keys(pc.hojas), ['Personas', 'Sedes', 'Asignaciones', 'Turnos', 'Fichajes', 'Ausencias', 'Pedidos', 'Novedades', 'Comunicados', 'Categorías', 'Registro'], 'con una hoja por tema');
+    igual(Object.keys(pc.hojas), ['Personas', 'Legajos', 'Documentos', 'Sedes', 'Asignaciones', 'Turnos', 'Fichajes', 'Ausencias', 'Pedidos', 'Novedades', 'Comunicados', 'Categorías', 'Registro'], 'con una hoja por tema');
+    igual([Object.values(pc.hojas.Legajos.celdas).indexOf(conGuiones(cuilMarta)) >= 0, Object.values(pc.hojas.Documentos.celdas).indexOf('Certificado de antecedentes') >= 0, pc.hojas.Documentos.filas],
+      [true, true, 2], 'con los legajos y los documentos vigentes');
+    contiene(await txt(titular, '#registro'), 'Cambió el legajo de Marta Giménez: CUIL, contacto de emergencia y talles', 'el registro dice qué cambió del legajo, sin los datos');
+    contiene(await txt(titular, '#registro'), 'Cargó el documento «Certificado de antecedentes» en el legajo de Marta Giménez, vence el ' + dmy(enDias(10)) + ' (con foto)', 'y cada documento');
+    contiene(await txt(titular, '#registro'), 'Actualizó su legajo: talles', 'también lo que cambió la persona');
     igual([pc.hojas.Personas.filas, pc.hojas.Sedes.filas, pc.hojas.Asignaciones.filas, pc.hojas.Turnos.filas, pc.hojas.Fichajes.filas],
       [srv.M.personas.length + 1, srv.M.sedes.length + 1, srv.M.asignaciones.length + 1, srv.M.jornadas.length + 1, srv.M.marcas.length + 1], 'y todas las filas que guarda el servidor');
     const valores = h => Object.values(pc.hojas[h].celdas);

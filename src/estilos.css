@@ -205,6 +205,28 @@ input:disabled{opacity:.6}
 .logros li{display:flex;align-items:baseline;gap:12px;padding:10px 0;border-bottom:1px solid var(--linea);font-size:15px}
 .logros b{font-family:var(--display);font-weight:800;font-size:22px;min-width:74px}
 .cursos .sin-material{margin:2px 0 0;color:var(--tinta-2);font-size:14px}
+/* Legajo (022) */
+.form-legajo{display:flex;flex-direction:column;gap:16px}
+.form-legajo .botones{justify-content:flex-start}
+.grupo-legajo{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;border:0;padding:0;margin:0}
+.grupo-legajo legend{grid-column:1 / -1}
+.grupo-legajo input{width:100%}
+.grupo-legajo.uno{grid-template-columns:minmax(0,280px)}
+.form-documento .campo{max-width:560px}
+.form-documento{display:flex;flex-direction:column;gap:14px;margin-top:14px}
+.form-documento h4{margin:0}
+.form-documento .botones{justify-content:flex-start}
+.check{display:flex;align-items:center;gap:10px;font-size:15px;cursor:pointer}
+.check input{width:20px;height:20px;accent-color:var(--accion)}
+.lista-docs{list-style:none}
+.lista-docs .documento{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:14px 20px;border-bottom:1px solid var(--linea)}
+.lista-docs .documento:last-child{border-bottom:0}
+.doc-cabeza{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.doc-cabeza .nombre{margin:0}
+.datos-legajo{display:grid;gap:8px;margin:10px 0 0}
+.datos-legajo div{display:flex;flex-wrap:wrap;gap:4px 10px}
+.datos-legajo dt{color:var(--tinta-2);font-size:14px;min-width:170px}
+.datos-legajo dd{margin:0;font-size:15px}
 
 .guia{display:flex;flex-direction:column;gap:20px;max-width:560px;padding-top:10px}
 .guia h2{font-size:36px;letter-spacing:-.02em}

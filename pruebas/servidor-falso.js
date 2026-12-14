@@ -37,6 +37,7 @@ function crear(opciones) {
     personas: [], sedes: [], pantallas: [], vinculos: [], asignaciones: [], franjas: [], licencias: [], categorias: [],
     feriados: L.CALENDARIO.map(x => ({ f: x.f, nombre: x.nombre, tipo: x.tipo, nota: x.nota || '', propio: false })),
     jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], novedadFotos: [], bitacora: [], avisos: [], cambios: [], pedidosDias: [], comunicados: [], comunicadoDestinos: [], suscripciones: [], notificaciones: [],
+    legajos: [], documentos: [], documentoFotos: [],
     sig: 0
   };
   const nuevoId = () => ++M.sig;
@@ -248,6 +249,14 @@ function crear(opciones) {
     /* Y los avisos al teléfono (018): la clave pública y cuántos equipos los tienen; a administración, cómo andan los
        procesos automáticos. */
     e.push = { vapid: M.config.vapid || null, equipos: M.suscripciones.filter(x => x.persona_id === r.id && x.activa).length };
+    /* El legajo (022): administración, todo sin fotos; supervisión, contacto y talles; cada persona, el suyo. */
+    e.legajos = M.legajos.filter(l => staff || l.persona_id === r.id).sort((x, y) => x.persona_id - y.persona_id).map(l => sinNulos({
+      c: String(l.persona_id), cuil: admin || l.persona_id === r.id ? l.cuil : null,
+      emergencia: { nombre: l.emergencia_nombre, telefono: l.emergencia_telefono, vinculo: l.emergencia_vinculo },
+      talles: { superior: l.talle_superior, inferior: l.talle_inferior, calzado: l.calzado }, actualizado: fechaDe(l.actualizado) }));
+    e.documentos = M.documentos.filter(d => !d.quitado && (admin || d.persona_id === r.id))
+      .sort((x, y) => (x.vence || '9999') < (y.vence || '9999') ? -1 : (x.vence || '9999') > (y.vence || '9999') ? 1 : x.id - y.id)
+      .map(d => ({ id: String(d.id), c: String(d.persona_id), tipo: d.tipo, vence: d.vence, nota: d.nota, fotos: fotosDoc(d.id).length }));
     e.sistema = admin ? { asegurado: M.config.asegurado == null ? null : Math.floor((t - M.config.asegurado) / 60000), avisosError: M.notificaciones.filter(n => n.estado === 'error').length, avisosDemorados: 0, avisosFalla: false } : null;
     if (admin) {
       e.claveInicial = M.config.clave_inicial != null;
@@ -265,6 +274,99 @@ function crear(opciones) {
 
   /* ---------- Funciones (las mismas que publica la base) ---------- */
   const F = {};
+  /* ---------- Legajo (022) ---------- */
+  const limpio = v => texto(v).replace(/\s+/g, ' ').trim();
+  function cuilValido(c) {
+    if (!/^2[034567][0-9]{9}$/.test(c)) return false;
+    const pesos = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+    let s = 0;
+    for (let i = 0; i < 10; i++) s += Number(c[i]) * pesos[i];
+    return s % 11 === 0 ? c[10] === '0' : s % 11 === 1 ? false : Number(c[10]) === 11 - s % 11;
+  }
+  const fotosDoc = id => M.documentoFotos.filter(f => f.documento_id === id && !f.quitada);
+  const legajoAjeno = (r, t) => { if (t.superadmin && t.id !== r.id) error('El legajo del superadministrador se cambia solo desde su propia cuenta.'); };
+  F.legajo_guardar = (uid, a) => {
+    const r = yo(uid), p = a.p || {}, t = persona(entero(p.persona));
+    if (!t) error('No encontramos a esa persona.');
+    const propio = t.id === r.id;
+    if (!propio) exigir(uid, 'admin');
+    legajoAjeno(r, t);
+    const v = M.legajos.find(l => l.persona_id === t.id) || {};
+    const em = p.emergencia || {}, ta = p.talles || {};
+    const n = { nombre: limpio(em.nombre), tel: limpio(em.telefono), vinculo: limpio(em.vinculo), sup: limpio(ta.superior), inf: limpio(ta.inferior), cal: limpio(ta.calzado) };
+    let cuil = v.cuil == null ? null : v.cuil;
+    if (r.rol === 'admin' && 'cuil' in p) {
+      cuil = texto(p.cuil).replace(/[\s.-]/g, '') || null;
+      if (cuil != null && !/^[0-9]{11}$/.test(cuil)) error('El CUIL tiene 11 números.');
+      if (cuil != null && !cuilValido(cuil)) error(/^2[034567]/.test(cuil) ? 'Revisá el CUIL: el último número no coincide con los demás.' : 'Revisá el CUIL: el de una persona empieza con 20, 23, 24, 25, 26 o 27.');
+    }
+    if (n.nombre.length > 60) error('El nombre del contacto de emergencia es muy largo.');
+    if (n.tel && (!/^[0-9 +()-]{6,20}$/.test(n.tel) || n.tel.replace(/[^0-9]/g, '').length < 6)) error('Revisá el teléfono de emergencia: solo números, con la característica.');
+    if (!n.nombre !== !n.tel) error('Completá el nombre y el teléfono del contacto de emergencia.');
+    if (n.vinculo.length > 30) error('El vínculo es muy largo: por ejemplo, «madre» o «pareja».');
+    if (Math.max(n.sup.length, n.inf.length, n.cal.length) > 10) error('Cada talle va corto: por ejemplo, M, 42 o 38.');
+    const campos = [];
+    if (cuil !== (v.cuil == null ? null : v.cuil)) campos.push('cuil');
+    if ([n.nombre, n.tel, n.vinculo].join('|') !== [v.emergencia_nombre || '', v.emergencia_telefono || '', v.emergencia_vinculo || ''].join('|')) campos.push('emergencia');
+    if ([n.sup, n.inf, n.cal].join('|') !== [v.talle_superior || '', v.talle_inferior || '', v.calzado || ''].join('|')) campos.push('talles');
+    if (!campos.length) return conEstado(r, { sinCambios: true });
+    const fila = { persona_id: t.id, cuil: cuil, emergencia_nombre: n.nombre, emergencia_telefono: n.tel, emergencia_vinculo: n.vinculo,
+      talle_superior: n.sup, talle_inferior: n.inf, calzado: n.cal, actualizado: ahora(), actualizado_por: r.id };
+    M.legajos = M.legajos.filter(l => l.persona_id !== t.id).concat([fila]);
+    cambio(r, 'legajo', { persona: t.id, propio: propio, campos: campos });
+    return conEstado(r);
+  };
+  F.documento_guardar = (uid, a) => {
+    const r = exigir(uid, 'admin'), p = a.p || {}, t = persona(entero(p.persona));
+    if (!t) error('No encontramos a esa persona.');
+    legajoAjeno(r, t);
+    const tipo = limpio(p.tipo), nota = limpio(p.nota);
+    if (!tipo) error('Escribí qué documento es.');
+    if (tipo.length > 60) error('El nombre del documento es muy largo.');
+    if (nota.length > 140) error('La nota va corta: hasta 140 letras.');
+    let vence = null;
+    if (texto(p.vence)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(p.vence) || isNaN(Date.parse(p.vence + 'T00:00:00Z')) || new Date(p.vence + 'T00:00:00Z').toISOString().slice(0, 10) !== p.vence) error('Revisá la fecha de vencimiento.');
+      vence = p.vence;
+    }
+    const fotos = Array.isArray(p.fotos) ? p.fotos : null;
+    if (fotos && fotos.length > 2) error('Hasta 2 fotos por documento: frente y dorso.');
+    const datos = (fotos || []).map(f => {
+      const b = typeof f === 'string' && /^[A-Za-z0-9+/=\s]*$/.test(f) ? Buffer.from(f, 'base64') : null;
+      if (!b || b.length < 100 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) error('No pudimos leer una de las fotos. Sacala de nuevo.');
+      if (b.length > 700000) error('Una de las fotos es muy pesada. Sacala de nuevo.');
+      return b;
+    });
+    let d = null;
+    if (entero(p.id) != null) {
+      d = M.documentos.find(x => x.id === entero(p.id) && x.persona_id === t.id && !x.quitado);
+      if (!d) error('No encontramos ese documento.');
+      Object.assign(d, { tipo: tipo, vence: vence, nota: nota });
+    }
+    const nuevo = !d;
+    if (nuevo) { d = { id: nuevoId(), persona_id: t.id, tipo: tipo, vence: vence, nota: nota, creado: ahora(), creado_por: r.id, quitado: false }; M.documentos.push(d); }
+    if (fotos) {
+      for (const f of fotosDoc(d.id)) { f.datos = Buffer.alloc(0); f.quitada = true; }
+      datos.forEach(b => M.documentoFotos.push({ id: nuevoId(), documento_id: d.id, datos: b, quitada: false, creada: ahora() }));
+    }
+    cambio(r, 'documento', { persona: t.id, id: d.id, tipo: tipo, vence: vence, accion: nuevo ? 'nuevo' : 'cambio', fotos: fotosDoc(d.id).length });
+    return conEstado(r, { id: String(d.id) });
+  };
+  F.documento_quitar = (uid, a) => {
+    const r = exigir(uid, 'admin'), d = M.documentos.find(x => x.id === Number(a.p_id) && !x.quitado);
+    if (!d) error('No encontramos ese documento.');
+    legajoAjeno(r, persona(d.persona_id));
+    d.quitado = true;
+    for (const f of fotosDoc(d.id)) { f.datos = Buffer.alloc(0); f.quitada = true; }
+    cambio(r, 'documento', { persona: d.persona_id, id: d.id, tipo: d.tipo, accion: 'quitado' });
+    return conEstado(r);
+  };
+  F.documento_fotos = (uid, a) => {
+    exigir(uid, 'admin');
+    const d = M.documentos.find(x => x.id === Number(a.p_id) && !x.quitado);
+    if (!d) error('No encontramos ese documento.');
+    return { ok: true, fotos: fotosDoc(d.id).map(f => f.datos.toString('base64')) };
+  };
   const ANONIMAS = ['instalacion', 'instalar', 'pantalla_vincular', 'pantalla_estado', 'pantalla_ultimo'];
 
   F.instalacion = () => ({ instalada: M.personas.some(p => p.rol === 'admin') });
@@ -991,7 +1093,12 @@ function crear(opciones) {
         momento: local(x.creado), resuelto: x.resuelto == null ? null : local(x.resuelto), quien: x.resuelto_por == null ? null : String(x.resuelto_por), respuesta: x.respuesta })),
       comunicados: M.comunicados.slice().sort((x, y) => x.creado - y.creado || x.id - y.id).map(x => ({ id: String(x.id), autor: String(x.autor_id), sede: x.sede_id == null ? null : String(x.sede_id), texto: x.texto,
         momento: local(x.creado), retirado: x.retirado == null ? null : local(x.retirado),
-        personas: M.comunicadoDestinos.filter(d => d.comunicado_id === x.id).length, leyeron: M.comunicadoDestinos.filter(d => d.comunicado_id === x.id && d.leido != null).length }))
+        personas: M.comunicadoDestinos.filter(d => d.comunicado_id === x.id).length, leyeron: M.comunicadoDestinos.filter(d => d.comunicado_id === x.id && d.leido != null).length })),
+      /* Y lo que suma desde 022: los legajos y los documentos, sin fotos. */
+      legajos: M.legajos.slice().sort((x, y) => x.persona_id - y.persona_id).map(l => ({ c: String(l.persona_id), cuil: l.cuil, emergencia: l.emergencia_nombre, telefono: l.emergencia_telefono,
+        vinculo: l.emergencia_vinculo, superior: l.talle_superior, inferior: l.talle_inferior, calzado: l.calzado, actualizado: local(l.actualizado) })),
+      documentos: M.documentos.filter(d => !d.quitado).sort((x, y) => x.persona_id - y.persona_id || ((x.vence || '9999') < (y.vence || '9999') ? -1 : (x.vence || '9999') > (y.vence || '9999') ? 1 : x.id - y.id))
+        .map(d => ({ c: String(d.persona_id), tipo: d.tipo, vence: d.vence, nota: d.nota, fotos: M.documentoFotos.filter(f => f.documento_id === d.id && !f.quitada).length, cargado: local(d.creado) }))
     };
   };
   F.admin_restablecer = (uid, a) => {

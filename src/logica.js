@@ -787,6 +787,14 @@ function alertasTablero(S) {
   if (ped) o.push({ nivel: 'info', ir: 'supervisor', texto: (ped === 1 ? 'Un pedido de días espera' : ped + ' pedidos de días esperan') + ' respuesta.' });
   const urg = S.novedades.filter(n => n.crit === 'alta' && n.estado !== 'resuelta').length;
   if (urg) o.push({ nivel: 'falta', ir: 'supervisor', texto: (urg === 1 ? 'Una novedad urgente sigue' : urg + ' novedades urgentes siguen') + ' sin resolver.' });
+  const docs = documentosAlerta(S);
+  if (docs.length) {
+    const venc = docs.filter(x => x.vence < S.hoy).length, uno = docs[0], de = x => '«' + x.tipo + '» de ' + nombreCompleto(colab(S, x.c));
+    o.push({ nivel: venc ? 'falta' : 'obs', ir: 'personas', texto: docs.length === 1
+      ? (venc ? 'Venció el documento ' + de(uno) + ' el ' + fechaNumerica(uno.vence) : (uno.vence === S.hoy ? 'Hoy vence el documento ' : 'Vence el documento ') + de(uno) + (uno.vence === S.hoy ? '' : ' el ' + fechaNumerica(uno.vence))) + '.'
+      : (venc ? (venc === 1 ? 'Un documento venció' : venc + ' documentos vencieron') + (docs.length > venc ? ' y ' + (docs.length - venc === 1 ? 'otro vence' : (docs.length - venc) + ' más vencen') + ' en los próximos 30 días' : '')
+              : docs.length + ' documentos vencen en los próximos 30 días') + ': están en el legajo de cada persona.' });
+  }
   const adv = advertencias(S, lunesDe(S.hoy)).length;
   if (adv) o.push({ nivel: 'info', ir: 'supervisor', texto: (adv === 1 ? 'Una persona tiene' : adv + ' personas tienen') + ' advertencia por demoras esta semana.' });
   return o;
@@ -1318,6 +1326,16 @@ function textoCambio(S, x) {
     return (d.accion === 'aprobar' ? 'Aprobó ' : 'No aprobó ') + que + ' de ' + quien(d.persona) + ' ' + fechasPedido(d);
   }
   if (x.que === 'comunicado') return 'Mandó un comunicado a ' + (d.sede ? sede(d.sede) : 'todo el personal') + ' (' + (d.personas === 1 ? 'una persona' : (d.personas || 0) + ' personas') + ')' + (d.texto ? ': «' + d.texto + (d.texto.length >= 80 ? '…' : '') + '»' : '');
+  if (x.que === 'legajo') {
+    const partes = (d.campos || []).map(k => CAMPOS_LEGAJO[k]).filter(Boolean);
+    return (d.propio ? 'Actualizó su legajo' : 'Cambió el legajo de ' + quien(d.persona)) + (partes.length ? ': ' + enLista(partes) : '');
+  }
+  if (x.que === 'documento') {
+    const doc = '«' + (d.tipo || 'documento') + '»';
+    if (d.accion === 'quitado') return 'Quitó el documento ' + doc + ' del legajo de ' + quien(d.persona);
+    return (d.accion === 'nuevo' ? 'Cargó el documento ' : 'Cambió el documento ') + doc + ' en el legajo de ' + quien(d.persona) +
+      (d.vence ? ', vence el ' + fechaNumerica(d.vence) : ', sin vencimiento') + (d.fotos ? ' (con ' + (d.fotos === 1 ? 'foto' : d.fotos + ' fotos') + ')' : '');
+  }
   if (x.que === 'comunicado_retirar') return 'Retiró el comunicado de ' + quien(d.autor) + ' a ' + (d.sede ? sede(d.sede) : 'todo el personal') + (d.texto ? ': «' + d.texto + (d.texto.length >= 80 ? '…' : '') + '»' : '');
   if (x.que === 'aplicar') {
     for (const a of d.asigs || []) {
@@ -1341,6 +1359,73 @@ function textoCambio(S, x) {
     for (const p of d.personasSueldo || []) o.push('Cambió la categoría o la fecha de ingreso de ' + quien(p.id));
   }
   return o.length ? o.join('. ') : 'Cambio en ' + String(x.que || 'la configuración').replace(/_/g, ' ');
+}
+
+/* ---------- Legajo de cada persona (022) ----------
+   CUIL, contacto de emergencia, talles y documentos con vencimiento. Nada de salud hasta la consulta legal. */
+const CAMPOS_LEGAJO = { cuil: 'CUIL', emergencia: 'contacto de emergencia', talles: 'talles' };
+const TIPOS_DOCUMENTO = ['DNI', 'Certificado de antecedentes', 'Carnet de conducir', 'Seguro de accidentes personales', 'Curso o capacitación', 'Contrato'];
+const AVISO_DOCUMENTO = 30;
+function fechaNumerica(iso) { const k = String(iso || '').split('-'); return k.length === 3 ? k[2] + '/' + k[1] + '/' + k[0] : ''; }
+function cuilLimpio(t) { return String(t == null ? '' : t).replace(/[\s.\-]/g, ''); }
+function cuilTexto(t) { const c = cuilLimpio(t); return c.length === 11 ? c.slice(0, 2) + '-' + c.slice(2, 10) + '-' + c.slice(10) : c; }
+/* El CUIL de una persona: 11 números, empieza con 20, 23, 24, 25, 26 o 27, y el último es el dígito verificador. */
+function errorCuil(t) {
+  const c = cuilLimpio(t);
+  if (!c) return '';
+  if (!/^[0-9]{11}$/.test(c)) return 'El CUIL tiene 11 números.';
+  if (!/^2[034567]/.test(c)) return 'Revisá el CUIL: el de una persona empieza con 20, 23, 24, 25, 26 o 27.';
+  const pesos = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+  let s = 0;
+  for (let i = 0; i < 10; i++) s += Number(c[i]) * pesos[i];
+  const r = 11 - s % 11, dv = r === 11 ? 0 : r;
+  if (dv === 10 || dv !== Number(c[10])) return 'Revisá el CUIL: el último número no coincide con los demás.';
+  return '';
+}
+function cuilConDni(cuil, dni) { const c = cuilLimpio(cuil); return c.length !== 11 || !dni || c.slice(2, 10) === String(dni).padStart(8, '0'); }
+const recortar = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+/* Lo que se puede guardar de un legajo. Devuelve el error, o el aviso si el CUIL no tiene el DNI adentro (no frena). */
+function revisarLegajo(d, dni) {
+  const em = d.emergencia || {}, ta = d.talles || {};
+  const nombre = recortar(em.nombre), tel = recortar(em.telefono), vinculo = recortar(em.vinculo);
+  const o = { error: '', aviso: '' };
+  if (d.cuil != null) o.error = errorCuil(d.cuil);
+  if (!o.error && nombre.length > 60) o.error = 'El nombre del contacto de emergencia es muy largo.';
+  if (!o.error && tel && (!/^[0-9 +()\-]{6,20}$/.test(tel) || tel.replace(/[^0-9]/g, '').length < 6)) o.error = 'Revisá el teléfono de emergencia: solo números, con la característica.';
+  if (!o.error && !!nombre !== !!tel) o.error = 'Completá el nombre y el teléfono del contacto de emergencia.';
+  if (!o.error && vinculo.length > 30) o.error = 'El vínculo es muy largo: por ejemplo, «madre» o «pareja».';
+  if (!o.error && ['superior', 'inferior', 'calzado'].some(k => recortar(ta[k]).length > 10)) o.error = 'Cada talle va corto: por ejemplo, M, 42 o 38.';
+  if (!o.error && d.cuil != null && cuilLimpio(d.cuil) && !cuilConDni(d.cuil, dni)) o.aviso = 'Ojo: el CUIL no tiene adentro el DNI ' + dni + '. Revisá que sea el de esta persona.';
+  return o;
+}
+function revisarDocumento(d) {
+  const tipo = recortar(d.tipo);
+  if (!tipo) return 'Escribí qué documento es.';
+  if (tipo.length > 60) return 'El nombre del documento es muy largo.';
+  if (d.vence && !/^\d{4}-\d{2}-\d{2}$/.test(d.vence)) return 'Revisá la fecha de vencimiento.';
+  if (!d.vence && !d.noVence) return 'Poné la fecha de vencimiento, o marcá que no vence.';
+  if (recortar(d.nota).length > 140) return 'La nota va corta: hasta 140 letras.';
+  return '';
+}
+/* vencido, por-vencer (dentro de los 30 días, el día que vence incluido), vigente o sin-vencimiento. */
+function estadoDocumento(doc, hoy) {
+  if (!doc || !doc.vence) return 'sin-vencimiento';
+  if (doc.vence < hoy) return 'vencido';
+  return diasEntre(hoy, doc.vence) <= AVISO_DOCUMENTO ? 'por-vencer' : 'vigente';
+}
+function textoVence(doc, hoy) {
+  const e = estadoDocumento(doc, hoy);
+  if (e === 'sin-vencimiento') return 'Sin vencimiento';
+  if (e === 'vencido') return 'Venció el ' + fechaNumerica(doc.vence);
+  if (doc.vence === hoy) return 'Vence hoy';
+  return (e === 'por-vencer' ? 'Vence el ' : 'Vigente hasta el ') + fechaNumerica(doc.vence);
+}
+function legajoDe(S, c) { return (S.legajos || []).find(l => l.c === c) || null; }
+function documentosDe(S, c) { return (S.documentos || []).filter(x => x.c === c).sort((a, b) => (a.vence || '9999') < (b.vence || '9999') ? -1 : (a.vence || '9999') > (b.vence || '9999') ? 1 : a.tipo.localeCompare(b.tipo, 'es')); }
+/* Los documentos vencidos o que vencen en los próximos 30 días, de las personas activas. */
+function documentosAlerta(S) {
+  return (S.documentos || []).filter(x => { const c = colab(S, x.c); return c && c.activa !== false && /vencido|por-vencer/.test(estadoDocumento(x, S.hoy)); })
+    .sort((a, b) => (a.vence < b.vence ? -1 : a.vence > b.vence ? 1 : 0));
 }
 
 /* ---------- Alta de varias personas desde una planilla ---------- */

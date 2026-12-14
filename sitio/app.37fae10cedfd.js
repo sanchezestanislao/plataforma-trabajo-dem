@@ -788,6 +788,14 @@ function alertasTablero(S) {
   if (ped) o.push({ nivel: 'info', ir: 'supervisor', texto: (ped === 1 ? 'Un pedido de días espera' : ped + ' pedidos de días esperan') + ' respuesta.' });
   const urg = S.novedades.filter(n => n.crit === 'alta' && n.estado !== 'resuelta').length;
   if (urg) o.push({ nivel: 'falta', ir: 'supervisor', texto: (urg === 1 ? 'Una novedad urgente sigue' : urg + ' novedades urgentes siguen') + ' sin resolver.' });
+  const docs = documentosAlerta(S);
+  if (docs.length) {
+    const venc = docs.filter(x => x.vence < S.hoy).length, uno = docs[0], de = x => '«' + x.tipo + '» de ' + nombreCompleto(colab(S, x.c));
+    o.push({ nivel: venc ? 'falta' : 'obs', ir: 'personas', texto: docs.length === 1
+      ? (venc ? 'Venció el documento ' + de(uno) + ' el ' + fechaNumerica(uno.vence) : (uno.vence === S.hoy ? 'Hoy vence el documento ' : 'Vence el documento ') + de(uno) + (uno.vence === S.hoy ? '' : ' el ' + fechaNumerica(uno.vence))) + '.'
+      : (venc ? (venc === 1 ? 'Un documento venció' : venc + ' documentos vencieron') + (docs.length > venc ? ' y ' + (docs.length - venc === 1 ? 'otro vence' : (docs.length - venc) + ' más vencen') + ' en los próximos 30 días' : '')
+              : docs.length + ' documentos vencen en los próximos 30 días') + ': están en el legajo de cada persona.' });
+  }
   const adv = advertencias(S, lunesDe(S.hoy)).length;
   if (adv) o.push({ nivel: 'info', ir: 'supervisor', texto: (adv === 1 ? 'Una persona tiene' : adv + ' personas tienen') + ' advertencia por demoras esta semana.' });
   return o;
@@ -1319,6 +1327,16 @@ function textoCambio(S, x) {
     return (d.accion === 'aprobar' ? 'Aprobó ' : 'No aprobó ') + que + ' de ' + quien(d.persona) + ' ' + fechasPedido(d);
   }
   if (x.que === 'comunicado') return 'Mandó un comunicado a ' + (d.sede ? sede(d.sede) : 'todo el personal') + ' (' + (d.personas === 1 ? 'una persona' : (d.personas || 0) + ' personas') + ')' + (d.texto ? ': «' + d.texto + (d.texto.length >= 80 ? '…' : '') + '»' : '');
+  if (x.que === 'legajo') {
+    const partes = (d.campos || []).map(k => CAMPOS_LEGAJO[k]).filter(Boolean);
+    return (d.propio ? 'Actualizó su legajo' : 'Cambió el legajo de ' + quien(d.persona)) + (partes.length ? ': ' + enLista(partes) : '');
+  }
+  if (x.que === 'documento') {
+    const doc = '«' + (d.tipo || 'documento') + '»';
+    if (d.accion === 'quitado') return 'Quitó el documento ' + doc + ' del legajo de ' + quien(d.persona);
+    return (d.accion === 'nuevo' ? 'Cargó el documento ' : 'Cambió el documento ') + doc + ' en el legajo de ' + quien(d.persona) +
+      (d.vence ? ', vence el ' + fechaNumerica(d.vence) : ', sin vencimiento') + (d.fotos ? ' (con ' + (d.fotos === 1 ? 'foto' : d.fotos + ' fotos') + ')' : '');
+  }
   if (x.que === 'comunicado_retirar') return 'Retiró el comunicado de ' + quien(d.autor) + ' a ' + (d.sede ? sede(d.sede) : 'todo el personal') + (d.texto ? ': «' + d.texto + (d.texto.length >= 80 ? '…' : '') + '»' : '');
   if (x.que === 'aplicar') {
     for (const a of d.asigs || []) {
@@ -1342,6 +1360,73 @@ function textoCambio(S, x) {
     for (const p of d.personasSueldo || []) o.push('Cambió la categoría o la fecha de ingreso de ' + quien(p.id));
   }
   return o.length ? o.join('. ') : 'Cambio en ' + String(x.que || 'la configuración').replace(/_/g, ' ');
+}
+
+/* ---------- Legajo de cada persona (022) ----------
+   CUIL, contacto de emergencia, talles y documentos con vencimiento. Nada de salud hasta la consulta legal. */
+const CAMPOS_LEGAJO = { cuil: 'CUIL', emergencia: 'contacto de emergencia', talles: 'talles' };
+const TIPOS_DOCUMENTO = ['DNI', 'Certificado de antecedentes', 'Carnet de conducir', 'Seguro de accidentes personales', 'Curso o capacitación', 'Contrato'];
+const AVISO_DOCUMENTO = 30;
+function fechaNumerica(iso) { const k = String(iso || '').split('-'); return k.length === 3 ? k[2] + '/' + k[1] + '/' + k[0] : ''; }
+function cuilLimpio(t) { return String(t == null ? '' : t).replace(/[\s.\-]/g, ''); }
+function cuilTexto(t) { const c = cuilLimpio(t); return c.length === 11 ? c.slice(0, 2) + '-' + c.slice(2, 10) + '-' + c.slice(10) : c; }
+/* El CUIL de una persona: 11 números, empieza con 20, 23, 24, 25, 26 o 27, y el último es el dígito verificador. */
+function errorCuil(t) {
+  const c = cuilLimpio(t);
+  if (!c) return '';
+  if (!/^[0-9]{11}$/.test(c)) return 'El CUIL tiene 11 números.';
+  if (!/^2[034567]/.test(c)) return 'Revisá el CUIL: el de una persona empieza con 20, 23, 24, 25, 26 o 27.';
+  const pesos = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+  let s = 0;
+  for (let i = 0; i < 10; i++) s += Number(c[i]) * pesos[i];
+  const r = 11 - s % 11, dv = r === 11 ? 0 : r;
+  if (dv === 10 || dv !== Number(c[10])) return 'Revisá el CUIL: el último número no coincide con los demás.';
+  return '';
+}
+function cuilConDni(cuil, dni) { const c = cuilLimpio(cuil); return c.length !== 11 || !dni || c.slice(2, 10) === String(dni).padStart(8, '0'); }
+const recortar = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+/* Lo que se puede guardar de un legajo. Devuelve el error, o el aviso si el CUIL no tiene el DNI adentro (no frena). */
+function revisarLegajo(d, dni) {
+  const em = d.emergencia || {}, ta = d.talles || {};
+  const nombre = recortar(em.nombre), tel = recortar(em.telefono), vinculo = recortar(em.vinculo);
+  const o = { error: '', aviso: '' };
+  if (d.cuil != null) o.error = errorCuil(d.cuil);
+  if (!o.error && nombre.length > 60) o.error = 'El nombre del contacto de emergencia es muy largo.';
+  if (!o.error && tel && (!/^[0-9 +()\-]{6,20}$/.test(tel) || tel.replace(/[^0-9]/g, '').length < 6)) o.error = 'Revisá el teléfono de emergencia: solo números, con la característica.';
+  if (!o.error && !!nombre !== !!tel) o.error = 'Completá el nombre y el teléfono del contacto de emergencia.';
+  if (!o.error && vinculo.length > 30) o.error = 'El vínculo es muy largo: por ejemplo, «madre» o «pareja».';
+  if (!o.error && ['superior', 'inferior', 'calzado'].some(k => recortar(ta[k]).length > 10)) o.error = 'Cada talle va corto: por ejemplo, M, 42 o 38.';
+  if (!o.error && d.cuil != null && cuilLimpio(d.cuil) && !cuilConDni(d.cuil, dni)) o.aviso = 'Ojo: el CUIL no tiene adentro el DNI ' + dni + '. Revisá que sea el de esta persona.';
+  return o;
+}
+function revisarDocumento(d) {
+  const tipo = recortar(d.tipo);
+  if (!tipo) return 'Escribí qué documento es.';
+  if (tipo.length > 60) return 'El nombre del documento es muy largo.';
+  if (d.vence && !/^\d{4}-\d{2}-\d{2}$/.test(d.vence)) return 'Revisá la fecha de vencimiento.';
+  if (!d.vence && !d.noVence) return 'Poné la fecha de vencimiento, o marcá que no vence.';
+  if (recortar(d.nota).length > 140) return 'La nota va corta: hasta 140 letras.';
+  return '';
+}
+/* vencido, por-vencer (dentro de los 30 días, el día que vence incluido), vigente o sin-vencimiento. */
+function estadoDocumento(doc, hoy) {
+  if (!doc || !doc.vence) return 'sin-vencimiento';
+  if (doc.vence < hoy) return 'vencido';
+  return diasEntre(hoy, doc.vence) <= AVISO_DOCUMENTO ? 'por-vencer' : 'vigente';
+}
+function textoVence(doc, hoy) {
+  const e = estadoDocumento(doc, hoy);
+  if (e === 'sin-vencimiento') return 'Sin vencimiento';
+  if (e === 'vencido') return 'Venció el ' + fechaNumerica(doc.vence);
+  if (doc.vence === hoy) return 'Vence hoy';
+  return (e === 'por-vencer' ? 'Vence el ' : 'Vigente hasta el ') + fechaNumerica(doc.vence);
+}
+function legajoDe(S, c) { return (S.legajos || []).find(l => l.c === c) || null; }
+function documentosDe(S, c) { return (S.documentos || []).filter(x => x.c === c).sort((a, b) => (a.vence || '9999') < (b.vence || '9999') ? -1 : (a.vence || '9999') > (b.vence || '9999') ? 1 : a.tipo.localeCompare(b.tipo, 'es')); }
+/* Los documentos vencidos o que vencen en los próximos 30 días, de las personas activas. */
+function documentosAlerta(S) {
+  return (S.documentos || []).filter(x => { const c = colab(S, x.c); return c && c.activa !== false && /vencido|por-vencer/.test(estadoDocumento(x, S.hoy)); })
+    .sort((a, b) => (a.vence < b.vence ? -1 : a.vence > b.vence ? 1 : 0));
 }
 
 /* ---------- Alta de varias personas desde una planilla ---------- */
@@ -2336,6 +2421,7 @@ function alIngreso(mensaje) {
   /* Las fotos de una novedad sin mandar y las que se trajeron para ver no quedan para quien entre después, ni lo guardado
      para abrir sin señal. Los fichajes sin mandar sí quedan: se mandan cuando esa persona vuelva a entrar. */
   soltarFotos();
+  soltarFotosDoc();
   try { localStorage.removeItem(CLAVE_GUARDADO); } catch (e) { /* sin almacenamiento no había nada guardado */ }
   S = null;
   fase = 'ingreso';
@@ -2373,6 +2459,7 @@ function adoptar(o, delTelefono) {
     sueldos: o.sueldos || {}, categorias: o.categorias || [],
     pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined, comunicados: o.comunicados || [],
     push: o.push || null, sistema: o.sistema || null,
+    legajos: o.legajos || [], documentos: o.documentos || [],
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
@@ -2706,7 +2793,14 @@ function antesDeDibujar() {
   ponerReloj();
   return true;
 }
-function despuesDeDibujar() { engancharVideo(); dibujarQrDeSede(); dibujarQrVinculo(); }
+function despuesDeDibujar() { engancharVideo(); dibujarQrDeSede(); dibujarQrVinculo(); irAlLegajo(); }
+/* Recién abierto, el legajo se lleva a la vista: está debajo de la lista de personas. */
+function irAlLegajo() {
+  if (!R.verLegajo) return;
+  R.verLegajo = false;
+  const h = document.getElementById('legajo-titulo');
+  if (h) { try { h.scrollIntoView({ block: 'start' }); h.focus({ preventScroll: true }); } catch (e) { /* sin desplazamiento */ } }
+}
 
 /* ---------- Fichaje: código de la sede, ubicación y teléfono ---------- */
 
@@ -3166,7 +3260,13 @@ function primerosPasosHtml() {
     '<li class="renglon"><span class="pill' + (hechas[i] ? ' est-resuelta' : '') + '">' + (hechas[i] ? 'Listo' : 'Paso ' + (i + 1)) + '</span><div><p class="nombre">' + p[0] + '</p><p class="sub">' + p[1] + '</p></div>' +
     '<div class="renglon-accion"><button class="btn chico" type="button" data-a="admin" data-tab="' + p[2] + '" id="paso-' + (i + 1) + '">Ir</button></div></li>').join('') + '</ol></section>';
 }
+function legajoBoton(c) {
+  const docs = documentosDe(S, c.id).filter(x => /vencido|por-vencer/.test(estadoDocumento(x, S.hoy))).length;
+  return '<button class="btn chico" type="button" data-a="legajo-abrir" data-id="' + c.id + '" id="pe-l-' + c.id + '"' + (S.ui.legajo === c.id ? ' aria-pressed="true"' : '') + '>Legajo' +
+    (docs ? ' <span class="pill crit-media">' + docs + '</span>' : '') + '</button>';
+}
 function adminPersonas() {
+  const legajoAbierto = S.ui.legajo ? S.colabs.find(x => x.id === S.ui.legajo) || null : null;
   const rolOp = sel => Object.keys(ROLES).map(k => '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' + ROLES[k] + '</option>').join('');
   const clave = S.claveInicial && !S.ui.cambiarInicial
     ? '<div class="linea-flex"><p>La clave inicial está definida. Es la que usa cada persona nueva la primera vez; ahí mismo el sistema le pide elegir la suya.</p><button class="btn chico empuja" type="button" data-a="clave-inicial-cambiar" id="btn-clave-inicial-cambiar">Cambiar la clave inicial</button></div>'
@@ -3190,8 +3290,8 @@ function adminPersonas() {
       : '<td><span class="nombre">' + esc(nombreCompleto(c)) + '</span>' + (yo ? '<span class="sub">Sos vos</span>' : '') + '</td><td>' + esc(c.dni) + '</td><td>' + rol + '</td>';
     const acciones = ed
       ? '<button class="btn chico primario" type="button" data-a="persona-guardar" data-id="' + c.id + '" id="pe-g-' + c.id + '">Guardar</button><button class="btn chico" type="button" data-a="persona-editar" data-id="" id="pe-c-' + c.id + '">Cancelar</button>'
-      : !pm.editar ? '<span class="sub" id="pe-protegida-' + c.id + '">Se cambia solo desde su propia cuenta</span>'
-      : '<button class="btn chico" type="button" data-a="persona-editar" data-id="' + c.id + '" id="pe-e-' + c.id + '">Editar</button>' +
+      : !pm.editar ? '<span class="sub" id="pe-protegida-' + c.id + '">Se cambia solo desde su propia cuenta</span>' + legajoBoton(c)
+      : '<button class="btn chico" type="button" data-a="persona-editar" data-id="' + c.id + '" id="pe-e-' + c.id + '">Editar</button>' + legajoBoton(c) +
         (pm.clave ? '<button class="btn chico" type="button" data-a="persona-restablecer" data-id="' + c.id + '" id="pe-r-' + c.id + '">Restablecer clave</button>' : '') +
         (pm.telefono && (c.tel || c.telOtros) ? '<button class="btn chico" type="button" data-a="persona-telefono" data-id="' + c.id + '" data-que="liberar" id="pe-t-' + c.id + '">Liberar teléfono</button>' : '') +
         (pm.baja ? '<button class="btn chico" type="button" data-a="persona-baja" data-id="' + c.id + '" id="pe-b-' + c.id + '">' + (c.activa === false ? 'Reactivar' : 'Dar de baja') + '</button>' : '');
@@ -3208,7 +3308,7 @@ function adminPersonas() {
     '<section class="seccion"><h2>Personas</h2><p class="bajada">Cada persona ingresa con su DNI. Colaborador ficha y carga novedades; Supervisión además resuelve el día a día del equipo; Administración configura todo. Quien se va no se borra: se da de baja y su historia queda.' +
       (S.colabs.some(c => c.superadmin) ? ' La cuenta de superadministrador no se puede dar de baja ni cambiar de rol, y sus datos y su clave se cambian solo desde esa cuenta.' : '') + '</p>' +
     '<div class="panel"><div class="tabla-wrap"><table class="tabla-personas"><thead><tr><th>Persona</th><th>DNI</th><th>Rol</th><th>Acceso</th><th>Teléfono para fichar</th><th class="num">Acciones</th></tr></thead><tbody>' + filas + '</tbody></table></div>' + alta + '</div></section>' +
-    altaMasivaHtml();
+    (legajoAbierto ? legajoAdminHtml(legajoAbierto) : '') + altaMasivaHtml();
 }
 /* Códigos plus de Google Maps (Open Location Code): "47VH4563+XX" o, acortado, "4563+XX Mendoza". */
 const PLUS = '23456789CFGHJMPQRVWX';
@@ -3518,6 +3618,10 @@ function planillaCopia(d) {
     hoja('Personas', [12, 16, 18, 15, 10, 15, 22, 12, 12], ['DNI', 'Nombre', 'Apellido', 'Rol', 'Estado', 'Primer ingreso', 'Categoría', 'Ingreso', 'Alta'],
       d.personas.map(p => [p.dni, p.nombre, p.apellido, ROLES[p.rol] || p.rol, p.activa ? 'Activa' : 'De baja', p.acceso === 'pendiente' ? 'Pendiente' : 'Hecho',
         cats[p.cat] ? [cats[p.cat].codigo, cats[p.cat].nombre].filter(Boolean).join(' ') : '', f(p.ingreso), f(p.alta)])),
+    hoja('Legajos', [22, 12, 15, 24, 18, 14, 10, 10, 10, 18], ['Persona', 'DNI', 'CUIL', 'Contacto de emergencia', 'Teléfono', 'Vínculo', 'Remera', 'Pantalón', 'Calzado', 'Actualizado'],
+      (d.legajos || []).map(l => [nom(l.c), dni(l.c), l.cuil ? cuilTexto(l.cuil) : '', l.emergencia, l.telefono, l.vinculo, l.superior, l.inferior, l.calzado, l.actualizado])),
+    hoja('Documentos', [22, 12, 30, 12, 26, 40, 8], ['Persona', 'DNI', 'Documento', 'Vence', 'Estado', 'Nota', 'Fotos'],
+      (d.documentos || []).map(x => [nom(x.c), dni(x.c), x.tipo, f(x.vence), textoVence(x, S.hoy), x.nota, x.fotos])),
     hoja('Sedes', [24, 30, 12, 12, 10, 24, 10], ['Sede', 'Dirección', 'Latitud', 'Longitud', 'Radio (m)', 'Cómo se ficha', 'Estado'],
       d.sedes.map(x => [x.nombre, x.direccion, x.lat, x.lon, x.radio, VERIFICACION[x.verificacion] || x.verificacion, x.activa ? 'Activa' : 'De baja'])),
     hoja('Asignaciones', [22, 12, 20, 24, 9, 9, 11, 12, 10, 12, 12], ['Persona', 'DNI', 'Sede', 'Días', 'Entrada', 'Salida', 'Modalidad', 'Valor', 'Estado', 'Desde', 'Hasta'],
@@ -3837,6 +3941,168 @@ function ocultarFotos(id) {
   render();
 }
 
+/* ---------- Legajo de cada persona (022) ----------
+   Administración lo carga en Personas; cada persona ve el suyo en Configuración y actualiza su contacto de emergencia y
+   sus talles; supervisión ve el contacto en el historial. Las fotos de los documentos solo las trae administración. */
+const DOC_FOTOS_MAX = 2;
+R.docFotos = [];
+R.docFotosPreparando = 0;
+R.docVistas = {};
+R.verLegajo = false;
+async function sumarFotosDoc(lista) {
+  const lugar = DOC_FOTOS_MAX - R.docFotos.length - R.docFotosPreparando;
+  const archivos = Array.from(lista || []).slice(0, Math.max(0, lugar));
+  if (!archivos.length) return;
+  R.docFotosPreparando += archivos.length;
+  S.ui.errores.doc = '';
+  render();
+  const quien = S.yo.id, mismo = () => S && S.yo && S.yo.id === quien;
+  let fallo = false;
+  for (const a of archivos) {
+    let f = null;
+    try { f = await achicarFoto(a); } catch (e) { fallo = true; }
+    R.docFotosPreparando--;
+    if (f && mismo()) R.docFotos.push(f); else if (f) URL.revokeObjectURL(f.url);
+  }
+  if (!mismo()) return;
+  if (fallo) S.ui.errores.doc = 'No pudimos abrir una de las fotos. Probá con otra o sacala de nuevo.';
+  if (fase === 'app') render();
+}
+function soltarFotosDoc() {
+  (R.docFotos || []).forEach(f => URL.revokeObjectURL(f.url));
+  R.docFotos = [];
+  const vistas = R.docVistas || {};
+  Object.keys(vistas).forEach(id => (vistas[id].urls || []).forEach(u => URL.revokeObjectURL(u)));
+  R.docVistas = {};
+}
+function campoLegajo(id, rotulo, valor, extra) {
+  return '<label class="campo" for="' + id + '">' + rotulo + '<input type="text" id="' + id + '" value="' + esc(valor || '') + '"' + (extra || '') + '></label>';
+}
+/* Los campos del contacto de emergencia y de los talles, con lo que la persona va escribiendo. */
+function camposLegajo(l, pre) {
+  const d = S.ui.drafts, v = (k, x) => (d[pre + k] != null ? d[pre + k] : x || '');
+  const em = (l && l.emergencia) || {}, ta = (l && l.talles) || {};
+  return '<fieldset class="campo grupo-legajo"><legend>Contacto de emergencia</legend>' +
+      campoLegajo(pre + '-em-nombre', 'Nombre', v('EmNombre', em.nombre), ' maxlength="60" autocomplete="off" data-draft="' + pre + 'EmNombre"') +
+      campoLegajo(pre + '-em-tel', 'Teléfono', v('EmTel', em.telefono), ' maxlength="20" inputmode="tel" autocomplete="off" data-draft="' + pre + 'EmTel"') +
+      campoLegajo(pre + '-em-vinculo', 'Vínculo', v('EmVinculo', em.vinculo), ' maxlength="30" placeholder="Madre, pareja, hermano…" data-draft="' + pre + 'EmVinculo"') +
+    '</fieldset>' +
+    '<fieldset class="campo grupo-legajo"><legend>Talles</legend>' +
+      campoLegajo(pre + '-t-sup', 'Remera o camisa', v('TSup', ta.superior), ' maxlength="10" placeholder="M" data-draft="' + pre + 'TSup"') +
+      campoLegajo(pre + '-t-inf', 'Pantalón', v('TInf', ta.inferior), ' maxlength="10" placeholder="42" data-draft="' + pre + 'TInf"') +
+      campoLegajo(pre + '-t-cal', 'Calzado', v('TCal', ta.calzado), ' maxlength="10" inputmode="numeric" placeholder="38" data-draft="' + pre + 'TCal"') +
+    '</fieldset>';
+}
+function leerLegajo(pre, persona, conCuil) {
+  const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+  const o = { persona: persona, emergencia: { nombre: val(pre + '-em-nombre'), telefono: val(pre + '-em-tel'), vinculo: val(pre + '-em-vinculo') },
+    talles: { superior: val(pre + '-t-sup'), inferior: val(pre + '-t-inf'), calzado: val(pre + '-t-cal') } };
+  if (conCuil) o.cuil = val(pre + '-cuil');
+  return o;
+}
+const ESTADO_DOC = { vencido: 'crit-alta', 'por-vencer': 'crit-media', vigente: 'est-resuelta', 'sin-vencimiento': '' };
+function documentoRenglon(x, admin) {
+  const e = estadoDocumento(x, S.hoy), k = x.fotos || 0, vista = R.docVistas[x.id];
+  const fotos = !admin || !k ? '' : vista && vista.estado === 'lista'
+    ? '<div class="fotos-novedad">' + vista.urls.map((u, i) => '<img src="' + u + '" alt="Foto ' + (i + 1) + ' de ' + esc(x.tipo) + '">').join('') +
+      '<button class="enlace" type="button" data-a="doc-fotos-ocultar" data-id="' + x.id + '" id="doc-ocultar-' + x.id + '">Ocultar ' + (k === 1 ? 'la foto' : 'las fotos') + '</button></div>'
+    : '<div class="fotos-novedad"><button class="enlace" type="button" data-a="doc-fotos-ver" data-id="' + x.id + '" id="doc-ver-' + x.id + '"' + (vista && vista.estado === 'cargando' ? ' disabled' : '') + '>' +
+      (vista && vista.estado === 'cargando' ? 'Trayendo…' : k === 1 ? 'Ver la foto' : 'Ver las ' + k + ' fotos') + '</button>' +
+      (vista && vista.estado === 'error' ? '<p class="error" role="alert">' + esc(vista.error) + '</p>' : '') + '</div>';
+  const quitar = S.ui.docQuitar === x.id
+    ? '<div class="provisoria"><p>¿Quitar «' + esc(x.tipo) + '» del legajo? Deja de avisar y sus fotos se borran.</p><div class="botones">' +
+      '<button class="btn chico primario" type="button" data-a="doc-quitar-si" data-id="' + x.id + '" id="doc-quitar-si">Sí, quitar</button>' +
+      '<button class="btn chico" type="button" data-a="doc-quitar-no" id="doc-quitar-no">Cancelar</button></div></div>'
+    : '<span class="botones"><button class="btn chico" type="button" data-a="doc-editar" data-id="' + x.id + '" id="doc-editar-' + x.id + '">Cambiar</button>' +
+      '<button class="btn chico" type="button" data-a="doc-quitar" data-id="' + x.id + '" id="doc-quitar-' + x.id + '">Quitar</button></span>';
+  return '<li class="documento" id="doc-' + x.id + '"><div class="doc-cabeza"><p class="nombre">' + esc(x.tipo) + '</p>' +
+    '<span class="pill' + (ESTADO_DOC[e] ? ' ' + ESTADO_DOC[e] : '') + '">' + textoVence(x, S.hoy) + '</span></div>' +
+    (x.nota ? '<p class="sub">' + esc(x.nota) + '</p>' : '') + fotos + (admin ? quitar : '') + '</li>';
+}
+function docFotosHtml(x) {
+  const fs = R.docFotos, lugar = DOC_FOTOS_MAX - fs.length - R.docFotosPreparando, k = x ? x.fotos || 0 : 0;
+  return '<fieldset class="campo fotos-nov"><legend>Fotos del documento, si las tenés (hasta 2: frente y dorso)</legend>' +
+    (x && k && !fs.length ? '<p class="ayuda">Tiene ' + (k === 1 ? 'una foto' : k + ' fotos') + '. Si elegís otras, reemplazan a ' + (k === 1 ? 'esa' : 'esas') + '.</p>' +
+      '<label class="check"><input type="checkbox" id="doc-sin-fotos"> Quitar ' + (k === 1 ? 'la foto' : 'las fotos') + '</label>' : '') +
+    (fs.length ? '<ul class="miniaturas">' + fs.map((f, i) => '<li><img src="' + f.url + '" alt="Foto ' + (i + 1) + '">' +
+      '<button class="btn chico" type="button" data-a="doc-foto-quitar" data-i="' + i + '" id="doc-foto-quitar-' + i + '">Quitar</button></li>').join('') + '</ul>' : '') +
+    (R.docFotosPreparando ? '<p class="ayuda" role="status">Preparando la foto…</p>' : '') +
+    (lugar > 0 ? '<label class="btn boton-archivo" id="doc-foto-boton">' + (fs.length ? 'Sumar otra foto' : 'Sacar o elegir una foto') +
+      '<input type="file" id="doc-foto" class="archivo-oculto" accept="image/*"' + (lugar > 1 ? ' multiple' : '') + '></label>' : '') +
+    '</fieldset>';
+}
+/* El legajo de una persona, en Administración, Personas. */
+function legajoAdminHtml(c) {
+  const l = legajoDe(S, c.id), puede = permisosPersona(S.yo, c).editar, docs = documentosDe(S, c.id), d = S.ui.drafts;
+  const x = S.ui.docEditar ? docs.find(y => y.id === S.ui.docEditar) || null : null;
+  const v = (k, y) => (d[k] != null ? d[k] : y || '');
+  const noVence = S.ui.docNoVence != null ? S.ui.docNoVence : !!(x && !x.vence);
+  const datos = puede
+    ? '<form class="panel relleno form-legajo" data-form="legajo" data-id="' + c.id + '" novalidate>' +
+        '<fieldset class="campo grupo-legajo uno"><legend>Datos</legend>' +
+          campoLegajo('lg-cuil', 'CUIL', v('lgCuil', l && l.cuil ? cuilTexto(l.cuil) : ''), ' maxlength="13" inputmode="numeric" autocomplete="off" placeholder="20-12345678-6" data-draft="lgCuil"') +
+        '</fieldset>' + camposLegajo(l, 'lg') +
+        '<div class="botones"><button class="btn primario" type="submit" id="btn-legajo">Guardar el legajo</button></div>' +
+        '<p class="error" role="alert">' + esc(S.ui.errores.legajo || '') + '</p>' +
+        (l && l.actualizado ? '<p class="ayuda">Actualizado el ' + fechaNumerica(l.actualizado) + '.</p>' : '') + '</form>'
+    : '<div class="panel relleno"><p class="sub" id="legajo-protegido">El legajo del superadministrador se cambia solo desde su propia cuenta.</p>' + legajoLecturaHtml(l, true) + '</div>';
+  const lista = docs.length ? '<ul class="panel lista-docs">' + docs.map(y => documentoRenglon(y, puede)).join('') + '</ul>'
+    : '<p class="panel vacio">Todavía no hay documentos cargados.</p>';
+  const form = !puede ? '' :
+    '<form class="panel relleno form-documento" data-form="documento" data-id="' + c.id + '" novalidate><h4>' + (x ? 'Cambiar «' + esc(x.tipo) + '»' : 'Cargar un documento') + '</h4>' +
+      '<label class="campo" for="doc-tipo">Qué documento es<input type="text" id="doc-tipo" list="tipos-doc" maxlength="60" autocomplete="off" value="' + esc(v('docTipo', x ? x.tipo : '')) + '" data-draft="docTipo"></label>' +
+      '<datalist id="tipos-doc">' + TIPOS_DOCUMENTO.map(y => '<option value="' + esc(y) + '">').join('') + '</datalist>' +
+      '<label class="campo" for="doc-vence">Vence el<input type="date" id="doc-vence" value="' + esc(v('docVence', x ? x.vence || '' : '')) + '" data-draft="docVence"' + (noVence ? ' disabled' : '') + '></label>' +
+      '<label class="check"><input type="checkbox" id="doc-no-vence"' + (noVence ? ' checked' : '') + '> No vence</label>' +
+      '<label class="campo" for="doc-nota">Nota, si hace falta<input type="text" id="doc-nota" maxlength="140" value="' + esc(v('docNota', x ? x.nota : '')) + '" data-draft="docNota"></label>' +
+      docFotosHtml(x) +
+      '<div class="botones"><button class="btn primario" type="submit" id="btn-documento">' + (x ? 'Guardar el cambio' : 'Guardar el documento') + '</button>' +
+        (x ? '<button class="btn" type="button" data-a="doc-cancelar" id="doc-cancelar">Cancelar</button>' : '') + '</div>' +
+      '<p class="error" role="alert">' + esc(S.ui.errores.doc || '') + '</p></form>';
+  return '<section class="seccion" id="legajo"><div class="linea-flex"><h2 id="legajo-titulo" tabindex="-1">Legajo de ' + esc(nombreCompleto(c)) + '</h2>' +
+      '<button class="btn chico empuja" type="button" data-a="legajo-cerrar" id="legajo-cerrar">Cerrar el legajo</button></div>' +
+    '<p class="bajada">La persona ve su legajo en Configuración y puede actualizar su contacto de emergencia y sus talles; supervisión ve el contacto. Lo que tenga que ver con salud no se carga hasta la consulta legal.</p>' +
+    datos + '<h3 class="subtitulo">Documentos</h3><p class="bajada">Cada uno avisa 30 días antes de vencer y el día que vence, a administración y a la persona.</p>' + lista + form + '</section>';
+}
+function legajoLecturaHtml(l, conCuil) {
+  const em = (l && l.emergencia) || {}, ta = (l && l.talles) || {};
+  const talles = [ta.superior ? 'remera ' + ta.superior : '', ta.inferior ? 'pantalón ' + ta.inferior : '', ta.calzado ? 'calzado ' + ta.calzado : ''].filter(Boolean);
+  return '<dl class="datos-legajo">' +
+    (conCuil ? '<div><dt>CUIL</dt><dd>' + (l && l.cuil ? cuilTexto(l.cuil) : 'Sin cargar') + '</dd></div>' : '') +
+    '<div><dt>Contacto de emergencia</dt><dd>' + (em.nombre ? esc(em.nombre) + (em.vinculo ? ' (' + esc(em.vinculo) + ')' : '') + ', ' + esc(em.telefono) : 'Sin cargar') + '</dd></div>' +
+    '<div><dt>Talles</dt><dd>' + (talles.length ? esc(cap(talles.join(', '))) : 'Sin cargar') + '</dd></div></dl>';
+}
+/* En Configuración: el legajo propio. */
+function legajoConfigHtml() {
+  const l = legajoDe(S, S.yo.id), docs = documentosDe(S, S.yo.id);
+  return '<section class="seccion" id="mi-legajo"><h2>Tu legajo</h2><p class="bajada">Lo que tiene administración. Si cambió tu contacto de emergencia o tu talle, actualizalo acá.</p>' +
+    '<form class="panel relleno form-legajo" data-form="mi-legajo" novalidate>' +
+      '<p><span class="sub">CUIL</span><br>' + (l && l.cuil ? cuilTexto(l.cuil) : 'Sin cargar: lo carga administración.') + '</p>' +
+      camposLegajo(l, 'ml') +
+      '<div class="botones"><button class="btn primario" type="submit" id="btn-mi-legajo">Guardar</button></div>' +
+      '<p class="error" role="alert">' + esc(S.ui.errores.miLegajo || '') + '</p></form>' +
+    '<h3 class="subtitulo">Tus documentos</h3>' +
+    (docs.length ? '<ul class="panel lista-docs">' + docs.map(x => documentoRenglon(x, false)).join('') + '</ul>' +
+      '<p class="ayuda">Cuando uno esté por vencer, renovalo y pasáselo a administración.</p>'
+      : '<p class="panel vacio">Administración todavía no cargó documentos tuyos.</p>') + '</section>';
+}
+async function verFotosDoc(id) {
+  R.docVistas[id] = { estado: 'cargando' };
+  render();
+  const r = await llamar('documento_fotos', { p_id: Number(id) });
+  if (!S) return;
+  R.docVistas[id] = r.ok ? { estado: 'lista', urls: (r.fotos || []).map(b => URL.createObjectURL(blobDeBase64(b))) }
+    : { estado: 'error', error: r.error || 'No se pudieron traer las fotos. Probá de nuevo.' };
+  render();
+}
+function ocultarFotosDoc(id) {
+  const v = R.docVistas[id];
+  if (v && v.urls) v.urls.forEach(u => URL.revokeObjectURL(u));
+  delete R.docVistas[id];
+  render();
+}
+function cerrarDocumento() { S.ui.docEditar = null; S.ui.docNoVence = null; S.ui.errores.doc = ''; limpiarBorradores('doc'); soltarFotosDoc(); }
+
 /* ---------- Eventos de la versión real ---------- */
 
 const SOLO_DEMO = ['hora', 'mas', 'dia', 'reiniciar'];
@@ -3954,6 +4220,32 @@ function clicReal(b) {
   }
   if (a === 'clave-inicial-cambiar') { S.ui.cambiarInicial = true; render(); return true; }
   if (a === 'persona-editar') { S.ui.editar = id || null; render(); return true; }
+  if (a === 'legajo-abrir') {
+    const abrir = S.ui.legajo !== id;
+    S.ui.legajo = abrir ? id : null; S.ui.docQuitar = null; S.ui.errores.legajo = ''; limpiarBorradores('lg'); cerrarDocumento();
+    R.verLegajo = abrir; render(); return true;
+  }
+  if (a === 'legajo-cerrar') { S.ui.legajo = null; S.ui.docQuitar = null; limpiarBorradores('lg'); cerrarDocumento(); render(); return true; }
+  if (a === 'doc-editar') {
+    cerrarDocumento(); S.ui.docEditar = id; S.ui.docQuitar = null; render();
+    const el = document.getElementById('doc-tipo'); if (el) { try { el.focus(); } catch (e) { /* sin foco */ } }
+    return true;
+  }
+  if (a === 'doc-cancelar') { cerrarDocumento(); render(); return true; }
+  if (a === 'doc-quitar') { S.ui.docQuitar = id; render(); return true; }
+  if (a === 'doc-quitar-no') { S.ui.docQuitar = null; render(); return true; }
+  if (a === 'doc-quitar-si') {
+    conServidor(async () => {
+      const r = await llamar('documento_quitar', { p_id: Number(id) });
+      S.ui.docQuitar = null;
+      if (r.ok) { if (S.ui.docEditar === id) cerrarDocumento(); aviso('Documento quitado del legajo.'); }
+      else if (r.error) aviso(r.error);
+    });
+    return true;
+  }
+  if (a === 'doc-fotos-ver') { verFotosDoc(id); return true; }
+  if (a === 'doc-fotos-ocultar') { ocultarFotosDoc(id); return true; }
+  if (a === 'doc-foto-quitar') { const i = Number(b.dataset.i), f = R.docFotos[i]; if (f) { URL.revokeObjectURL(f.url); R.docFotos.splice(i, 1); } render(); return true; }
   if (a === 'persona-guardar') {
     const c = colab(S, id), val = k => { const el = document.getElementById('pe-' + k + '-' + id); return el ? el.value : ''; };
     conServidor(async () => {
@@ -4046,6 +4338,8 @@ function cambioReal(t) {
   if (!S) return true;
   if (t.id === 'am-archivo') { leerAltaMasiva(t.files && t.files[0]); t.value = ''; return true; }
   if (t.id === 'nov-foto') { sumarFotos(t.files); t.value = ''; return true; }
+  if (t.id === 'doc-foto') { sumarFotosDoc(t.files); t.value = ''; return true; }
+  if (t.id === 'doc-no-vence') { S.ui.docNoVence = t.checked; render(); return true; }
   const ds = t.dataset, valor = t.type === 'checkbox' ? t.checked : t.value;
   let accion = null, exceso = '';
   if (ds.asig) { accion = X => editarAsig(X, ds.asig, ds.campo, valor, ds.dia); exceso = 'La asignación supera el tope diario. Supervisión ya tiene el aviso.'; }
@@ -4126,6 +4420,46 @@ function envioReal(f) {
     conServidor(async () => {
       const r = await llamar('descargo', { p_jornada: Number(f.dataset.j), p_texto: d.descargo });
       if (r.ok) { S.ui.descargo = null; d.descargo = ''; aviso('Enviado a tu supervisor. Gracias por avisar.'); } else S.ui.errores.descargo = r.error;
+    });
+    return true;
+  }
+  if (tipo === 'legajo') {
+    const c = S.colabs.find(x => x.id === f.dataset.id), p = leerLegajo('lg', f.dataset.id, true), rv = revisarLegajo(p, c ? c.dni : '');
+    S.ui.errores.legajo = rv.error;
+    if (rv.error) { render(); return true; }
+    conServidor(async () => {
+      const r = await llamar('legajo_guardar', { p: p });
+      if (r.ok) { limpiarBorradores('lg'); aviso(r.sinCambios ? 'No había cambios para guardar.' : 'Legajo guardado.' + (rv.aviso ? ' ' + rv.aviso : '')); }
+      else S.ui.errores.legajo = r.error;
+    });
+    return true;
+  }
+  if (tipo === 'mi-legajo') {
+    const p = leerLegajo('ml', S.yo.id, false), rv = revisarLegajo(p, '');
+    S.ui.errores.miLegajo = rv.error;
+    if (rv.error) { render(); return true; }
+    conServidor(async () => {
+      const r = await llamar('legajo_guardar', { p: p });
+      if (r.ok) { limpiarBorradores('ml'); aviso(r.sinCambios ? 'No había cambios para guardar.' : 'Tus datos quedaron guardados.'); }
+      else S.ui.errores.miLegajo = r.error;
+    });
+    return true;
+  }
+  if (tipo === 'documento') {
+    const marcado = id => { const el = document.getElementById(id); return !!(el && el.checked); };
+    const noVence = marcado('doc-no-vence'), sinFotos = marcado('doc-sin-fotos');
+    const p = { persona: f.dataset.id, tipo: val('doc-tipo'), vence: noVence ? '' : val('doc-vence'), noVence: noVence, nota: val('doc-nota') };
+    if (S.ui.docEditar) p.id = S.ui.docEditar;
+    const err = R.docFotosPreparando ? 'Esperá a que termine de preparar la foto.' : revisarDocumento(p);
+    S.ui.errores.doc = err;
+    if (err) { render(); return true; }
+    delete p.noVence;
+    const fotos = R.docFotos.slice();
+    if (fotos.length) p.fotos = fotos.map(x => x.b64); else if (sinFotos) p.fotos = [];
+    conServidor(async () => {
+      const r = await llamar('documento_guardar', { p: p });
+      if (r.ok) { cerrarDocumento(); aviso(p.id ? 'Documento actualizado.' : 'Documento guardado en el legajo.'); }
+      else S.ui.errores.doc = r.error;
     });
     return true;
   }
@@ -5374,7 +5708,8 @@ function fichaHtml(c) {
   const adv = H.advertencias.map(w => '<li class="renglon dos-c">' + chip('amarillo', w.dias.length) + '<div><p class="nombre">Semana del ' + fechaMedia(w.lunes) + '</p><p class="sub">Llegó tarde ' + enLista(w.dias.map(d => diaCorto(d.f) + ' (' + dur(d.tarde) + ')')) + '.</p></div></li>').join('');
   const novs = H.novedades.slice(0, 5).map(n => '<li class="renglon dos-c"><span class="pill est-' + n.estado + '">' + ESTADOS_NOV[n.estado] + '</span><div><p class="nombre">' + TIPOS_NOV[n.tipo] + ', ' + fechaMedia(n.f) + '</p><p class="sub">' + esc(n.texto) + '</p></div></li>').join('');
   return '<div class="panel ficha" id="ficha">' +
-    '<div class="ficha-cabeza"><div><h3>' + esc(nombreCompleto(c)) + '</h3><p class="sub">' + (c.activa === false ? 'Dada de baja. ' : '') + (turnos ? 'Trabaja en ' + turnos + '.' : 'Sin asignaciones vigentes.') + '</p></div>' +
+    '<div class="ficha-cabeza"><div><h3>' + esc(nombreCompleto(c)) + '</h3><p class="sub">' + (c.activa === false ? 'Dada de baja. ' : '') + (turnos ? 'Trabaja en ' + turnos + '.' : 'Sin asignaciones vigentes.') + '</p>' +
+      (REAL && legajoDe(S, c.id) ? legajoLecturaHtml(legajoDe(S, c.id), false) : '') + '</div>' +
       (REAL ? restablecerHtml(c) : '') + '</div>' +
     filas +
     '<p class="pie-tabla">Turnos: los ya cerrados, sin contar las ausencias justificadas. Completos: en verde o con hora extra verificada. Llegadas tarde: días, con la demora sumada. Horas: las que cuentan para la preliquidación.</p>' +
@@ -5891,7 +6226,7 @@ function adminTablero() {
   const pct = (a, b) => (b ? porc(a / b) : '—');
   const cifra = (titulo, valor, sub, extra) => '<div><p class="cifra-t">' + titulo + '</p><p class="cifra">' + valor + '</p><p class="sub">' + sub + '</p>' + (extra || '') + '</div>';
   const irA = a => !a.ir ? '' : a.ir === 'supervisor' ? '<a class="btn chico" href="#supervisor">Ver en Supervisión</a>'
-    : '<button class="btn chico" type="button" data-a="admin" data-tab="' + a.ir + '">Ver en ' + (a.ir === 'cronograma' ? 'Cronograma' : a.ir) + '</button>';
+    : '<button class="btn chico" type="button" data-a="admin" data-tab="' + a.ir + '">Ver en ' + (a.ir === 'cronograma' ? 'Cronograma' : a.ir === 'personas' ? 'Personas' : a.ir) + '</button>';
   const avisos = alertas.length
     ? '<ul class="alertas-tablero">' + alertas.map(a => '<li class="nota ' + a.nivel + '"><p>' + esc(a.texto) + '</p>' + irA(a) + '</li>').join('') + '</ul>'
     : '<p class="nota ok">Nada urgente: no falta nadie, no hay fichajes ni turnos esperando y los pedidos están respondidos.</p>';
@@ -6168,7 +6503,7 @@ function vistaConfig() {
     '<section class="seccion"><h2 id="config-apariencia">Apariencia</h2><p class="bajada">Elegí cómo se ve la aplicación. Queda guardado en este equipo: en otro teléfono o computadora se elige de nuevo.</p>' +
       '<div class="temas" role="radiogroup" aria-labelledby="config-apariencia">' + temas + '</div>' +
       '<p class="ayuda">Automático usa el modo claro u oscuro que tenga puesto este equipo.</p></section>' +
-    (REAL ? cuentaConfigHtml() + avisosConfigHtml() + instalarConfigHtml() : '') + empresa +
+    (REAL ? cuentaConfigHtml() + legajoConfigHtml() + avisosConfigHtml() + instalarConfigHtml() : '') + empresa +
   '</div>';
 }
 
