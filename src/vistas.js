@@ -526,15 +526,14 @@ function capacitacionHtml(c) {
   const cursos = ['Uso seguro de productos de limpieza', 'Limpieza de áreas críticas', 'Cuidado de máquinas y equipos'];
   return '<section class="bloque">' +
     '<h2 class="titulo-tab">Capacitación</h2>' +
-    '<p class="nota info">Este espacio llega en una próxima etapa: cursos cortos desde el teléfono y premios a medida que se completan.</p>' +
     '<h3 class="subtitulo">Lo que ya suma este mes</h3>' +
     '<ul class="logros">' +
       '<li><b>' + racha(S, c.id) + '</b><span>jornadas seguidas sin observaciones</span></li>' +
       '<li><b>' + r.estrella + '</b><span>estrellas por horas extra verificadas</span></li>' +
       '<li><b>' + r.cerradasPorColab + ' de ' + r.conEntrada + '</b><span>turnos cerrados por vos</span></li>' +
     '</ul>' +
-    '<h3 class="subtitulo">Cursos de ejemplo</h3>' +
-    '<ul class="lista-nov">' + cursos.map(t => '<li><div class="linea1"><span class="dia">' + t + '</span><span class="pill">Próximamente</span></div></li>').join('') + '</ul>' +
+    '<h3 class="subtitulo">Cursos</h3>' +
+    '<ul class="lista-nov cursos">' + cursos.map(t => '<li><div class="linea1"><span class="dia">' + t + '</span></div><p class="sin-material">Todavía sin material.</p></li>').join('') + '</ul>' +
   '</section>';
 }
 

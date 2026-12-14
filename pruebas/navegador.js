@@ -95,6 +95,9 @@ function contiene(real, parte, nombre) {
   contiene(await txt('.lista-nov'), 'Falta papel en los baños', 'novedad enviada');
   await page.click('#tab-capacitacion');
   contiene(await txt('.logros'), 'turnos cerrados por vos', 'pestaña de capacitación');
+  igual(await page.$$eval('.cursos li', ls => ls.map(l => l.textContent)), ['Uso seguro de productos de limpiezaTodavía sin material.', 'Limpieza de áreas críticasTodavía sin material.', 'Cuidado de máquinas y equiposTodavía sin material.'],
+    'los cursos quedan con su título y sin material hasta que se suba');
+  igual(/ejemplo|Próximamente|próxima etapa/.test(await page.$eval('.cursos', l => l.closest('section').textContent)), false, 'Capacitación no parece a medio hacer');
   await page.click('#tab-cronograma');
   await page.selectOption('#pd-tipo', 'vacaciones');
   await page.fill('#pd-desde', '2027-01-11');
