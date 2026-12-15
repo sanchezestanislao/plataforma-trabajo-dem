@@ -1326,6 +1326,11 @@ function textoCambio(S, x) {
     return (d.accion === 'aprobar' ? 'Aprobó ' : 'No aprobó ') + que + ' de ' + quien(d.persona) + ' ' + fechasPedido(d);
   }
   if (x.que === 'comunicado') return 'Mandó un comunicado a ' + (d.sede ? sede(d.sede) : 'todo el personal') + ' (' + (d.personas === 1 ? 'una persona' : (d.personas || 0) + ' personas') + ')' + (d.texto ? ': «' + d.texto + (d.texto.length >= 80 ? '…' : '') + '»' : '');
+  if (x.que === 'reemplazo' || x.que === 'reemplazo_cancelado') {
+    const cuando = (d.f ? ' el ' + fechaNumerica(d.f) : '') + ' de ' + hm(d.ti) + ' a ' + hm(d.tf) + ' en ' + sede(d.sede);
+    return x.que === 'reemplazo' ? quien(d.persona) + ' cubre a ' + quien(d.ausente) + cuando + (d.por ? ' (lo ofreció ' + quien(d.por) + ')' : '')
+      : 'Canceló el reemplazo de ' + quien(d.persona) + ', que cubría a ' + quien(d.ausente) + cuando;
+  }
   if (x.que === 'legajo') {
     const partes = (d.campos || []).map(k => CAMPOS_LEGAJO[k]).filter(Boolean);
     return (d.propio ? 'Actualizó su legajo' : 'Cambió el legajo de ' + quien(d.persona)) + (partes.length ? ': ' + enLista(partes) : '');
@@ -1359,6 +1364,159 @@ function textoCambio(S, x) {
     for (const p of d.personasSueldo || []) o.push('Cambió la categoría o la fecha de ingreso de ' + quien(p.id));
   }
   return o.length ? o.join('. ') : 'Cambio en ' + String(x.que || 'la configuración').replace(/_/g, ' ');
+}
+
+/* ---------- Quién puede cubrir una falta (023) ----------
+   Ante un turno de hoy sin entrada (una falta o una ausencia), supervisión ve quién está libre en ese horario, primero
+   quienes conocen la sede y después quienes trabajan más cerca, y le ofrece el turno a una o a varias personas. La primera
+   que acepta se lo queda: una asignación de un día, por hora, al valor de la hora del turno que cubre. */
+const MIN_REEMPLAZO = 30;
+const TEXTO_REEMPLAZO = { pendiente: 'Esperando respuesta', aceptado: 'Acepta: el turno es suyo', rechazado: 'No puede', cubierto: 'Lo cubrió otra persona',
+  retirado: 'Retirado', cancelado: 'Cancelado', vencido: 'No respondió a tiempo' };
+function geoSede(S, id) {
+  const s = S.sedes.find(x => x.id === id);
+  if (s && s.lat != null && s.lon != null) return [s.lat, s.lon];
+  return (S.sedesGeo || {})[id] || null;
+}
+function distanciaM(a, b) {
+  const r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLon = (b[1] - a[1]) * r;
+  const h = Math.pow(Math.sin(dLat / 2), 2) + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.pow(Math.sin(dLon / 2), 2);
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function kmTexto(m) { return m < 1000 ? Math.round(m / 100) * 100 + ' m' : String(Math.round(m / 100) / 10).replace('.', ',') + ' km'; }
+/* Un turno de hoy sin entrada se puede cubrir mientras quede media hora o más. Si ya empezó, el reemplazo arranca en 45
+   minutos, redondeado al cuarto de hora: es lo que tarda alguien en llegar. */
+function ventanaReemplazo(S, j) {
+  if (!j || j.entrada != null || (j.cerrada && !j.justif) || (j.f !== S.hoy && j.f !== sumarDias(S.hoy, -1))) return null;
+  const ahora = relDe(S, j);
+  let ti = j.ti;
+  if (ahora + 30 > ti) ti = Math.ceil((ahora + 45) / 15) * 15;
+  return ti + MIN_REEMPLAZO <= j.tf ? { ti: ti, tf: j.tf } : null;
+}
+/* Los turnos de una persona alrededor de un día, en minutos de ese día: los registrados y los que tocan según sus
+   asignaciones. Una ausencia o una inasistencia no la ocupan. */
+function turnosAlrededor(S, cId, f) {
+  const o = [], vistos = {};
+  for (const j of S.jornadas) {
+    if (j.c !== cId) continue;
+    const d = diasEntre(f, j.f);
+    if (d < -1 || d > 1) continue;
+    vistos[j.a + '|' + j.f] = true;
+    if (j.justif || (j.cerrada && j.entrada == null)) continue;
+    o.push({ sede: j.sede, ti: j.ti + 1440 * d, tf: Math.max(j.tf, j.salida != null ? j.salida : 0) + 1440 * d });
+  }
+  for (const a of S.asigs) {
+    if (a.c !== cId) continue;
+    for (const d of [-1, 0, 1]) {
+      const g = sumarDias(f, d);
+      if (!trabajaEl(a, g) || vistos[a.id + '|' + g] || licenciaEl(S, cId, g)) continue;
+      o.push({ sede: a.sede, ti: a.ti + 1440 * d, tf: a.tf + 1440 * d });
+    }
+  }
+  return o.sort((x, y) => x.ti - y.ti);
+}
+/* Quién puede cubrir ese horario: personal con asignaciones, sin ausencia ese día y sin otro turno que se cruce (con el
+   tiempo de traslado entre sedes). Primero quien conoce la sede; después quien no pasa su tope y quien está más cerca. */
+function candidatosReemplazo(S, j, ti, tf) {
+  const tras = S.P.traslado != null ? S.P.traslado : 30, gj = geoSede(S, j.sede), o = [];
+  for (const c of S.colabs) {
+    if (c.id === j.c || c.activa === false) continue;
+    const suyas = S.asigs.filter(a => a.c === c.id && a.activa !== false && !a.reemplaza && (!a.hasta || a.hasta >= j.f));
+    if (!suyas.length || licenciaEl(S, c.id, j.f)) continue;
+    const ts = turnosAlrededor(S, c.id, j.f);
+    if (ts.some(x => { const m = x.sede === j.sede ? 0 : tras; return x.ti < tf + m && ti < x.tf + m; })) continue;
+    const delDia = ts.filter(x => x.ti < 1440 && x.tf > 0);
+    const minutos = delDia.reduce((s, x) => s + Math.min(x.tf, 1440) - Math.max(x.ti, 0), 0) + (tf - ti);
+    const tope = 60 * (suyas.some(a => a.modalidad === 'hora') ? S.P.topeHora : S.P.topeFijo);
+    const conoce = S.asigs.some(a => a.c === c.id && a.sede === j.sede) || S.jornadas.some(x => x.c === c.id && x.sede === j.sede && x.entrada != null);
+    let ref = null, dt = Infinity;
+    for (const x of delDia) { const d = x.tf <= ti ? ti - x.tf : x.ti >= tf ? x.ti - tf : 0; if (d < dt) { dt = d; ref = x; } }
+    const principal = suyas.slice().sort((a, b) => b.dias.length - a.dias.length)[0];
+    const desde = ref ? ref.sede : principal.sede, gd = geoSede(S, desde);
+    o.push({ c: c, conoce: conoce, desde: desde, ref: ref, antes: !!ref && ref.tf <= ti, metros: gj && gd ? distanciaM(gd, gj) : null, minutos: minutos, tope: tope, pasaTope: minutos > tope });
+  }
+  const lejos = x => (x.metros == null ? 1e12 : x.metros);
+  return o.sort((a, b) => (b.conoce - a.conoce) || (a.pasaTope - b.pasaTope) || (lejos(a) - lejos(b)) || (a.minutos - b.minutos) || nombreCompleto(a.c).localeCompare(nombreCompleto(b.c), 'es'));
+}
+/* Por qué aparece cada persona: dónde está ese día, a qué distancia y si el turno la pasa de su tope. */
+function motivoReemplazo(S, x, j) {
+  const o = [], aca = x.desde === j.sede, lugar = aca ? 'esta sede' : sedeNombre(S, x.desde), lejos = !aca && x.metros != null ? ', a ' + kmTexto(x.metros) : '';
+  if (x.ref) o.push((x.antes ? (x.ref.tf <= relDe(S, j) ? 'Hoy trabajó en ' : 'Hoy está en ') + lugar + ' hasta las ' + hm(x.ref.tf) : 'Hoy entra en ' + lugar + ' a las ' + hm(x.ref.ti)) + lejos + '.');
+  else o.push(aca ? 'Hoy no trabaja. Es de esta sede.' : 'Hoy no trabaja. Su sede es ' + lugar + lejos + '.');
+  if (x.conoce && !aca) o.push('Ya trabajó en esta sede.');
+  if (x.pasaTope) o.push('Con este turno suma ' + dur(x.minutos) + ' hoy: pasa su tope de ' + dur(x.tope) + '.');
+  return o.filter(Boolean).join(' ');
+}
+function reemplazosDe(S, jId) { return (S.reemplazos || []).filter(x => x.j === jId); }
+function estadoReemplazo(S, x) {
+  if (x.estado !== 'pendiente') return x.estado;
+  const j = porId(S, x.j), f = x.f || (j ? j.f : S.hoy);
+  return S.ahora + 1440 * diasEntre(f, S.hoy) >= x.ti ? 'vencido' : 'pendiente';
+}
+function cubiertoPor(S, jId) { return reemplazosDe(S, jId).find(x => x.estado === 'aceptado') || null; }
+/* Lo que vale una hora del turno que se cubre: por hora, su valor; fijo, el mes repartido en las horas de su horario. */
+function valorReemplazo(S, a, f) {
+  if (!a) return 0;
+  if (a.modalidad === 'hora') return a.valor;
+  const dias = diasDelMes(mesDe(f)).filter(g => a.dias.indexOf(dIso(g)) >= 0).length;
+  return dias ? Math.max(1, Math.round(a.valor * 60 / (dias * (a.tf - a.ti)))) : a.valor;
+}
+/* El horario de un reemplazo: dentro del turno, desde ahora y de media hora o más. */
+function errorHorarioReemplazo(S, j, ti, tf) {
+  if (ti == null || tf == null || isNaN(ti) || isNaN(tf)) return 'Revisá el horario.';
+  if (ti < j.ti || ti >= j.tf || tf > j.tf) return 'El horario tiene que estar dentro del turno, de ' + hm(j.ti) + ' a ' + hm(j.tf) + '.';
+  if (tf <= ti) return 'Revisá el horario: la hora de fin va después de la de inicio.';
+  if (ti < relDe(S, j)) return 'Elegí una hora de inicio que todavía no pasó.';
+  if (tf - ti < MIN_REEMPLAZO) return 'El reemplazo tiene que ser de media hora o más.';
+  return '';
+}
+function ofrecerReemplazo(S, jId, cId, ti, tf) {
+  const j = porId(S, jId);
+  if (!ventanaReemplazo(S, j)) return 'Ese turno ya no se puede cubrir.';
+  const cub = cubiertoPor(S, jId);
+  if (cub) return 'Ese turno ya lo cubre ' + nombreCompleto(colab(S, cub.c)) + '.';
+  const eh = errorHorarioReemplazo(S, j, ti, tf);
+  if (eh) return eh;
+  if (reemplazosDe(S, jId).some(x => x.c === cId && estadoReemplazo(S, x) === 'pendiente')) return 'Ya se lo ofreciste: espera su respuesta.';
+  if (!candidatosReemplazo(S, j, ti, tf).some(x => x.c.id === cId)) return 'Esa persona no está libre en ese horario.';
+  (S.reemplazos = S.reemplazos || []).push({ id: 'r' + (S.sig++), j: jId, c: cId, f: j.f, ti: ti, tf: tf, sede: j.sede, por: S.yo ? S.yo.id : '', estado: 'pendiente', m: S.ahora });
+  return '';
+}
+function responderReemplazo(S, id, acepta) {
+  const x = (S.reemplazos || []).find(y => y.id === id);
+  if (!x) return 'No encontramos esa propuesta.';
+  const e = estadoReemplazo(S, x);
+  if (e === 'cubierto' || (e === 'pendiente' && cubiertoPor(S, x.j))) return 'Ya lo cubrió otra persona. Gracias igual.';
+  if (e === 'retirado' || e === 'cancelado') return 'Supervisión ya no necesita que lo cubras.';
+  if (e === 'vencido') return 'Esa propuesta ya venció.';
+  if (e !== 'pendiente') return 'Ya respondiste esta propuesta.';
+  if (!acepta) { x.estado = 'rechazado'; return ''; }
+  const j = porId(S, x.j);
+  if (!j || !candidatosReemplazo(S, j, x.ti, x.tf).some(y => y.c.id === x.c)) return 'Ya tenés otro turno en ese horario.';
+  const d = x.ti >= 1440 ? 1 : 0, f = sumarDias(j.f, d);
+  const a = { id: 'a' + (S.sig++), c: x.c, sede: j.sede, dias: [dIso(f)], ti: x.ti - 1440 * d, tf: x.tf - 1440 * d, modalidad: 'hora',
+    valor: valorReemplazo(S, asig(S, j.a), j.f), activa: true, desde: f, hasta: f, reemplaza: j.id };
+  S.asigs.push(a);
+  // Si arranca mañana, su turno lo arma el día que llega, como todos.
+  if (f <= S.hoy) S.jornadas.push(nuevaJornada(S, a, f, null));
+  x.estado = 'aceptado';
+  x.a = a.id;
+  for (const y of S.reemplazos) if (y !== x && y.j === x.j && y.estado === 'pendiente') y.estado = 'cubierto';
+  return '';
+}
+/* Retirar una propuesta que espera respuesta, o cancelar un reemplazo aceptado que todavía no empezó. */
+function retirarReemplazo(S, id) {
+  const x = (S.reemplazos || []).find(y => y.id === id);
+  if (!x) return 'No encontramos esa propuesta.';
+  const e = estadoReemplazo(S, x);
+  if (e === 'pendiente') { x.estado = 'retirado'; return ''; }
+  if (e !== 'aceptado') return 'Esa propuesta ya no está esperando respuesta.';
+  const a = asig(S, x.a), j = a ? S.jornadas.find(y => y.a === a.id) : null;
+  if (j && (j.entrada != null || j.cerrada)) return 'El reemplazo ya empezó: no se puede cancelar.';
+  if (a) a.activa = false;
+  if (j) S.jornadas.splice(S.jornadas.indexOf(j), 1);
+  x.estado = 'cancelado';
+  return '';
 }
 
 /* ---------- Legajo de cada persona (022) ----------
@@ -1627,7 +1785,7 @@ function validarAsig(S, cand, ignorarId) {
   if (cand.desde && cand.hasta && cand.hasta < cand.desde) return 'La vigencia tiene que terminar después de empezar.';
   for (const o of S.asigs) {
     if (o.id === ignorarId || o.c !== cand.c || !seCruzan(o, cand)) continue;
-    if (o.sede === cand.sede) return 'Ya tiene una asignación en ' + sedeNombre(S, o.sede) + '. En la misma sede, el tiempo de más se registra como hora extra.';
+    if (o.sede === cand.sede && !o.reemplaza && !cand.reemplaza) return 'Ya tiene una asignación en ' + sedeNombre(S, o.sede) + '. En la misma sede, el tiempo de más se registra como hora extra.';
     if (!o.activa || !cand.activa) continue;
     if (sePisan(cand, o)) return 'Se superpone con su turno de ' + hm(o.ti) + ' a ' + hm(o.tf) + ' en ' + sedeNombre(S, o.sede) + '.';
   }
@@ -1636,7 +1794,7 @@ function validarAsig(S, cand, ignorarId) {
 function editarAsig(S, id, campo, valor, dia) {
   const a = asig(S, id);
   if (!a) return 'No se encontró la asignación.';
-  const cand = { c: a.c, sede: a.sede, dias: a.dias.slice(), ti: a.ti, tf: a.tf, modalidad: a.modalidad, valor: a.valor, activa: a.activa, desde: a.desde || null, hasta: a.hasta || null };
+  const cand = { c: a.c, sede: a.sede, dias: a.dias.slice(), ti: a.ti, tf: a.tf, modalidad: a.modalidad, valor: a.valor, activa: a.activa, desde: a.desde || null, hasta: a.hasta || null, reemplaza: a.reemplaza || null };
   if (campo === 'sede') cand.sede = valor;
   else if (campo === 'ti' || campo === 'tf') {
     const m = aMin(valor);
@@ -1948,7 +2106,7 @@ function sembrar() {
       { id: 'cat-l2', codigo: 'L2', nombre: 'Operario calificado', basico: 990000, noRem: 60000 },
       { id: 'cat-l3', codigo: 'L3', nombre: 'Encargado', basico: 1120000, noRem: 70000 }
     ],
-    sedes: [{ id: 'centro', nombre: 'Sede Centro' }, { id: 'norte', nombre: 'Sede Norte' }, { id: 'parque', nombre: 'Sede Parque' }],
+    sedes: [{ id: 'centro', nombre: 'Sede Centro', lat: -32.8895, lon: -68.8458 }, { id: 'norte', nombre: 'Sede Norte', lat: -32.8612, lon: -68.8352 }, { id: 'parque', nombre: 'Sede Parque', lat: -32.8873, lon: -68.8741 }],
     colabs: [
       { id: 'c1', nombre: 'Marta', apellido: 'Giménez', cat: 'cat-l1', ingreso: '2019-03-04' },
       { id: 'c2', nombre: 'Diego', apellido: 'Rojas', cat: 'cat-l3', ingreso: '2016-08-01' },

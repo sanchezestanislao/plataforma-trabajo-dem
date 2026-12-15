@@ -204,6 +204,8 @@ function contiene(real, parte, nombre) {
     const turnoLunes = srv.M.jornadas.find(j => j.persona_id === marta.id && j.f === '2026-11-30');
     igual([diferida.tipo, diferida.codigo_ok, Math.abs(diferida.desfase_s) <= 5, diferida.jornada_id === turnoLunes.id, Math.abs(turnoLunes.entrada - diferida.momento) < 1, turnoLunes.metodo_in],
       ['entrada', true, true, true, true, 'codigo'], 'al volver la señal llega al servidor, que encuentra el turno, comprueba el código de esa hora y guarda la entrada');
+    /* El aviso sale apenas se manda; la pantalla se vuelve a dibujar cuando llega el estado del servidor. */
+    await page.waitForFunction(() => !document.getElementById('fichajes-guardados')).catch(() => {});
     igual([await page.locator('#fichajes-guardados').count(), await page.evaluate(() => localStorage.getItem('plataforma-fichajes'))], [0, null], 'y en el teléfono ya no queda nada esperando');
 
     const fondo = pg => pg.evaluate(() => getComputedStyle(document.body).backgroundColor);

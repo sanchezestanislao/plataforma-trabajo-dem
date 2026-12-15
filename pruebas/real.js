@@ -1560,6 +1560,71 @@ const CLAVE_ADMIN = 'administra-2026', CLAVE_INICIAL = 'limpieza2026';
     igual(await diferir({ jornada: String(turnoDe('Marta', '2026-12-04').id), tipo: 'salida', codigo: '123456', momento: srv.ahora() - 4 * 86400000 }),
       [false, 'Ese fichaje quedó guardado en el teléfono hace más de tres días. Pedile a tu supervisor que cargue las horas.', false, false, false], 'lo guardado hace más de tres días ya no entra: lo carga supervisión');
 
+    /* ---------- Quién puede cubrir una falta ---------- */
+    await aLas('13:20', '2026-12-04');
+    await elegirClave(noraTel, 'nora-2026');
+    await noraTel.waitForSelector('.telefono');
+    await diego.goto(srv.url + '#supervisor', { waitUntil: 'load' });
+    await diego.evaluate(() => refrescar(true));
+    const urgLucia = diego.locator('#urgente .renglon', { hasText: 'Lucía Paredes' });
+    await urgLucia.waitFor();
+    contiene(await urgLucia.textContent(), 'Turno de 13:00 a 17:00. Sin ingresar, 20 min de demora.', 'Lucía no llegó a su turno de la tarde en Sede Centro');
+    await urgLucia.locator('button', { hasText: 'Buscar quién cubra' }).click();
+    await diego.waitForSelector('#cubrir');
+    igual([await txt(diego, '#cubrir-titulo'), await diego.inputValue('#cub-desde'), await diego.inputValue('#cub-hasta')], ['Quién puede cubrir a Lucía Paredes', '14:15', '17:00'],
+      'supervisión busca quién la cubra, desde que alguien alcanza a llegar');
+    igual(await diego.locator('#cub-candidatos .nombre').allTextContents(), ['Nora PazConoce la sede', 'Ramón Ortiz'], 'propone primero a quien conoce la sede; Marta no aparece: trabaja hasta las 15:00');
+    igual(await diego.locator('#cub-candidatos .sub').allTextContents(), ['Hoy no trabaja. Es de esta sede.', 'Hoy no trabaja. Su sede es Depósito, a 5,8 km.'],
+      'con el motivo de cada una: a la mañana faltaron, y una inasistencia no las cuenta como ocupadas');
+    await diego.fill('#cub-desde', '15:00');
+    igual(await diego.locator('#cub-candidatos .nombre').allTextContents(), ['Nora PazConoce la sede', 'Marta GiménezConoce la sede', 'Ramón Ortiz'], 'desde las 15:00, Marta también puede');
+    igual(await txt(diego, '#cub-c-' + persona('Marta').id + ' .sub'), 'Hoy está en esta sede hasta las 15:00. Con este turno suma 9 h hoy: pasa su tope de 5 h.', 'porque termina su turno ahí mismo, aunque pasaría su tope');
+    contiene(await txt(diego, '#cubrir .nota.info'), 'Quien acepta cobra por hora lo que vale una hora de este turno. Administración lo puede cambiar.', 'supervisión no ve importes, pero sí la regla');
+    const turnoLucia = srv.M.jornadas.find(j => j.persona_id === persona('Lucía').id && j.f === '2026-12-04' && j.sede_id === Number(centro));
+    igual(await marta2.evaluate(id => llamar('reemplazo_ofrecer', { p: { jornada: id, persona: '1', ti: 900, tf: 1020 } }).then(r => r.error), String(turnoLucia.id)), 'No tenés permiso para hacer esto.', 'un colaborador no ofrece turnos');
+    igual(await pulsar(diego, '#cub-of-' + persona('Nora').id), 'Se lo ofreciste a Nora Paz: lo ve al abrir la aplicación y, si activó los avisos, también en el teléfono.', 'se lo ofrece a Nora');
+    await pulsar(diego, '#cub-of-' + persona('Marta').id);
+    igual(srv.M.reemplazos.map(z => [z.persona_id === persona('Nora').id || z.persona_id === persona('Marta').id, z.ti, z.tf, z.ofrecido_por === persona('Diego').id, z.estado]), [[true, 900, 1020, true, 'pendiente'], [true, 900, 1020, true, 'pendiente']],
+      'y también a Marta: las dos propuestas quedan en el servidor');
+    await noraTel.evaluate(() => refrescar(true));
+    await noraTel.waitForSelector('.reemplazo');
+    igual([await txt(noraTel, '.cierre-ok h2'), await txt(noraTel, '.cierre-ok .resultado')], ['Turno sin registrar, Nora', 'Inasistencia, turno de 07:00 a 11:00 en Sede Centro'],
+      'un turno que terminó sin entrada no agradece una salida que no hubo');
+    igual([await txt(noraTel, '.reemplazo .com-texto'), await txt(noraTel, '.reemplazo .sub')], ['Hoy de 15:00 a 17:00 en Sede Centro.', 'Te lo ofrece Diego Rojas. Se paga por hora. Si aceptás, el turno queda en tu día y fichás como siempre.'],
+      'Nora ve la propuesta arriba de su día');
+    igual(await sinDesborde(noraTel), true, 'y entra en su teléfono');
+    await cap(noraTel, '40-propuesta-de-reemplazo');
+    igual(await pulsar(noraTel, '.reemplazo [data-a="reemplazo-si"]'), 'Listo: el turno es tuyo. Ya está en tu día: fichá como siempre al llegar.', 'la acepta');
+    const asigNora = srv.M.asignaciones[srv.M.asignaciones.length - 1], baseLucia = srv.M.asignaciones.find(a => a.id === turnoLucia.asignacion_id);
+    igual([asigNora.persona_id === persona('Nora').id, asigNora.reemplaza === turnoLucia.id, asigNora.modalidad, asigNora.valor === baseLucia.valor, asigNora.desde, asigNora.hasta, asigNora.ti, asigNora.tf],
+      [true, true, 'hora', true, '2026-12-04', '2026-12-04', 900, 1020], 'queda una asignación de un día, por hora, al valor de la hora del turno que cubre');
+    igual([srv.M.jornadas.some(j => j.asignacion_id === asigNora.id && j.f === '2026-12-04'), srv.M.reemplazos.map(z => z.estado)], [true, ['aceptado', 'cubierto']], 'con su turno armado, y la propuesta a Marta se cierra');
+    contiene(await txt(noraTel, '#pantalla'), 'Sede Centro15:00 a 17:00. Turno sin empezarSede CentroTu turno es de 15:00 a 17:00.Marcar entrada', 'Nora ve el turno en su día, listo para marcar la entrada');
+    await marta2.evaluate(() => refrescar(true));
+    igual(await marta2.locator('.reemplazo').count(), 0, 'a Marta ya no le queda nada para responder');
+    await diego.evaluate(() => refrescar(true));
+    contiene(await urgLucia.textContent(), 'Lo cubre Nora Paz de 15:00 a 17:00.', 'supervisión ve que ya tiene quién la cubra');
+    contiene(await diego.locator('#equipo-hoy .renglon', { hasText: 'Nora Paz15:00 a 17:00' }).textContent(), 'Turno sin empezar. Es reemplazo de Lucía Paredes el 4 de diciembre.', 'y el turno de Nora en el equipo de hoy');
+    await cap(diego, '41-quien-cubre', { fullPage: true });
+    await titular.goto(srv.url + '#administracion', { waitUntil: 'load' });
+    await titular.evaluate(() => refrescar(true));
+    await titular.click('#adm-registro');
+    await titular.waitForSelector('#registro .reg');
+    contiene(await txt(titular, '#registro'), 'Nora Paz cubre a Lucía Paredes', 'el reemplazo queda en el registro');
+    await titular.click('#adm-personal');
+    contiene(await titular.locator('tr', { has: titular.locator('#a-valor-' + asigNora.id) }).textContent(), 'Reemplazo de Lucía Paredes el 4 de diciembre', 'y en Asignaciones, donde administración le puede cambiar el valor');
+    await urgLucia.locator('button', { hasText: 'Ver el reemplazo' }).click();
+    await diego.click('#cub-propuestas button:has-text("Cancelar el reemplazo")');
+    igual(await pulsar(diego, '#cub-can-si'), 'Reemplazo cancelado. Le avisamos a Nora Paz.', 'supervisión cancela el reemplazo antes de que empiece');
+    igual([asigNora.activa, srv.M.jornadas.some(j => j.asignacion_id === asigNora.id), srv.M.reemplazos[0].estado], [false, false, 'cancelado'], 'su asignación queda inactiva y el turno se quita');
+    await noraTel.evaluate(() => refrescar(true));
+    igual(await txt(noraTel, '.reemplazo .com-de'), 'Ya no hace falta que cubras el turno', 'Nora se entera en su día');
+    await pulsar(diego, '#cub-of-' + persona('Nora').id);
+    await noraTel.evaluate(() => refrescar(true));
+    igual(await pulsar(noraTel, '.reemplazo [data-a="reemplazo-no"]'), 'Gracias por avisar. Supervisión ya lo sabe.', 'si le vuelven a ofrecer y no puede, lo dice');
+    await diego.evaluate(() => refrescar(true));
+    contiene(await txt(diego, '#cub-propuestas'), 'Nora PazNo puedeDe 14:15 a 17:00. No puede.', 'y supervisión lo ve');
+
     if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   } finally {
     await browser.close();

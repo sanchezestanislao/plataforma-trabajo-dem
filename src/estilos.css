@@ -732,6 +732,19 @@ body.modo-pantalla .acceso{padding:24px 16px;color:var(--tinta)}
 .com-de{font-weight:800}
 .comunicado .com-texto{font-size:17px}
 #mis-comunicados .btn{align-self:flex-start;margin-top:4px}
+/* Quién puede cubrir una falta: el panel de supervisión y la propuesta arriba del día del colaborador */
+.cubrir{padding:18px 20px;border:2px solid var(--accion);border-radius:14px;background:var(--superficie)}
+.cubrir-cabeza{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.cubrir-cabeza h2{font-size:22px;letter-spacing:-.01em}
+.cubrir .bajada{margin-top:-6px}
+.cub-horario{display:flex;flex-wrap:wrap;gap:12px}
+.cub-horario .campo{min-width:140px}
+#cub-resultado{display:flex;flex-direction:column;gap:14px}
+.reemplazo .botones .btn{flex:1 1 140px}
+@media (max-width:640px){
+  .cubrir{padding:14px 12px}
+  .cubrir .renglon{padding:12px 14px}
+}
 @media (prefers-reduced-motion:reduce){
   .plegable > summary::after{transition:none}
 }

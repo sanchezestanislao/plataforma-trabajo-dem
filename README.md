@@ -57,7 +57,8 @@ Muestra la dirección para abrir y un código de primera configuración de prueb
 
 La base tiene su propia prueba, `supabase/pruebas/base.sql`: un solo bloque que crea datos, recorre los casos y
 deshace todo al terminar. Está escrita para una base vacía; `sueldos.sql`, `superadmin.sql`, `supervision.sql`,
-`administracion.sql`, `pedidos.sql`, `comunicados.sql`, `avisos.sql`, `fotos.sql` y `diferido.sql` sirven con la base en uso.
+`administracion.sql`, `pedidos.sql`, `comunicados.sql`, `avisos.sql`, `fotos.sql`, `diferido.sql`, `legajo.sql` y
+`reemplazos.sql` sirven con la base en uso.
 
 ## Cómo se publica
 
@@ -137,6 +138,18 @@ resumen (cuántos trabajan, cuántos no ingresaron, cuántos vienen). Lo demás 
 arranca plegado y cada parte dice cuántas cosas tiene; en la computadora arranca abierto. Lo que se abre o se pliega
 queda así en ese equipo.
 
+## Quién cubre una falta
+
+Cuando alguien no llega o tiene una ausencia hoy, en lo urgente y en el equipo de hoy aparece **Buscar quién cubra**. La
+aplicación propone a quien está libre en ese horario, contando el traslado entre sedes: primero quien ya trabaja en esa
+sede, después quien no pasaría su tope del día y quien está más cerca, y dice por qué aparece cada persona. Supervisión
+ajusta el horario (arranca desde que alguien alcanza a llegar hasta el fin del turno) y le ofrece el turno a una o a
+varias personas. A cada una le llega la propuesta arriba de su día (y en el teléfono, si activó los avisos): la primera
+que acepta se queda con el turno y lo ficha como siempre. Quien cubre cobra por hora lo que vale una hora del turno que
+cubre; administración lo puede cambiar en Asignaciones, donde el reemplazo figura con su fecha y a quién cubrió. Una
+propuesta sin respuesta vence a la hora en que empieza. Supervisión la puede retirar antes, y cancelar un reemplazo
+aceptado mientras no empezó: a la persona le llega el aviso.
+
 ## Comunicados al equipo
 
 En Supervisión, Seguimiento, **Comunicados**: un mensaje para todo el personal o para una sede. Cada persona con turnos
@@ -192,6 +205,15 @@ no se pierde: va a «Fichajes para revisar» de supervisión, con el motivo. Lo 
   horas extra, faltas, llegadas tarde, ausencias y presentismo) y el detalle. El formato se ajusta a lo que pida el
   estudio contable.
 
+## Legajo y capacitación
+
+- **Legajo**: en Administración, Personas, botón Legajo. CUIL (se revisa que esté bien escrito), contacto de emergencia,
+  talles y los documentos con su vencimiento, una nota y hasta dos fotos. Cada documento avisa 30 días antes de vencer y
+  el día que vence, a administración y a la persona, y el Tablero lo muestra. Cada persona ve su legajo en Configuración
+  y actualiza su contacto y sus talles; supervisión ve el contacto y los talles en el historial. Nada de salud hasta la
+  consulta legal.
+- **Capacitación**: en el teléfono del colaborador, los tres cursos con su título. El material se sube cuando esté.
+
 ## Sueldos
 
 En Administración, pestaña Sueldos: el convenio, sus categorías con el básico y el no remunerativo, la regla de
@@ -207,6 +229,8 @@ y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerat
   aunque el equipo esté en modo oscuro. Lo que se elige queda guardado en ese equipo, no en la cuenta: en otro
   teléfono se elige de nuevo.
 - **Tu cuenta**: nombre, rol y Cambiar clave.
+- **Tu legajo**: el contacto de emergencia y los talles, que cada persona mantiene al día. El CUIL y los documentos los
+  carga administración.
 - **Avisos**: se activan en cada teléfono o computadora y llegan aunque la aplicación esté cerrada. Quien trabaja
   recibe uno media hora antes de su turno y otro si pasaron 10 minutos sin registrar la entrada; supervisión, quién no
   la registró; administración, si la pantalla de una sede deja de conectarse o si se frena el proceso que arma los
@@ -235,7 +259,8 @@ y la planilla trae una hoja Por persona con el total a liquidar. Lo no remunerat
 
 - Preliquidación de meses anteriores al último cerrado.
 - Definiciones del negocio: liquidación de lo fijo según convenio, valor de la hora extra, descuento por inasistencia
-  y pago del traslado entre sedes. Y confirmar las reglas de la preliquidación que hoy están en uso.
+  y pago del traslado entre sedes. Y confirmar las reglas de la preliquidación que hoy están en uso, y la del pago de
+  un reemplazo (por hora, al valor de la hora del turno que cubre).
 - Cargar el convenio de SOTELSYM (CCT 144/90) y ajustar con él la antigüedad, el presentismo, lo no remunerativo y la
   jornada parcial.
 

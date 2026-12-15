@@ -142,7 +142,7 @@ function vistaColab() {
   if (!c) return '<div class="pagina"><p class="vacio">' + (REAL ? 'Todavía no tenés turnos asignados. Cuando administración cargue tu asignación, tu turno aparece acá.' : 'No hay colaboradores con asignaciones activas. Agregá una desde Administración.') + '</p></div>';
   const tabs = [['hoy', 'Hoy'], ['cronograma', 'Cronograma'], ['jornadas', 'Mis jornadas'], ['novedades', 'Novedades'], ['capacitacion', 'Capacitación']];
   const cuerpo = S.ui.tab === 'cronograma' ? cronogramaHtml(c) + pedidosColabHtml(c) : S.ui.tab === 'jornadas' ? mesHtml(c) + jornadasHtml(c) : S.ui.tab === 'novedades' ? novedadesColabHtml(c) + comunicadosRecibidosHtml(c)
-    : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : (REAL ? guardadosHtml() : '') + comunicadosHoyHtml(c) + hoyHtml(c);
+    : S.ui.tab === 'capacitacion' ? capacitacionHtml(c) : (REAL ? guardadosHtml() : '') + reemplazosHoyHtml(c) + comunicadosHoyHtml(c) + hoyHtml(c);
   return '<div class="' + (REAL ? 'app-colab' : 'demo-colab') + '">' +
     '<div class="telefono">' +
       '<div class="cabecera-app"><p class="fecha-app">' + cap(fechaLarga(S.hoy)) + ', ' + hm(S.ahora) + '</p><h1>Hola, ' + esc(c.nombre) + '</h1></div>' +
@@ -276,7 +276,11 @@ function cerradaHtml(c, j, e) {
   const n = esc(c.nombre), sede = sedeNombre(S, j.sede);
   const prox = tramosHoy(S, c.id).filter(t => !t.cerrada && !t.justif)[0] || null;
   let titulo, msj;
-  if (j.metodoOut === 'supervisor') {
+  if (j.entrada == null) {
+    /* Un turno que terminó sin entrada: no hubo salida que agradecer. */
+    titulo = 'Turno sin registrar, ' + n;
+    msj = 'No registramos tu entrada en ' + sede + '. Si fuiste y no pudiste fichar, contalo desde Mis jornadas.';
+  } else if (j.metodoOut === 'supervisor') {
     titulo = 'Jornada cerrada, ' + n;
     msj = 'Tu supervisor registró la salida a las ' + hm(j.salida) + '.';
   } else if (prox) {
@@ -319,7 +323,7 @@ function cerradaHtml(c, j, e) {
     '<div class="semaforo-v" aria-hidden="true">' + focos + '</div>' +
     '<h2>' + titulo + '</h2>' +
     '<p class="mensaje">' + esc(msj) + '</p>' +
-    '<p class="resultado">' + chip(e.estado) + '<span>' + esc(e.detalle) + (j.salida == null ? ', con entrada a las ' + hm(j.entrada) : ', de ' + hm(j.entrada) + ' a ' + hm(j.salida)) + ' en ' + esc(sede) + '</span></p>' +
+    '<p class="resultado">' + chip(e.estado) + '<span>' + esc(e.detalle) + (j.entrada == null ? ', turno de ' + hm(j.ti) + ' a ' + hm(j.tf) : j.salida == null ? ', con entrada a las ' + hm(j.entrada) : ', de ' + hm(j.entrada) + ' a ' + hm(j.salida)) + ' en ' + esc(sede) + '</span></p>' +
     lineaRacha +
     '<div class="acciones">' + botones + '</div>' +
   '</section>';
@@ -503,6 +507,29 @@ function novedadesColabHtml(c) {
 }
 
 /* Los comunicados que la persona todavía no confirmó, arriba de su día. No interrumpen un fichaje ni el cierre del turno. */
+/* Las propuestas de cubrir un turno que le hicieron: arriba de su día, para aceptar o decir que no puede. Si supervisión
+   cancela un reemplazo que había aceptado, también lo ve ahí hasta la hora en que empezaba. */
+function cuandoReemplazo(x) {
+  const j = porId(S, x.j), f = x.f || (j ? j.f : S.hoy), d = diasEntre(S.hoy, f) + Math.floor(x.ti / 1440);
+  return (d <= 0 ? 'Hoy' : d === 1 ? 'Mañana' : cap(fechaLarga(sumarDias(S.hoy, d)))) + ' de ' + hm(x.ti) + ' a ' + hm(x.tf) + ' en ' + esc(x.sedeNombre || sedeNombre(S, x.sede));
+}
+function reemplazoAceptadoTexto(x) {
+  const j = porId(S, x.j), f = x.f || (j ? j.f : S.hoy);
+  return 'Listo: el turno es tuyo. ' + (diasEntre(S.hoy, f) + Math.floor(x.ti / 1440) > 0 ? 'Ya está en tu cronograma' : 'Ya está en tu día') + ': fichá como siempre al llegar.';
+}
+function reemplazosHoyHtml(c) {
+  if ((REAL && S.ui.fichaje) || S.ui.cierre) return '';
+  return (S.reemplazos || []).filter(x => x.c === c.id).map(x => {
+    const est = estadoReemplazo(S, x);
+    if (est === 'pendiente') return '<section class="comunicado reemplazo" aria-labelledby="re-' + x.id + '" id="reemp-' + x.id + '"><p class="com-de" id="re-' + x.id + '">Te ofrecen cubrir un turno</p>' +
+      '<p class="com-texto">' + cuandoReemplazo(x) + '.</p><p class="sub">Te lo ofrece ' + esc(x.porNombre || 'supervisión') + '. Se paga por hora. Si aceptás, el turno queda en tu día y fichás como siempre.</p>' +
+      '<div class="botones izq"><button class="btn primario" type="button" data-a="reemplazo-si" data-id="' + x.id + '" id="reemp-si-' + x.id + '">Acepto</button>' +
+      '<button class="btn" type="button" data-a="reemplazo-no" data-id="' + x.id + '" id="reemp-no-' + x.id + '">No puedo</button></div></section>';
+    if (est === 'cancelado' && !(estadoReemplazo(S, Object.assign({}, x, { estado: 'pendiente' })) === 'vencido'))
+      return '<section class="comunicado reemplazo" id="reemp-' + x.id + '"><p class="com-de">Ya no hace falta que cubras el turno</p><p class="com-texto">Supervisión canceló el reemplazo de ' + cuandoReemplazo(x).replace(/^Hoy/, 'hoy').replace(/^Mañana/, 'mañana') + '.</p></section>';
+    return '';
+  }).join('');
+}
 function comunicadosHoyHtml(c) {
   if ((REAL && S.ui.fichaje) || S.ui.cierre) return '';
   return comunicadosSinLeer(S, c.id).map(x => '<section class="comunicado" aria-labelledby="com-' + x.id + '"><p class="com-de" id="com-' + x.id + '">Comunicado de ' + esc(autorTexto(x)) + '</p>' +
@@ -713,8 +740,93 @@ function urgenteHtml(sinIng) {
 }
 function faltaRenglon(j) {
   const e = ev(S, j);
-  return '<li class="renglon">' + chip(e.estado) + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">Turno de ' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '. ' + esc(e.detalle) + '.</p></div>' +
-    '<div class="renglon-accion"><button class="btn chico" type="button" data-a="asistido" data-j="' + j.id + '" id="ur-' + j.id + '">Fichar entrada</button></div></li>';
+  return '<li class="renglon">' + chip(e.estado) + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">Turno de ' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '. ' + esc(e.detalle) + '.' + cubreTexto(j) + '</p></div>' +
+    '<div class="renglon-accion"><button class="btn chico" type="button" data-a="asistido" data-j="' + j.id + '" id="ur-' + j.id + '">Fichar entrada</button>' + cubrirBoton(j, 'ur-cub') + '</div></li>';
+}
+
+/* ---------- Quién puede cubrir una falta ---------- */
+/* Se busca reemplazo para quien no llegó o tiene una ausencia hoy, mientras quede media hora o más de su turno. */
+function sePuedeCubrir(j) { return !!(j && (ev(S, j).enVivo || j.justif) && ventanaReemplazo(S, j)); }
+function cubreTexto(j) {
+  const x = cubiertoPor(S, j.id);
+  return x ? ' Lo cubre ' + esc(nombreCompleto(colab(S, x.c))) + ' de ' + hm(x.ti) + ' a ' + hm(x.tf) + '.' : '';
+}
+function cubrirBoton(j, pre) {
+  const cub = cubiertoPor(S, j.id);
+  if (!cub && !sePuedeCubrir(j)) return '';
+  return '<button class="btn chico" type="button" data-a="cubrir" data-j="' + j.id + '" id="' + pre + '-' + j.id + '">' + (cub ? 'Ver el reemplazo' : 'Buscar quién cubra') + '</button>';
+}
+/* El horario del reemplazo: el que escribió supervisión o, si no, desde que alguien puede llegar hasta el fin del turno. */
+function horarioCubrir(j) {
+  const d = S.ui.drafts, w = ventanaReemplazo(S, j) || { ti: j.ti, tf: j.tf };
+  const leer = (v, def) => { if (!v) return def; const m = aMin(v); return m == null ? NaN : aRel(j, m); };
+  return { ti: leer(d.cubDesde, w.ti), tf: leer(d.cubHasta, w.tf) };
+}
+/* Si una asignación es un reemplazo de un día, a quién cubre y cuándo. */
+function reemplazoTexto(a) {
+  if (!a || !a.reemplaza) return '';
+  const o = porId(S, a.reemplaza), q = o ? colab(S, o.c) : null;
+  return q ? 'reemplazo de ' + nombreCompleto(q) + ' el ' + fechaMedia(a.desde) : 'reemplazo del ' + fechaMedia(a.desde);
+}
+/* Un reemplazo empezó cuando la persona registró la entrada de ese turno (o el turno ya se cerró). */
+function reemplazoEmpezado(x) {
+  const t = x.a ? S.jornadas.find(y => y.a === x.a) : null;
+  return !!(t && (t.entrada != null || t.cerrada));
+}
+const ESTADO_CORTO = { pendiente: 'Esperando', aceptado: 'Cubre', rechazado: 'No puede', cubierto: 'Ya cubierto', retirado: 'Retirada', cancelado: 'Cancelado', vencido: 'Venció' };
+const ESTADO_PILL = { pendiente: 'est-pendiente', aceptado: 'est-aprobado', rechazado: 'est-rechazado', vencido: 'est-rechazado' };
+function propuestaRenglon(x) {
+  const est = estadoReemplazo(S, x);
+  let acc = '<span></span>';
+  if (est === 'pendiente') acc = '<div class="renglon-accion"><button class="btn chico" type="button" data-a="cubrir-retirar" data-id="' + x.id + '" id="cub-ret-' + x.id + '">Retirar</button></div>';
+  else if (est === 'aceptado' && !reemplazoEmpezado(x)) acc = '<div class="renglon-accion">' + (S.ui.cubCancelar === x.id
+    ? '<button class="btn chico primario" type="button" data-a="cubrir-cancelar-si" data-id="' + x.id + '" id="cub-can-si">Sí, cancelar</button><button class="btn chico" type="button" data-a="cubrir-cancelar-no" id="cub-can-no">No</button>'
+    : '<button class="btn chico" type="button" data-a="cubrir-cancelar" data-id="' + x.id + '" id="cub-can-' + x.id + '">Cancelar el reemplazo</button>') + '</div>';
+  return '<li class="renglon dos" id="cub-p-' + x.id + '"><div><p class="nombre">' + esc(nombreCompleto(colab(S, x.c))) + '<span class="pill ' + (ESTADO_PILL[est] || '') + '">' + ESTADO_CORTO[est] + '</span></p>' +
+    '<p class="sub">De ' + hm(x.ti) + ' a ' + hm(x.tf) + '. ' + TEXTO_REEMPLAZO[est] + '.' + (x.porNombre ? ' Se lo ofreció ' + esc(x.porNombre) + '.' : '') +
+    (S.ui.cubCancelar === x.id ? ' Su turno se quita y le avisamos.' : '') + '</p></div>' + acc + '</li>';
+}
+function candidatoRenglon(k, todas) {
+  const u = todas.filter(x => x.c === k.c.id).pop(), est = u ? estadoReemplazo(S, u) : '';
+  const antes = est === 'rechazado' ? ' Antes dijo que no podía.' : est === 'vencido' ? ' No respondió a tiempo.' : '';
+  const acc = est === 'pendiente' ? '<span class="pill est-pendiente">Esperando respuesta</span>'
+    : '<button class="btn chico primario" type="button" data-a="cubrir-ofrecer" data-c="' + k.c.id + '" id="cub-of-' + k.c.id + '">' + (u ? 'Ofrecer de nuevo' : 'Ofrecer') + '</button>';
+  return '<li class="renglon dos" id="cub-c-' + k.c.id + '"><div><p class="nombre">' + esc(nombreCompleto(k.c)) + (k.conoce ? '<span class="pill">Conoce la sede</span>' : '') + '</p>' +
+    '<p class="sub">' + esc(motivoReemplazo(S, k, porId(S, S.ui.cubrir))) + antes + '</p></div><div class="renglon-accion">' + acc + '</div></li>';
+}
+/* Quién está libre en el horario elegido. Se vuelve a armar sola al cambiar el horario, sin tocar los campos. */
+function cubrirResultadoHtml(j) {
+  const hr = horarioCubrir(j), err = errorHorarioReemplazo(S, j, hr.ti, hr.tf);
+  let h = '';
+  if (err) h += '<p class="error" role="alert">' + esc(err) + '</p>';
+  else {
+    const cs = candidatosReemplazo(S, j, hr.ti, hr.tf), todas = reemplazosDe(S, j.id);
+    h += '<h3 class="subtitulo">Libres en ese horario</h3>' + (cs.length
+      ? '<ul class="panel" id="cub-candidatos">' + cs.map(k => candidatoRenglon(k, todas)).join('') + '</ul>'
+      : '<p class="panel vacio">No hay nadie libre en ese horario. Probá con un horario más corto.</p>');
+  }
+  const admin = !REAL || (S.yo && S.yo.rol === 'admin'), base = asig(S, j.a);
+  return h + '<p class="nota info">' + (admin && base && base.valor
+    ? 'Quien acepta cobra por hora: ' + ARS.format(valorReemplazo(S, base, j.f)) + ' la hora, lo que vale una hora de este turno. Se puede cambiar en Asignaciones.'
+    : 'Quien acepta cobra por hora lo que vale una hora de este turno. Administración lo puede cambiar.') +
+    ' A cada persona le llega la propuesta, y la primera que acepta se queda con el turno.</p>';
+}
+function cubrirHtml() {
+  const j = S.ui.cubrir ? porId(S, S.ui.cubrir) : null;
+  if (!j) return '';
+  const c = colab(S, j.c), cub = cubiertoPor(S, j.id), w = ventanaReemplazo(S, j), d = S.ui.drafts;
+  const todas = reemplazosDe(S, j.id), orden = todas.slice().reverse().sort((a, b) => (b.estado === 'aceptado') - (a.estado === 'aceptado'));
+  let h = '<section class="seccion cubrir" id="cubrir" aria-labelledby="cubrir-titulo"><div class="cubrir-cabeza"><h2 id="cubrir-titulo" tabindex="-1">Quién puede cubrir a ' + esc(nombreCompleto(c)) + '</h2>' +
+    '<button class="btn chico" type="button" data-a="cubrir-cerrar" id="cubrir-cerrar">Cerrar</button></div>' +
+    '<p class="bajada">' + esc(sedeNombre(S, j.sede)) + ', turno de ' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '. ' + esc(ev(S, j).detalle) + '.</p>';
+  if (cub) h += '<p class="nota ok" id="cub-cubierto">Lo cubre ' + esc(nombreCompleto(colab(S, cub.c))) + ' de ' + hm(cub.ti) + ' a ' + hm(cub.tf) + '. ' +
+    (diasEntre(S.hoy, j.f) + Math.floor(cub.ti / 1440) > 0 ? 'Su turno ya está en su cronograma' : 'Su turno ya está en el equipo de hoy') + ' y ficha como siempre.</p>';
+  else if (!w) h += '<p class="panel vacio">Este turno ya no se puede cubrir: le queda menos de media hora.</p>';
+  else h += '<div class="cub-horario"><label class="campo" for="cub-desde">Desde<input type="time" id="cub-desde" data-draft="cubDesde" value="' + esc(d.cubDesde || hm(w.ti)) + '"></label>' +
+      '<label class="campo" for="cub-hasta">Hasta<input type="time" id="cub-hasta" data-draft="cubHasta" value="' + esc(d.cubHasta || hm(w.tf)) + '"></label></div>' +
+      '<div id="cub-resultado">' + cubrirResultadoHtml(j) + '</div>';
+  if (orden.length) h += '<h3 class="subtitulo">Propuestas</h3><ul class="panel" id="cub-propuestas">' + orden.map(propuestaRenglon).join('') + '</ul>';
+  return h + '</section>';
 }
 
 /* El equipo de hoy, una lista por sede con sus luces. */
@@ -741,8 +853,12 @@ function personaHoyRenglon(j) {
     else if (j.cerrada) marcas += '; salida sin marcar';
     marcas += '.';
   }
-  const accion = !j.cerrada && !j.justif ? '<div class="renglon-accion"><button class="btn chico" type="button" data-a="asistido" data-j="' + j.id + '" id="asis-' + j.id + '">' + (j.entrada == null ? 'Fichar entrada' : 'Fichar salida') + '</button></div>' : '<span></span>';
-  return '<li class="renglon">' + chip(e.estado) + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '. ' + esc(e.detalle) + '.' + marcas + '</p></div>' + accion + '</li>';
+  const cubrir = cubrirBoton(j, 'eq-cub');
+  const accion = !j.cerrada && !j.justif ? '<div class="renglon-accion"><button class="btn chico" type="button" data-a="asistido" data-j="' + j.id + '" id="asis-' + j.id + '">' + (j.entrada == null ? 'Fichar entrada' : 'Fichar salida') + '</button>' + cubrir + '</div>'
+    : cubrir ? '<div class="renglon-accion">' + cubrir + '</div>' : '<span></span>';
+  const ra = asig(S, j.a), cubre = ra && ra.reemplaza ? reemplazoTexto(ra) : '';
+  return '<li class="renglon">' + chip(e.estado) + '<div><p class="nombre">' + esc(nombreCompleto(colab(S, j.c))) + '</p><p class="sub">' + hm(j.ti) + ' a ' + hm(j.tf) + (j.f !== S.hoy ? ', desde ayer' : '') + '. ' + esc(e.detalle) + '.' + marcas +
+    cubreTexto(j) + (cubre ? ' Es ' + esc(cubre) + '.' : '') + '</p></div>' + accion + '</li>';
 }
 function equipoHoyHtml(hoyJs) {
   const porSede = {};
@@ -832,7 +948,7 @@ function vistaSupervisor() {
       '<li><b>' + sinIng.length + '</b><span>con demora, sin ingresar</span></li>' +
       '<li><b>' + novAb + '</b><span>' + (novAb === 1 ? 'novedad abierta' : 'novedades abiertas') + '</span></li>' +
     '</ul>' +
-    urgenteHtml(sinIng) +
+    cubrirHtml() + urgenteHtml(sinIng) +
     pedidosEquipoHtml() +
     equipoHoyHtml(hoyJs) +
     '<section class="seccion" id="seguimiento"><h2>Seguimiento</h2><div class="plegables">' +
@@ -1049,12 +1165,15 @@ function adminCronograma() {
 
 function adminPersonal() {
   const d = S.ui.drafts;
+  /* Los reemplazos de un día se ven mientras se liquidan: el mes en curso y el anterior. */
+  const viejo = mesAnterior(mesDe(S.hoy)) + '-01';
   let filas = '';
   for (const c of S.colabs) {
     const n = esc(nombreCompleto(c));
-    asigsDe(S, c.id).forEach((a, i) => {
+    asigsDe(S, c.id).filter(a => !(a.reemplaza && a.hasta && a.hasta < viejo)).forEach((a, i) => {
       const at = 'data-asig="' + a.id + '"';
-      const vig = a.desde || a.hasta ? (a.desde && a.hasta ? cap(rango(a.desde, a.hasta)) : a.desde ? 'Desde el ' + fechaMedia(a.desde) : 'Hasta el ' + fechaMedia(a.hasta)) : 'Permanente';
+      const vig = a.reemplaza ? esc(cap(reemplazoTexto(a)))
+        : a.desde || a.hasta ? (a.desde && a.hasta ? cap(rango(a.desde, a.hasta)) : a.desde ? 'Desde el ' + fechaMedia(a.desde) : 'Hasta el ' + fechaMedia(a.hasta)) : 'Permanente';
       filas += '<tr>' +
         '<td>' + (i === 0 && !REAL ? '<input type="text" id="c-nombre-' + c.id + '" data-colab="' + c.id + '" value="' + n + '" maxlength="60" aria-label="Nombre">' : (REAL && i === 0 ? '<span class="nombre">' + n + '</span>' : '<span class="mismo">' + (REAL ? '' : n) + '</span>')) + '</td>' +
         '<td><select id="a-sede-' + a.id + '" ' + at + ' data-campo="sede" aria-label="Sede">' + sedesOp(a.sede) + '</select></td>' +
@@ -1267,7 +1386,7 @@ function situacionTexto(v) {
   return cap(v.desvios.map(d => d.tipo === 'falta' ? 'por debajo' : d.tipo === 'extra' ? 'con horas extra' : 'con turnos en revisión').join(', '));
 }
 function quienLiq(c, a) {
-  return '<span class="nombre">' + esc(nombreCompleto(c)) + '</span><span class="sub">' + esc(sedeNombre(S, a.sede)) + ', ' + modTexto(a.modalidad).toLowerCase() + '</span><span class="sub">' + ARS.format(a.valor) + (a.modalidad === 'hora' ? ' la hora' : ' al mes') + '</span>';
+  return '<span class="nombre">' + esc(nombreCompleto(c)) + '</span><span class="sub">' + esc(sedeNombre(S, a.sede)) + ', ' + modTexto(a.modalidad).toLowerCase() + (a.reemplaza ? ', ' + esc(reemplazoTexto(a)) : '') + '</span><span class="sub">' + ARS.format(a.valor) + (a.modalidad === 'hora' ? ' la hora' : ' al mes') + '</span>';
 }
 /* Horas en feriado y en día no laborable de una asignación, y qué pasa con ellas: por hora suman recargo; lo fijo va según convenio. */
 function feriadoLiq(a, fer) {
@@ -1535,7 +1654,7 @@ function planillaLiquidacion(P) {
   for (const p of P.personas) for (const v of p.lineas) {
     const n = resumen.length + 1, r = v.r, a = v.a;
     const f = {
-      colab: nombreCompleto(p.c), sede: sedeNombre(S, a.sede), mod: modTexto(a.modalidad), valor: ent(a.valor),
+      colab: nombreCompleto(p.c), sede: sedeNombre(S, a.sede), mod: modTexto(a.modalidad) + (a.reemplaza ? ', ' + reemplazoTexto(a) : ''), valor: ent(a.valor),
       turnos: v.turnos, hPrev: dec(v.prev), iPrev: ent(v.impMes), cerr: v.cerrados, hHoy: dec(v.prevHoy), hCum: dec(v.cumplido),
       hFalta: { v: Math.round((h2(v.prevHoy) - h2(v.cumplido)) * 100) / 100, e: 'dec', f: L.hHoy + n + '-' + L.hCum + n },
       inas: r.inasistencias, just: v.justificados, hFer: dec(r.fer.feriado), hNoLab: dec(r.fer.no_laborable), rec: ent(recargoFeriado(S, a, r)), iCum: ent(v.impCumplido),
@@ -1770,7 +1889,7 @@ document.addEventListener('click', ev0 => {
   if (!S) return;
   const a = b.dataset.a, c = colabSel(S);
   const act = c ? tramoActual(S, c.id) : null;
-  let subir = false, arriba = false;
+  let subir = false, arriba = false, irCubrir = false;
   if (a === 'tab') { limpiarColab(); S.ui.tab = b.dataset.tab; }
   else if (a === 'entrada') {
     const j = act ? marcarEntrada(S, act.id) : null;
@@ -1804,6 +1923,25 @@ document.addEventListener('click', ev0 => {
   else if (a === 'comunicado-retirar') S.ui.retirar = b.dataset.id;
   else if (a === 'comunicado-retirar-no') S.ui.retirar = null;
   else if (a === 'comunicado-retirar-si') { const err = retirarComunicado(S, b.dataset.id, null); S.ui.retirar = null; aviso(err || 'Comunicado retirado. Ya no lo ve quien no lo leyó.'); }
+  else if (a === 'cubrir') { S.ui.cubrir = b.dataset.j; S.ui.cubCancelar = null; delete S.ui.drafts.cubDesde; delete S.ui.drafts.cubHasta; irCubrir = true; }
+  else if (a === 'cubrir-cerrar') { S.ui.cubrir = null; S.ui.cubCancelar = null; }
+  else if (a === 'cubrir-cancelar') S.ui.cubCancelar = b.dataset.id;
+  else if (a === 'cubrir-cancelar-no') S.ui.cubCancelar = null;
+  else if (a === 'cubrir-ofrecer') {
+    const j = porId(S, S.ui.cubrir), h = j ? horarioCubrir(j) : null;
+    const err = j ? ofrecerReemplazo(S, j.id, b.dataset.c, h.ti, h.tf) : 'Ese turno ya no está en la lista.';
+    aviso(err || 'Se lo ofreciste a ' + nombreCompleto(colab(S, b.dataset.c)) + '. En la demo, elegí su nombre en Colaborador para responder.');
+  }
+  else if (a === 'cubrir-retirar' || a === 'cubrir-cancelar-si') {
+    const x = (S.reemplazos || []).find(z => z.id === b.dataset.id), err = x ? retirarReemplazo(S, x.id) : 'No encontramos esa propuesta.';
+    S.ui.cubCancelar = null;
+    aviso(err || (a === 'cubrir-retirar' ? 'Propuesta retirada.' : 'Reemplazo cancelado. Le avisamos a ' + nombreCompleto(colab(S, x.c)) + '.'));
+  }
+  else if (a === 'reemplazo-si' || a === 'reemplazo-no') {
+    const x = (S.reemplazos || []).find(z => z.id === b.dataset.id);
+    const err = !x || !c || x.c !== c.id ? 'No encontramos esa propuesta.' : responderReemplazo(S, x.id, a === 'reemplazo-si');
+    aviso(err || (a === 'reemplazo-si' ? reemplazoAceptadoTexto(x) : 'Gracias por avisar. Supervisión ya lo sabe.'));
+  }
   else if (a === 'horas-abrir') S.ui.horas = { j: b.dataset.j, donde: b.dataset.donde, motivo: 'telefono', error: '' };
   else if (a === 'horas-cerrar') S.ui.horas = null;
   else if (a === 'deshacer') { deshacer(S, b.dataset.b); aviso('Resolución deshecha.'); }
@@ -1835,6 +1973,7 @@ document.addEventListener('click', ev0 => {
   render();
   if (subir) { const g = $('#grilla-seccion'); if (g) { try { g.scrollIntoView({ block: 'start' }); } catch (e) { /* sin desplazamiento */ } } }
   if (arriba) { try { window.scrollTo(0, 0); } catch (e) { /* sin desplazamiento */ } }
+  if (irCubrir) { const t = $('#cubrir-titulo'); if (t) { try { t.scrollIntoView({ block: 'start' }); t.focus({ preventScroll: true }); } catch (e) { /* sin desplazamiento */ } } }
 });
 
 document.addEventListener('input', ev0 => {
@@ -1852,6 +1991,12 @@ document.addEventListener('change', ev0 => {
   if (t.name === 'tema') { if (t.checked) { ponerTema(t.value); render(); } return; }
   if (t.id === 'cp-persona') { S.ui.cronoPersona = t.value; S.ui.semanaC = null; render(); return; }
   if (t.id === 'hp-persona') { S.ui.histPersona = t.value; if (REAL) pedirHistorial(t.value); else render(); return; }
+  if (t.id === 'cub-desde' || t.id === 'cub-hasta') {
+    S.ui.drafts[ds.draft] = t.value;
+    const el = $('#cub-resultado'), j = porId(S, S.ui.cubrir);
+    if (el && j) { el.innerHTML = cubrirResultadoHtml(j); guardar(); } else render();
+    return;
+  }
   if (REAL && cambioReal(t)) return;
   if (t.id === 'reloj-hora') { ponerHora(aMin(t.value)); return; }
   if (t.id === 'sel-colab') { elegirColab(S, t.value); limpiarColab(); render(); return; }

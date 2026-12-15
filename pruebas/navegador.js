@@ -838,6 +838,62 @@ function contiene(real, parte, nombre) {
   await page.click('#cv-sede');
   igual(await page.locator('#grilla-seccion').count(), 1, 'y vuelve a la grilla por sede');
 
+  // Quién puede cubrir una falta
+  await page.click('#reloj-reiniciar');
+  await page.goto(archivo + '#supervisor');
+  await page.waitForSelector('.titulo-pagina h1');
+  await hora('14:10');
+  const urgCarla = page.locator('#urgente .renglon', { hasText: 'Carla Sosa' });
+  contiene(await urgCarla.textContent(), 'Turno de 14:00 a 20:00. Sin ingresar, 10 min de demora.', 'Carla no llegó a su turno de la tarde');
+  await urgCarla.locator('button', { hasText: 'Buscar quién cubra' }).click();
+  await page.waitForSelector('#cubrir');
+  igual([await txt('#cubrir-titulo'), await page.evaluate(() => document.activeElement.id)], ['Quién puede cubrir a Carla Sosa', 'cubrir-titulo'], 'supervisión busca quién la cubra, y la pantalla va directo ahí');
+  igual([await page.inputValue('#cub-desde'), await page.inputValue('#cub-hasta')], ['15:00', '20:00'], 'propone desde que alguien alcanza a llegar hasta el fin del turno');
+  igual(await page.locator('#cub-candidatos .nombre').allTextContents(), ['Paula Funes', 'Lucía Paredes', 'Hugo Luna', 'Diego Rojas', 'Néstor Vega'],
+    'propone a quien está libre: primero quien no pasaría su tope, después por cercanía');
+  igual(await txt('#cub-c-c8 .sub'), 'Hoy no trabaja. Su sede es Sede Centro, a 2,7 km.', 'con el motivo de cada una');
+  contiene(await txt('#cub-c-c3 .sub'), 'Con este turno suma 11 h hoy: pasa su tope de 10 h.', 'y avisa si alguien pasaría su tope');
+  igual([await page.locator('#cub-c-c1').count(), await page.locator('#cub-c-c4').count()], [0, 0], 'quien trabaja en ese horario no aparece');
+  contiene(await txt('#cubrir .nota.info'), 'Quien acepta cobra por hora: $ 6.500 la hora, lo que vale una hora de este turno.', 'dice cuánto cobra quien cubre');
+  await page.fill('#cub-desde', '13:00');
+  igual(await txt('#cub-resultado .error'), 'El horario tiene que estar dentro del turno, de 14:00 a 20:00.', 'revisa el horario elegido');
+  await page.fill('#cub-desde', '16:00');
+  igual([await page.locator('#cub-candidatos .renglon').count(), await page.evaluate(() => document.activeElement.id)], [5, 'cub-desde'], 'al cambiar el horario, la lista se rehace sin sacarle el campo de las manos');
+  await page.click('#cub-of-c8');
+  igual(await txt('#aviso'), 'Se lo ofreciste a Paula Funes. En la demo, elegí su nombre en Colaborador para responder.', 'le ofrece el turno a Paula');
+  igual(await txt('#cub-c-c8 .renglon-accion'), 'Esperando respuesta', 'que queda esperando su respuesta');
+  await page.click('#cub-of-c7');
+  igual(await page.locator('#cub-propuestas .renglon').count(), 2, 'se le puede ofrecer a más de una persona');
+  await page.click('#cub-propuestas .renglon:has-text("Hugo Luna") button');
+  igual([await txt('#aviso'), await txt('#cub-propuestas .renglon:has-text("Hugo Luna") .pill')], ['Propuesta retirada.', 'Retirada'], 'y retirar una propuesta');
+  await page.setViewportSize({ width: 390, height: 844 });
+  igual(await sinDesborde(), true, 'el panel entra en un teléfono');
+  await cap('31-quien-cubre', { fullPage: true });
+  await page.goto(archivo + '#colaborador');
+  await page.waitForSelector('.telefono');
+  await page.selectOption('#sel-colab', 'c8');
+  await page.waitForSelector('.reemplazo');
+  igual(await txt('.reemplazo .com-texto'), 'Hoy de 16:00 a 20:00 en Sede Parque.', 'Paula ve la propuesta arriba de su día');
+  igual(await sinDesborde(), true, 'y entra en su teléfono');
+  await cap('32-propuesta-de-reemplazo', telefono);
+  await page.click('.reemplazo [data-a="reemplazo-si"]');
+  igual(await txt('#aviso'), 'Listo: el turno es tuyo. Ya está en tu día: fichá como siempre al llegar.', 'la acepta');
+  contiene(await txt('.pantalla'), 'Tu turno es de 16:00 a 20:00.', 'y el turno queda en su día');
+  igual(await page.locator('.reemplazo').count(), 0, 'sin la propuesta');
+  await page.goto(archivo + '#supervisor');
+  await page.waitForSelector('#urgente');
+  contiene(await urgCarla.textContent(), 'Lo cubre Paula Funes de 16:00 a 20:00.', 'supervisión ve que Carla ya tiene quién la cubra');
+  const turnoPaula = () => page.locator('#pl-eq-parque .renglon', { has: page.locator('.nombre', { hasText: /^Paula Funes$/ }) });
+  contiene(await turnoPaula().textContent(), '16:00 a 20:00. Turno sin empezar. Es reemplazo de Carla Sosa el 27 de noviembre.', 'y el turno de Paula en el equipo de hoy');
+  igual(await txt('#cub-cubierto'), 'Lo cubre Paula Funes de 16:00 a 20:00. Su turno ya está en el equipo de hoy y ficha como siempre.', 'el panel lo dice');
+  await page.click('#cub-propuestas button:has-text("Cancelar el reemplazo")');
+  await page.click('#cub-can-si');
+  igual(await txt('#aviso'), 'Reemplazo cancelado. Le avisamos a Paula Funes.', 'se puede cancelar mientras no empezó');
+  igual(await turnoPaula().count(), 0, 'y el turno de Paula se quita');
+  await page.goto(archivo + '#colaborador');
+  await page.waitForSelector('.reemplazo');
+  igual(await txt('.reemplazo .com-de'), 'Ya no hace falta que cubras el turno', 'Paula se entera en su día');
+
   await browser.close();
   if (errores.length) { mal += errores.length; console.log('Errores en la página:\n' + errores.join('\n')); }
   console.log(ok + ' correctas, ' + mal + ' fallas');

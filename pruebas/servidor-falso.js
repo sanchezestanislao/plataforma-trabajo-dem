@@ -37,7 +37,7 @@ function crear(opciones) {
     personas: [], sedes: [], pantallas: [], vinculos: [], asignaciones: [], franjas: [], licencias: [], categorias: [],
     feriados: L.CALENDARIO.map(x => ({ f: x.f, nombre: x.nombre, tipo: x.tipo, nota: x.nota || '', propio: false })),
     jornadas: [], dispositivos: [], marcas: [], intentos: [], novedades: [], novedadFotos: [], bitacora: [], avisos: [], cambios: [], pedidosDias: [], comunicados: [], comunicadoDestinos: [], suscripciones: [], notificaciones: [],
-    legajos: [], documentos: [], documentoFotos: [],
+    legajos: [], documentos: [], documentoFotos: [], reemplazos: [],
     sig: 0
   };
   const nuevoId = () => ++M.sig;
@@ -257,6 +257,18 @@ function crear(opciones) {
     e.documentos = M.documentos.filter(d => !d.quitado && (admin || d.persona_id === r.id))
       .sort((x, y) => (x.vence || '9999') < (y.vence || '9999') ? -1 : (x.vence || '9999') > (y.vence || '9999') ? 1 : x.id - y.id)
       .map(d => ({ id: String(d.id), c: String(d.persona_id), tipo: d.tipo, vence: d.vence, nota: d.nota, fotos: fotosDoc(d.id).length }));
+    /* Quién cubre una falta (023): las propuestas de los turnos de ayer y hoy (a cada persona, las suyas), qué asignaciones
+       son reemplazos y, para medir distancias, dónde queda cada sede. */
+    e.reemplazos = M.reemplazos.filter(z => { const j = jornada(z.jornada_id); return j && j.f >= L.sumarDias(h, -1) && (staff || z.persona_id === r.id); })
+      .sort((x, y) => x.creado - y.creado || x.id - y.id)
+      .map(z => { const j = jornada(z.jornada_id), q = z.ofrecido_por == null ? null : persona(z.ofrecido_por);
+        return sinNulos({ id: String(z.id), j: String(z.jornada_id), c: String(z.persona_id), f: j.f, ti: z.ti, tf: z.tf, sede: String(j.sede_id), sedeNombre: sede(j.sede_id).nombre,
+          por: q ? String(q.id) : null, porNombre: q ? (q.nombre + ' ' + q.apellido).trim() : null,
+          estado: z.estado === 'pendiente' && t >= instante(j.f, z.ti) ? 'vencido' : z.estado, a: z.asignacion_id == null ? null : String(z.asignacion_id) }); });
+    e.asigsReemplazo = {};
+    for (const a of M.asignaciones) if (a.reemplaza != null && (staff || a.persona_id === r.id)) e.asigsReemplazo[String(a.id)] = String(a.reemplaza);
+    e.sedesGeo = {};
+    if (staff) for (const s of M.sedes) if (s.lat != null) e.sedesGeo[String(s.id)] = [s.lat, s.lon];
     e.sistema = admin ? { asegurado: M.config.asegurado == null ? null : Math.floor((t - M.config.asegurado) / 60000), avisosError: M.notificaciones.filter(n => n.estado === 'error').length, avisosDemorados: 0, avisosFalla: false } : null;
     if (admin) {
       e.claveInicial = M.config.clave_inicial != null;
@@ -366,6 +378,118 @@ function crear(opciones) {
     const d = M.documentos.find(x => x.id === Number(a.p_id) && !x.quitado);
     if (!d) error('No encontramos ese documento.');
     return { ok: true, fotos: fotosDoc(d.id).map(f => f.datos.toString('base64')) };
+  };
+  /* ---------- Quién cubre una falta (023) ---------- */
+  const nombreDe = id => { const p = persona(id); return p ? (p.nombre + ' ' + p.apellido).trim() : ''; };
+  /* dem.valor_reemplazo: por hora, su valor; fijo, el monto del mes repartido en las horas de su horario en ese mes. */
+  function valorReemplazo(a, f) {
+    if (a.modalidad === 'hora') return a.valor;
+    const primero = f.slice(0, 8) + '01';
+    let dias = 0;
+    for (let g = primero; g.slice(0, 7) === primero.slice(0, 7); g = L.sumarDias(g, 1)) if (a.dias.indexOf(L.dIso(g)) >= 0) dias++;
+    return dias ? Math.max(1, Math.round(a.valor * 60 / (dias * (a.tf - a.ti)))) : a.valor;
+  }
+  /* dem.ocupada: por qué no puede cubrir ese horario (una ausencia, u otro turno que se cruce contando el traslado). */
+  function ocupada(pid, sedeId, f, ti, tf) {
+    if (M.licencias.some(l => l.persona_id === pid && l.desde <= f && f <= l.hasta)) return 'Tiene una ausencia cargada ese día.';
+    const tras = M.config.p.traslado != null ? M.config.p.traslado : 30, m = s => (s === sedeId ? 0 : tras);
+    for (const j of M.jornadas) {
+      if (j.persona_id !== pid || j.justif != null || (j.cerrada && j.entrada == null) || j.f < L.sumarDias(f, -1) || j.f > L.sumarDias(f, 1)) continue;
+      const fin = Math.max(j.tf, j.salida == null ? 0 : rel(j.salida, j.f));
+      if (instante(j.f, j.ti) < instante(f, tf + m(j.sede_id)) && instante(f, ti) < instante(j.f, fin + m(j.sede_id))) return 'Tiene otro turno en ese horario.';
+    }
+    for (const a of M.asignaciones) {
+      if (a.persona_id !== pid || !a.activa) continue;
+      for (const d of [-1, 0, 1]) {
+        const g = L.sumarDias(f, d);
+        if (a.dias.indexOf(L.dIso(g)) < 0 || (a.desde && g < a.desde) || (a.hasta && g > a.hasta)) continue;
+        if (M.jornadas.some(x => x.asignacion_id === a.id && x.f === g) || M.licencias.some(l => l.persona_id === pid && l.desde <= g && g <= l.hasta)) continue;
+        if (instante(g, a.ti) < instante(f, tf + m(a.sede_id)) && instante(f, ti) < instante(g, a.tf + m(a.sede_id))) return 'Tiene otro turno en ese horario.';
+      }
+    }
+    return null;
+  }
+  /* Como la base: el aviso al teléfono se prepara solo para quien tiene un equipo con los avisos activados. */
+  function avisarCobertura(pid, clave, titulo, cuerpo, url, vence) {
+    if (pid == null || !M.suscripciones.some(x => x.persona_id === pid && x.activa) || M.notificaciones.some(n => n.clave === clave)) return;
+    M.notificaciones.push({ id: nuevoId(), persona_id: pid, tipo: 'cobertura', clave: clave, titulo: titulo, cuerpo: cuerpo, url: url, vence: vence, estado: 'pendiente', creado: ahora() });
+  }
+  const minutosDe = v => (v == null || v === '' ? null : /^-?\d+$/.test(String(v).trim()) ? Number(v) : NaN);
+  F.reemplazo_ofrecer = (uid, a) => {
+    const r = exigir(uid, 'supervisor', 'admin'), p = a.p || {};
+    asegurar();
+    const ti = minutosDe(p.ti), tf = minutosDe(p.tf);
+    if (isNaN(ti) || isNaN(tf)) error('Revisá el horario.');
+    const j = jornada(entero(p.jornada));
+    if (!j) error('No encontramos ese turno.');
+    const ya = rel(ahora(), j.f), h = hoy();
+    if (j.entrada != null) error('Esa persona ya registró la entrada: no hace falta cubrirla.');
+    if ((j.cerrada && j.justif == null) || j.f < L.sumarDias(h, -1) || j.f > h || Math.max(j.ti, ya) + 30 > j.tf) error('Ese turno ya no se puede cubrir.');
+    const acep = M.reemplazos.find(z => z.jornada_id === j.id && z.estado === 'aceptado');
+    if (acep) error('Ese turno ya lo cubre ' + nombreDe(acep.persona_id) + '.');
+    if (ti == null || tf == null) error('Revisá el horario.');
+    if (ti < j.ti || ti >= j.tf || tf > j.tf) error('El horario tiene que estar dentro del turno, de ' + L.hm(j.ti) + ' a ' + L.hm(j.tf) + '.');
+    if (tf <= ti) error('Revisá el horario: la hora de fin va después de la de inicio.');
+    if (ti < ya) error('Elegí una hora de inicio que todavía no pasó.');
+    if (tf - ti < 30) error('El reemplazo tiene que ser de media hora o más.');
+    const c = persona(entero(p.persona));
+    if (!c || !c.activa) error('No encontramos a esa persona.');
+    if (c.id === j.persona_id) error('Es la persona de ese turno.');
+    if (M.reemplazos.some(z => z.jornada_id === j.id && z.persona_id === c.id && z.estado === 'pendiente')) error('Ya se lo ofreciste: espera su respuesta.');
+    if (ocupada(c.id, j.sede_id, j.f, ti, tf)) error('Esa persona no está libre en ese horario.');
+    const z = { id: nuevoId(), jornada_id: j.id, persona_id: c.id, ti: ti, tf: tf, ofrecido_por: r.id, creado: ahora(), estado: 'pendiente', respondido: null, asignacion_id: null };
+    M.reemplazos.push(z);
+    avisarCobertura(c.id, 'reemplazo:' + z.id, 'Te ofrecen cubrir un turno ' + (L.sumarDias(j.f, Math.floor(ti / 1440)) === h ? 'hoy' : 'mañana'),
+      'De ' + L.hm(ti) + ' a ' + L.hm(tf) + ' en ' + sede(j.sede_id).nombre + '. Abrí la aplicación para aceptarlo o decir que no podés.', '#colaborador', instante(j.f, ti));
+    return conEstado(r);
+  };
+  F.reemplazo_responder = (uid, a) => {
+    const r = yo(uid), z = M.reemplazos.find(x => x.id === Number(a.p_id) && x.persona_id === r.id);
+    if (!z) error('No encontramos esa propuesta.');
+    const j = jornada(z.jornada_id);
+    if (z.estado === 'cubierto' || (z.estado === 'pendiente' && M.reemplazos.some(x => x.jornada_id === z.jornada_id && x.estado === 'aceptado'))) error('Ya lo cubrió otra persona. Gracias igual.');
+    if (z.estado === 'retirado' || z.estado === 'cancelado') error('Supervisión ya no necesita que lo cubras.');
+    if (z.estado !== 'pendiente') error('Ya respondiste esta propuesta.');
+    if (ahora() >= instante(j.f, z.ti)) error('Esa propuesta ya venció.');
+    const s = sede(j.sede_id), t = ahora();
+    if (!a.p_acepta) {
+      z.estado = 'rechazado'; z.respondido = t;
+      avisarCobertura(z.ofrecido_por, 'reemplazo-no:' + z.id, nombreDe(r.id) + ' no puede cubrir',
+        'El turno de ' + L.hm(z.ti) + ' a ' + L.hm(z.tf) + ' en ' + s.nombre + '. Ofrecéselo a otra persona.', '#supervisor', instante(j.f, z.tf));
+      return conEstado(r);
+    }
+    const mot = ocupada(r.id, j.sede_id, j.f, z.ti, z.tf);
+    if (mot) error(/^Tiene una ausencia/.test(mot) ? 'Tenés una ausencia cargada ese día.' : 'Ya tenés otro turno en ese horario.');
+    const base = asignacion(j.asignacion_id), d = Math.floor(z.ti / 1440), f = L.sumarDias(j.f, d);
+    const n = { id: nuevoId(), persona_id: r.id, sede_id: j.sede_id, dias: [L.dIso(f)], ti: z.ti - 1440 * d, tf: z.tf - 1440 * d, modalidad: 'hora', valor: valorReemplazo(base, j.f),
+      activa: true, desde: f, hasta: f, creada: t, modificada: t, reemplaza: j.id };
+    M.asignaciones.push(n);
+    /* Su turno queda armado si es de hoy; si arranca mañana, lo arma el proceso de cada día, como todos. */
+    if (f <= hoy()) M.jornadas.push({ id: nuevoId(), asignacion_id: n.id, persona_id: r.id, sede_id: j.sede_id, f: f, ti: n.ti, tf: n.tf, entrada: null, salida: null, metodo_in: null, metodo_out: null,
+      cerrada: false, conf: false, decl: null, rev: null, salida_val: null, justif: null, licencia_id: null, descargo: null });
+    z.estado = 'aceptado'; z.respondido = t; z.asignacion_id = n.id;
+    for (const x of M.reemplazos) if (x.jornada_id === z.jornada_id && x.estado === 'pendiente' && x.id !== z.id) { x.estado = 'cubierto'; x.respondido = t; }
+    cambio(r, 'reemplazo', { persona: r.id, ausente: j.persona_id, sede: j.sede_id, f: f, ti: n.ti, tf: n.tf, por: z.ofrecido_por, jornada: j.id, asignacion: n.id });
+    avisarCobertura(z.ofrecido_por, 'reemplazo-si:' + z.id, nombreDe(r.id) + ' cubre a ' + nombreDe(j.persona_id),
+      'De ' + L.hm(z.ti) + ' a ' + L.hm(z.tf) + ' en ' + s.nombre + '.', '#supervisor', instante(j.f, z.tf));
+    return conEstado(r);
+  };
+  F.reemplazo_retirar = (uid, a) => {
+    const r = exigir(uid, 'supervisor', 'admin'), z = M.reemplazos.find(x => x.id === Number(a.p_id));
+    if (!z) error('No encontramos esa propuesta.');
+    if (z.estado === 'pendiente') { z.estado = 'retirado'; z.respondido = ahora(); return conEstado(r); }
+    if (z.estado !== 'aceptado') error('Esa propuesta ya no está esperando respuesta.');
+    const j = jornada(z.jornada_id), suyo = M.jornadas.filter(x => x.asignacion_id === z.asignacion_id).sort((p, q) => (p.f < q.f ? -1 : 1))[0];
+    if (suyo && (suyo.entrada != null || suyo.cerrada)) error('El reemplazo ya empezó: no se puede cancelar.');
+    const n = asignacion(z.asignacion_id);
+    if (n) { n.activa = false; n.modificada = ahora(); }
+    z.estado = 'cancelado'; z.respondido = ahora();
+    asegurar(true);
+    const d = Math.floor(z.ti / 1440);
+    cambio(r, 'reemplazo_cancelado', { persona: z.persona_id, ausente: j.persona_id, sede: j.sede_id, f: L.sumarDias(j.f, d), ti: z.ti - 1440 * d, tf: z.tf - 1440 * d, jornada: j.id, asignacion: z.asignacion_id });
+    avisarCobertura(z.persona_id, 'reemplazo-cancelado:' + z.id, 'Ya no hace falta que cubras el turno',
+      'El de ' + L.hm(z.ti) + ' a ' + L.hm(z.tf) + ' en ' + sede(j.sede_id).nombre + '. Gracias igual.', '#colaborador', instante(j.f, z.ti));
+    return conEstado(r);
   };
   const ANONIMAS = ['instalacion', 'instalar', 'pantalla_vincular', 'pantalla_estado', 'pantalla_ultimo'];
 

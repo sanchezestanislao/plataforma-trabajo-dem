@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'src', 'logica.js'), 'utf8');
 const ctx = vm.createContext({ console });
-const nombres = ['errorCuil', 'cuilConDni', 'cuilTexto', 'revisarLegajo', 'revisarDocumento', 'estadoDocumento', 'textoVence', 'documentosAlerta', 'fechaNumerica', 'evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido', 'comunicados', 'destinatarios', 'mandarComunicado', 'leerComunicado', 'retirarComunicado', 'comunicadosPara', 'comunicadosSinLeer', 'faltanLeer', 'paraQuien', 'pedidasAhora', 'tableroSedes', 'alertasTablero', 'cumplimientoSede', 'novedadesEstudio', 'cuantos', 'cerrarVencidas'];
+const nombres = ['ventanaReemplazo', 'errorHorarioReemplazo', 'turnosAlrededor', 'candidatosReemplazo', 'motivoReemplazo', 'ofrecerReemplazo', 'responderReemplazo', 'retirarReemplazo', 'estadoReemplazo', 'valorReemplazo', 'cubiertoPor', 'validarAsig', 'errorCuil', 'cuilConDni', 'cuilTexto', 'revisarLegajo', 'revisarDocumento', 'estadoDocumento', 'textoVence', 'documentosAlerta', 'fechaNumerica', 'evaluar', 'sembrar', 'tick', 'avanzarDia', 'cerrarJornada', 'marcarEntrada', 'resolver', 'deshacer', 'justificar', 'racha', 'resumenMes', 'resumenAsig', 'recargoFeriado', 'pendientes', 'pendienteDeclarar', 'declararOlvido', 'elegirColab', 'tramosHoy', 'tramosDelDia', 'tramoActual', 'ultimoCerrado', 'ev', 'relDe', 'ponerParam', 'agregarAsig', 'editarAsig', 'editarNombre', 'fichajeAsistido', 'agregarNovedad', 'alertas', 'coberturaDia', 'huecos', 'agregarLicencia', 'quitarLicencia', 'proximaLicencia', 'agregarFranja', 'editarFranja', 'quitarFranja', 'activos', 'feriadoEl', 'agregarFeriado', 'editarFeriado', 'quitarFeriado', 'impactoFeriado', 'minutosDelDia', 'topeDelDia', 'quitarAviso', 'hm', 'dur', 'aMin', 'aRel', 'finRel', 'lunesDe', 'diasCorridos', 'listaDias', 'esFecha', 'dIso', 'esPropia', 'vivoHoy', 'colabSel', 'valorSugerido', 'avanceAsig', 'desviosDe', 'preliquidacion', 'mesesLiquidables', 'mesAnterior', 'mesSiguiente', 'acreditado', 'semanaColab', 'estadoDelDia', 'advertencias', 'sueldosDe', 'leerPesos', 'leerPorcentaje', 'ponerSueldo', 'agregarCategoria', 'editarCategoria', 'quitarCategoria', 'ponerCategoriaPersona', 'ponerIngreso', 'aniosEntre', 'presentismoDe', 'convenioPersona', 'pantallasSinSenal', 'horasEditables', 'cargarHoras', 'cerca', 'historialPersona', 'textoCambio', 'leerDias', 'leerHora', 'leerFecha', 'leerRol', 'leerModalidad', 'revisarAlta', 'mesPersona', 'reglaPresentismo', 'pedirDias', 'cancelarPedido', 'responderPedido', 'comunicados', 'destinatarios', 'mandarComunicado', 'leerComunicado', 'retirarComunicado', 'comunicadosPara', 'comunicadosSinLeer', 'faltanLeer', 'paraQuien', 'pedidasAhora', 'tableroSedes', 'alertasTablero', 'cumplimientoSede', 'novedadesEstudio', 'cuantos', 'cerrarVencidas'];
 vm.runInContext(codigo + '\nthis.__api = { ' + nombres.join(', ') + ' };', ctx);
 const L = ctx.__api;
 
@@ -584,6 +584,68 @@ igual([L.editarAsig(SG, 'a3', 'modalidad', 'fijo'), SG.asigs.find(a => a.id === 
   igual([N.length, marta.faltas, marta.licencia, marta.presentismo, marta.motivoPres, marta.anios, paula.presentismo],
     [8, ['2026-11-20'], 1, 'pierde', '1 falta sin justificar', 7, null], 'novedades para el estudio: una fila por persona, con faltas, ausencias en días y el presentismo');
   igual(N.find(x => x.c.id === 'c3').licencias.map(l => [l.tipo, l.dias]), [['vacaciones', 1]], 'las vacaciones que siguen el mes que viene cuentan solo los días de este mes');
+}
+
+/* --- Quién puede cubrir una falta (023) --- */
+{
+  const lun = [1, 2, 3, 4, 5], A = (id, c, sede, dias, ti, tf, modalidad, valor) => ({ id: id, c: c, sede: sede, dias: dias, ti: ti, tf: tf, modalidad: modalidad, valor: valor, activa: true, desde: null, hasta: null });
+  const J = (id, a, c, sede, ti, tf, o) => Object.assign({ id: id, a: a, c: c, f: '2026-12-14', sede: sede, ti: ti, tf: tf, entrada: null, salida: null, cerrada: false, justif: null, rev: null, decl: null, salidaVal: null, conf: false }, o || {});
+  const SR = {
+    hoy: '2026-12-14', ahora: 860, sig: 100, P: { gracia: 5, rojo: 15, margen: 15, topeFijo: 8, topeHora: 10, traslado: 30 }, yo: { id: 's9' },
+    sedes: [{ id: 's1', nombre: 'Sede Centro', lat: -32.8895, lon: -68.8458 }, { id: 's2', nombre: 'Sede Norte', lat: -32.8612, lon: -68.8352 }, { id: 's3', nombre: 'Sede Lejana', lat: -33.0, lon: -68.9 }],
+    colabs: ['Ana', 'Luis', 'Eva', 'Juan', 'Rita', 'Pablo', 'Sol'].map((n, i) => ({ id: 'c' + (i + 1), nombre: n, apellido: 'Prueba', activa: true })),
+    asigs: [A('a1', 'c1', 's1', lun, 840, 1320, 'fijo', 950000), A('a2', 'c2', 's1', lun, 360, 540, 'hora', 6000), A('a3', 'c3', 's2', [1, 2, 3, 4, 5, 6, 7], 600, 780, 'fijo', 900000),
+            A('a4', 'c4', 's3', [1], 900, 1200, 'hora', 7000), A('a5', 'c5', 's2', lun, 480, 720, 'fijo', 900000), A('a7', 'c7', 's2', [1], 360, 720, 'hora', 6500)],
+    jornadas: [J('j1', 'a1', 'c1', 's1', 840, 1320), J('j2', 'a2', 'c2', 's1', 360, 540, { entrada: 358, salida: 542, cerrada: true }), J('j3', 'a3', 'c3', 's2', 600, 780, { entrada: 601 }),
+               J('j4', 'a4', 'c4', 's3', 900, 1200), J('j7', 'a7', 'c7', 's2', 360, 720, { entrada: 362, salida: 725, cerrada: true })],
+    licencias: [{ id: 'l1', c: 'c5', tipo: 'vacaciones', desde: '2026-12-10', hasta: '2026-12-20' }], feriados: [], reemplazos: []
+  };
+  const j1 = SR.jornadas[0];
+  igual(L.ventanaReemplazo(SR, j1), { ti: 915, tf: 1320 }, 'un turno que empezó sin entrada se cubre desde dentro de 45 minutos, al cuarto de hora');
+  igual([L.ventanaReemplazo(Object.assign({}, SR, { ahora: 600 }), j1), L.ventanaReemplazo(Object.assign({}, SR, { ahora: 1300 }), j1),
+         L.ventanaReemplazo(SR, Object.assign({}, j1, { cerrada: true })), L.ventanaReemplazo(SR, Object.assign({}, j1, { cerrada: true, justif: 'vacaciones' }))],
+    [{ ti: 840, tf: 1320 }, null, null, { ti: 915, tf: 1320 }], 'sin empezar, su horario; si queda menos de media hora o ya es una inasistencia, no; una ausencia de hoy, sí');
+  const cands = L.candidatosReemplazo(SR, j1, 915, 1320);
+  igual(cands.map(x => [x.c.id, x.conoce, x.pasaTope, x.minutos]), [['c2', true, false, 587], ['c3', false, true, 585], ['c7', false, true, 770]],
+    'libres en ese horario: primero quien conoce la sede, después quien no pasa su tope y quien está más cerca');
+  igual([L.motivoReemplazo(SR, cands[0], j1), /^Hoy trabajó en Sede Norte hasta las 13:00, a 3,\d km\. Con este turno suma 9 h 45 min hoy: pasa su tope de 8 h\.$/.test(L.motivoReemplazo(SR, cands[1], j1))],
+    ['Hoy trabajó en esta sede hasta las 09:02.', true], 'y por qué aparece cada uno');
+  igual(L.candidatosReemplazo(SR, j1, 1230, 1320).map(x => x.c.id), ['c2', 'c3', 'c7', 'c4'], 'quien termina otro turno a tiempo para llegar a otra sede, también, más abajo por la distancia');
+  igual(L.candidatosReemplazo(SR, j1, 1215, 1320).filter(x => x.c.id === 'c4').length, 0, 'contando el traslado entre sedes');
+  igual(L.candidatosReemplazo(SR, j1, 1230, 1320).filter(x => x.c.id === 'c5' || x.c.id === 'c6').length, 0, 'y nunca quien tiene una ausencia o no tiene asignaciones');
+  igual(L.turnosAlrededor(Object.assign({}, SR, { jornadas: [J('jx', 'a3', 'c3', 's2', 600, 780, { cerrada: true })] }), 'c3', '2026-12-14').map(x => x.ti), [-840, 2040],
+    'una inasistencia no ocupa a la persona: cuentan sus turnos de ayer y de mañana');
+  igual([L.errorHorarioReemplazo(SR, j1, 915, NaN), L.errorHorarioReemplazo(SR, j1, 2220, 1320), L.errorHorarioReemplazo(SR, j1, 1200, 1000), L.errorHorarioReemplazo(SR, j1, 915, 1320)],
+    ['Revisá el horario.', 'El horario tiene que estar dentro del turno, de 14:00 a 22:00.', 'Revisá el horario: la hora de fin va después de la de inicio.', ''], 'el horario se revisa antes de mandarlo, con un motivo claro');
+  igual([L.ofrecerReemplazo(SR, 'j1', 'c2', 840, 1320), L.ofrecerReemplazo(SR, 'j1', 'c2', 900, 1400), L.ofrecerReemplazo(SR, 'j1', 'c2', 915, 930), L.ofrecerReemplazo(SR, 'j1', 'c4', 915, 1320)],
+    ['Elegí una hora de inicio que todavía no pasó.', 'El horario tiene que estar dentro del turno, de 14:00 a 22:00.', 'El reemplazo tiene que ser de media hora o más.', 'Esa persona no está libre en ese horario.'],
+    'el horario va dentro del turno, desde ahora, de media hora o más, y a alguien libre');
+  igual([L.ofrecerReemplazo(SR, 'j1', 'c2', 915, 1320), L.ofrecerReemplazo(SR, 'j1', 'c3', 915, 1320), L.ofrecerReemplazo(SR, 'j1', 'c7', 915, 1320), L.ofrecerReemplazo(SR, 'j1', 'c2', 915, 1320)],
+    ['', '', '', 'Ya se lo ofreciste: espera su respuesta.'], 'se le ofrece a varias personas a la vez, una sola vez a cada una');
+  const [r2, r3, r7] = SR.reemplazos;
+  igual([L.responderReemplazo(SR, r3.id, false), r3.estado], ['', 'rechazado'], 'quien no puede, lo dice');
+  igual(L.valorReemplazo(SR, SR.asigs[0], '2026-12-14'), 5163, 'la hora de un turno fijo: el monto del mes repartido en las horas de su horario (23 días de 8 h en diciembre)');
+  igual(L.responderReemplazo(SR, r2.id, true), '', 'la primera que acepta, se lo queda');
+  const nueva = SR.asigs[SR.asigs.length - 1], jn = SR.jornadas[SR.jornadas.length - 1];
+  igual([nueva.c, nueva.sede, nueva.dias, nueva.ti, nueva.tf, nueva.modalidad, nueva.valor, nueva.desde, nueva.hasta, nueva.reemplaza, jn.a, jn.c, jn.f],
+    ['c2', 's1', [1], 915, 1320, 'hora', 5163, '2026-12-14', '2026-12-14', 'j1', nueva.id, 'c2', '2026-12-14'], 'queda como una asignación de un día, por hora, con su turno de hoy');
+  igual([r7.estado, L.responderReemplazo(SR, r7.id, true), L.estadoReemplazo(SR, r2), L.cubiertoPor(SR, 'j1').c], ['cubierto', 'Ya lo cubrió otra persona. Gracias igual.', 'aceptado', 'c2'],
+    'las otras propuestas se cierran');
+  igual(L.ofrecerReemplazo(SR, 'j1', 'c3', 915, 1320), 'Ese turno ya lo cubre Luis Prueba.', 'y no se ofrece más');
+  igual(L.validarAsig(SR, Object.assign({}, nueva, { valor: 6000 }), nueva.id), '', 'la asignación del reemplazo se puede cambiar aunque la persona ya trabaje en esa sede');
+  igual([L.retirarReemplazo(SR, r2.id), r2.estado, nueva.activa, SR.jornadas.indexOf(jn)], ['', 'cancelado', false, -1], 'un reemplazo que no empezó se puede cancelar');
+  SR.reemplazos.push({ id: 'rx', j: 'j1', c: 'c3', f: '2026-12-14', ti: 855, tf: 1320, estado: 'pendiente' });
+  igual([L.estadoReemplazo(SR, SR.reemplazos[3]), L.responderReemplazo(SR, 'rx', true)], ['vencido', 'Esa propuesta ya venció.'], 'una propuesta sin respuesta vence a la hora en que empieza');
+  // El turno de noche: pasada la medianoche, el reemplazo va en el día siguiente y su turno se arma ese día.
+  const SN = Object.assign({}, SR, { ahora: 1430, reemplazos: [], asigs: SR.asigs.concat([A('a8', 'c6', 's1', lun, 1320, 1800, 'hora', 8000)]),
+    jornadas: SR.jornadas.concat([J('j8', 'a8', 'c6', 's1', 1320, 1800)]) });
+  const j8 = SN.jornadas[SN.jornadas.length - 1], nJ = SN.jornadas.length;
+  igual([L.ventanaReemplazo(SN, j8), L.ofrecerReemplazo(SN, 'j8', 'c2', 1500, 1800), L.responderReemplazo(SN, SN.reemplazos[0].id, true)], [{ ti: 1485, tf: 1800 }, '', ''],
+    'el turno de noche se cubre pasada la medianoche');
+  const an = SN.asigs[SN.asigs.length - 1];
+  igual([an.desde, an.dias, an.ti, an.tf, an.valor, SN.jornadas.length === nJ], ['2026-12-15', [2], 60, 360, 8000, true], 'queda en el día siguiente, y su turno lo arma ese día');
+  igual(L.ventanaReemplazo(Object.assign({}, SN, { hoy: '2026-12-15', ahora: 30 }), Object.assign({}, j8, { cerrada: true, justif: 'vacaciones' })), { ti: 1515, tf: 1800 },
+    'la ausencia del turno de anoche también se cubre');
 }
 
 /* --- Legajo: CUIL, contacto de emergencia, talles y documentos con vencimiento (022) --- */

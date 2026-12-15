@@ -156,14 +156,14 @@ function adoptar(o, delTelefono) {
     desfase: Date.UTC(p[0], p[1] - 1, p[2]) + o.ahora * 60000 - Math.floor(o.ts / 60000) * 60000,
     P: Object.assign({ advertencia: 2 }, o.P), ref: o.ref || { hora: 0, fijo: 0 },
     sedes: o.sedes || [], colabs: o.colabs || [],
-    asigs: (o.asigs || []).map(a => Object.assign({}, a, { desde: a.desde || null, hasta: a.hasta || null })),
+    asigs: (o.asigs || []).map(a => Object.assign({}, a, { desde: a.desde || null, hasta: a.hasta || null, reemplaza: (o.asigsReemplazo || {})[a.id] || null })),
     franjas: o.franjas || [], licencias: o.licencias || [], feriados: o.feriados || [],
     jornadas: (o.jornadas || []).map(j => Object.assign({}, JORNADA_BASE, j)),
     novedades: o.novedades || [], bitacora: o.bitacora || [], avisos: o.avisos || [], marcas: unirMarcas(o.marcas || [], o.diferidas || []),
     sueldos: o.sueldos || {}, categorias: o.categorias || [],
     pedidos: o.pedidos || [], presentismo: 'presentismo' in o ? o.presentismo : undefined, comunicados: o.comunicados || [],
     push: o.push || null, sistema: o.sistema || null,
-    legajos: o.legajos || [], documentos: o.documentos || [],
+    legajos: o.legajos || [], documentos: o.documentos || [], reemplazos: o.reemplazos || [], sedesGeo: o.sedesGeo || {},
     claveInicial: !!o.claveInicial, ui: ui
   };
   S.ui.colab = o.yo.id;
@@ -1943,6 +1943,43 @@ function clicReal(b) {
       const r = await llamar('documento_quitar', { p_id: Number(id) });
       S.ui.docQuitar = null;
       if (r.ok) { if (S.ui.docEditar === id) cerrarDocumento(); aviso('Documento quitado del legajo.'); }
+      else if (r.error) aviso(r.error);
+    });
+    return true;
+  }
+  /* Quién cubre una falta: supervisión ofrece el turno, retira la propuesta o cancela el reemplazo; la persona acepta o
+     dice que no puede. Antes de mandar, las mismas reglas sobre una copia del estado. */
+  if (a === 'cubrir-ofrecer') {
+    const j = porId(S, S.ui.cubrir), cId = b.dataset.c, h = j ? horarioCubrir(j) : null;
+    const err = !j ? 'Ese turno ya no está en la lista.' : ofrecerReemplazo(clonar(S), j.id, cId, h.ti, h.tf);
+    if (err) { aviso(err); return true; }
+    const quien = nombreCompleto(colab(S, cId));
+    conServidor(async () => {
+      const r = await llamar('reemplazo_ofrecer', { p: { jornada: j.id, persona: cId, ti: h.ti, tf: h.tf } });
+      if (r.ok) aviso('Se lo ofreciste a ' + quien + ': lo ve al abrir la aplicación y, si activó los avisos, también en el teléfono.');
+      else if (r.error) aviso(r.error);
+    });
+    return true;
+  }
+  if (a === 'cubrir-retirar' || a === 'cubrir-cancelar-si') {
+    const x = (S.reemplazos || []).find(z => z.id === id);
+    if (!x) return true;
+    const quien = nombreCompleto(colab(S, x.c)), cancela = a === 'cubrir-cancelar-si';
+    conServidor(async () => {
+      const r = await llamar('reemplazo_retirar', { p_id: Number(id) });
+      S.ui.cubCancelar = null;
+      if (r.ok) aviso(cancela ? 'Reemplazo cancelado. Le avisamos a ' + quien + '.' : 'Propuesta retirada.');
+      else if (r.error) aviso(r.error);
+    });
+    return true;
+  }
+  if (a === 'reemplazo-si' || a === 'reemplazo-no') {
+    const x = (S.reemplazos || []).find(z => z.id === id);
+    if (!x) return true;
+    const acepta = a === 'reemplazo-si', texto = acepta ? reemplazoAceptadoTexto(x) : 'Gracias por avisar. Supervisión ya lo sabe.';
+    conServidor(async () => {
+      const r = await llamar('reemplazo_responder', { p_id: Number(id), p_acepta: acepta });
+      if (r.ok) aviso(texto);
       else if (r.error) aviso(r.error);
     });
     return true;

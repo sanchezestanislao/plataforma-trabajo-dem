@@ -23,8 +23,9 @@ que usa la aplicación, no por el código.
   planilla), `supabase/pruebas/pedidos.sql` (pedidos de días y regla del presentismo), `supabase/pruebas/comunicados.sql`
   (comunicados y la copia con pedidos y comunicados), `supabase/pruebas/avisos.sql` (qué avisos al teléfono se preparan,
   para quién, y cómo queda cada uno), `supabase/pruebas/fotos.sql` (fotos en las novedades: límites y quién las ve) y
-  `supabase/pruebas/diferido.sql` (fichajes guardados sin señal) y `supabase/pruebas/legajo.sql` (legajo, documentos y
-  sus avisos) sí sirven con la base en uso: crean sus personas de prueba dentro de la misma transacción.
+  `supabase/pruebas/diferido.sql` (fichajes guardados sin señal), `supabase/pruebas/legajo.sql` (legajo, documentos y
+  sus avisos) y `supabase/pruebas/reemplazos.sql` (quién cubre una falta) sí sirven con la base en uso: crean sus
+  personas de prueba dentro de la misma transacción.
 - Para mirar la versión real en esta computadora: `node pruebas/servidor-falso.js` y abrir la dirección que muestra.
 
 Antes de subir un cambio tienen que pasar las cuatro pruebas de `pruebas/`. GitHub las vuelve a correr solas con cada
@@ -74,9 +75,9 @@ esté armado con las fuentes de ese cambio: si algo falla, el cambio queda marca
   función genera otras cuando vuelve a arrancar; cada equipo lo nota al entrar (`mismaClaveAvisos`) y la persona vuelve
   a activar los avisos.
 - El estado que recibe cada persona lo arma `dem.estado_de`. Lo que se le suma va en `dem.estado_mas`, que desde 018
-  solo junta funciones: `dem.estado_pedidos_comunicados` (016 y 017), `dem.estado_avisos` (018) y
-  `dem.estado_diferidas` (020). Lo que se agregue de ahora en más va en una función nueva que `dem.estado_mas` sume, sin
-  copiar `dem.estado_de` entera.
+  solo junta funciones: `dem.estado_pedidos_comunicados` (016 y 017), `dem.estado_avisos` (018),
+  `dem.estado_diferidas` (020), `dem.estado_legajos` (022) y `dem.estado_reemplazos` (023). Lo que se agregue de ahora
+  en más va en una función nueva que `dem.estado_mas` sume, sin copiar `dem.estado_de` entera.
 - Supervisión (014): `sup_horas` carga horas a mano y guarda en `dem.bitacora.antes` cómo estaba el turno, para que
   `sup_deshacer` lo devuelva; `sup_restablecer` da una clave provisoria y guarda en `dem.personas.clave_provisoria` cómo
   quedó guardada, así `clave_cambiada` sabe si la persona la cambió; `sup_historial` manda los turnos y novedades de una
@@ -139,6 +140,21 @@ esté armado con las fuentes de ese cambio: si algo falla, el cambio queda marca
   avisos va en una función nueva que esa sume. La copia suma `legajos` y `documentos`. En `src/real.js`, `legajoAdminHtml`
   (Personas, botón Legajo), `legajoConfigHtml` (Configuración) y `legajoLecturaHtml` (historial de supervisión); las
   reglas, en `src/logica.js`: `errorCuil`, `revisarLegajo`, `revisarDocumento`, `estadoDocumento` y `documentosAlerta`.
+- Quién cubre una falta (023): `dem.reemplazos` (una propuesta por persona; `estado` pendiente, aceptado, rechazado,
+  cubierto, retirado o cancelado, y vence a la hora en que empieza) y `dem.asignaciones.reemplaza` (el turno que cubre
+  una asignación de un día). `reemplazo_ofrecer` (supervisión y administración: turno de ayer o de hoy sin entrada, con
+  media hora o más por delante; horario dentro del turno, desde ahora; a alguien libre según `dem.ocupada`, que cuenta el
+  traslado y no cuenta ausencias ni inasistencias), `reemplazo_responder` (la persona: la primera que acepta se queda
+  con una asignación por hora al valor de `dem.valor_reemplazo`, su turno armado si es de hoy, y las demás propuestas
+  pasan a `cubierto`; queda en `dem.cambios`) y `reemplazo_retirar` (retira una pendiente o cancela una aceptada que no
+  empezó: la asignación queda inactiva y `dem.asegurar(true)` se lleva su turno). Ninguna trae un DELETE. Avisos al
+  teléfono con tipo `cobertura`. El estado suma `reemplazos` (a supervisión y administración, los de turnos de ayer y
+  hoy; a cada persona, los suyos), `asigsReemplazo` (qué asignaciones son reemplazos; `adoptar` lo pone en
+  `reemplaza`) y `sedesGeo` (dónde queda cada sede, para medir distancias). Las reglas, en `src/logica.js`:
+  `ventanaReemplazo`, `turnosAlrededor`, `candidatosReemplazo`, `motivoReemplazo`, `errorHorarioReemplazo`,
+  `ofrecerReemplazo`, `responderReemplazo`, `retirarReemplazo` y `valorReemplazo`. En `src/vistas.js`, `cubrirHtml`
+  (panel arriba de Supervisión, que al cambiar el horario rehace solo `#cub-resultado`), `cubrirBoton` (en lo urgente
+  y en el equipo de hoy) y `reemplazosHoyHtml` (arriba del día del colaborador).
 - La vista de supervisión (`vistaSupervisor`): arriba lo urgente por sede (`urgenteHtml`: quién no llegó y los fichajes
   para revisar), después los pedidos de días, el equipo de hoy por sede y «Seguimiento». Las secciones que se pliegan
   salen de `plegable()`: en pantallas de más de 900 px arrancan abiertas y en el teléfono plegadas, y lo que cada persona
@@ -175,7 +191,7 @@ esté armado con las fuentes de ese cambio: si algo falla, el cambio queda marca
 ## Reglas del negocio ya decididas
 
 - La modalidad de pago (fijo o por hora) va en la asignación, que es una persona en una sede. Una sola asignación
-  por sede: el tiempo de más en la misma sede es hora extra.
+  por sede (salvo un reemplazo de un día): el tiempo de más en la misma sede es hora extra.
 - Semáforo por tramo: verde (correcto), amarillo (llegó o salió tarde), rojo (inasistencia o demora mayor a
   15 minutos), estrella (hora extra verificada por el supervisor). Los umbrales están en `S.P`.
 - El tiempo de más que supera el margen abre un control excedente, que resuelve el supervisor: hora extra u
@@ -281,6 +297,17 @@ esté armado con las fuentes de ese cambio: si algo falla, el cambio queda marca
   ingresar, por venir, terminaron, faltaron, con ausencia). Lo demás va en «Seguimiento», plegado en el teléfono y
   abierto en la computadora: avisos de administración, control excedente, advertencias, inasistencias, comunicados,
   tablero, historial, novedades y últimas resoluciones, cada uno con su cantidad a la vista.
+- Quién cubre una falta (Supervisión): para quien no llegó o tiene una ausencia hoy, mientras quede media hora o más de
+  su turno, «Buscar quién cubra» propone a quien está libre en ese horario contando el traslado (con asignaciones
+  vigentes, sin ausencia ese día): primero quien conoce la sede (tiene o tuvo turnos ahí), después quien no pasaría su
+  tope del día, por cercanía y por lo que trabajó ese día, con el motivo de cada una. El horario arranca 45 minutos
+  después de ahora (redondeado al cuarto de hora) o al inicio del turno, y va hasta su fin. Supervisión ofrece a una o a
+  varias personas; la propuesta les llega arriba de su día y, si activaron los avisos, al teléfono. La primera que
+  acepta se queda con el turno (una asignación por hora, de un día, que ficha como siempre); las demás ven que ya está
+  cubierto. Se paga por hora al valor de la hora del turno que cubre (fijo: el monto del mes repartido en las horas de
+  su horario ese mes) y administración lo puede cambiar en Asignaciones. En uso hasta que el dueño la confirme. Una
+  propuesta sin respuesta vence a la hora en que empieza; supervisión la retira o cancela el reemplazo mientras no
+  empezó, y la persona se entera. Un reemplazo que empieza pasada la medianoche va en el día siguiente.
 - Comunicados: supervisión o administración manda un mensaje (hasta 500 letras) a todo el personal o a una sede. Le llega
   a cada persona activa con una asignación vigente (en esa sede, si eligió una), menos a quien lo manda. La persona lo
   ve arriba de su día hasta que toca «Entendido» (no interrumpe un fichaje ni el cierre del turno) y lo puede volver a leer
@@ -344,9 +371,10 @@ esté armado con las fuentes de ese cambio: si algo falla, el cambio queda marca
 - El formato del archivo de novedades para el estudio, cuando el estudio contable lo pida. El informe para el cliente
   llega hasta el último mes cerrado, como la preliquidación.
 - Por definir con el dueño: liquidación de lo fijo según convenio, valor de la hora extra, descuento por
-  inasistencia y pago del traslado entre sedes. También, confirmar las reglas de la preliquidación que están en uso.
+  inasistencia y pago del traslado entre sedes. También, confirmar las reglas de la preliquidación que están en uso y la
+  del pago de un reemplazo.
 - Con el convenio de SOTELSYM: cargar la escala, revisar la base de la antigüedad y del presentismo, cómo se suma lo no
   remunerativo y qué pasa con la jornada parcial. Decidir si la plataforma calcula el recibo completo (aportes y
   contribuciones) o prepara las novedades para el estudio contable.
-- Antes de cargar a todo el personal: consulta legal por el uso de DNI y ubicación. Supabase ya está en el plan Pro:
-  falta activar ahí «Prevent use of leaked passwords» (Authentication, proveedor Email), que solo puede hacer el dueño.
+- Antes de cargar a todo el personal: consulta legal por el uso de DNI y ubicación. La protección de claves filtradas
+  de Supabase ya está activada (plan Pro, Authentication, proveedor Email).
